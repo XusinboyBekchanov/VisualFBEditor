@@ -1,6 +1,7 @@
 '#########################################################
 '#  console.bas                                          #
 '#  This file is part of VisualFBEditor                  #
+'#  Authors: Xusinboy Bekchanov (bxusinboy@mail.ru)      #
 '#########################################################
 
 'The console of the Android IDE (ConsoleHost, mffActivity.java): the input and the output of the program are the

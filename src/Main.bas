@@ -165,10 +165,18 @@ Dim Shared As Integer tabItemHeight
 'The top of pnlLeftPin and pnlRightPin with the tabs at the top: the row of the toolbars under the tabs
 Dim Shared As Integer tabPinTop
 #ifdef __USE_COCOA__
-	'macOS: the pin panel is 4 from the right edge (pnlLeftPin.Left), the toolbars next to it end before it
+	'macOS: the pages are in the content of NSTabView (the margins of TabControl): the pin panel is 2 inside its right
+	'edge (PinRightGap of pnlLeftPin.Left), the toolbars next to it end before it
 	Const PinToolBarGap = 6
+	#define PinRightGap(tc) ((tc).Margins.Right + 2)
+	'Not pinned (the tabs at the side): the pin panel is in the row of the toolbars at the top of the page
+	#define PinClosedTop(tc) ((tc).Margins.Top)
+	#define PinClosedRightGap(tc) PinRightGap(tc)
 #else
 	Const PinToolBarGap = 0
+	#define PinRightGap(tc) 4
+	#define PinClosedTop(tc) 2
+	#define PinClosedRightGap(tc) tabItemHeight
 #endif
 Dim Shared As Integer miRecentMax =20 'David Changed
 Dim Shared As Boolean mLoadLog, mLoadToDo, mChangeLogEdited, mStartLoadSession = True, ManifestIcoCopy
@@ -10346,7 +10354,7 @@ Sub ShowLeft()
 	pnlLeft.Width = tabLeftWidth
 	pnlLeft.RequestAlign
 	splLeft.Visible = True
-	pnlLeftPin.Left = tabLeftWidth - pnlLeftPin.Width - 4
+	pnlLeftPin.Left = tabLeftWidth - pnlLeftPin.Width - PinRightGap(tabLeft)
 	pnlLeftPin.Visible = True
 	'#IfNDef __USE_GTK__
 	frmMain.RequestAlign
@@ -10370,7 +10378,7 @@ Sub ShowRight()
 	pnlRight.Width = tabRightWidth
 	pnlRight.RequestAlign
 	splRight.Visible = True
-	pnlRightPin.Left = tabRightWidth - pnlRightPin.Width - tabRight.ItemWidth(0) - 4
+	pnlRightPin.Left = tabRightWidth - pnlRightPin.Width - tabRight.ItemWidth(0) - PinRightGap(tabRight)
 	pnlRightPin.Visible = True
 	frmMain.RequestAlign
 End Sub
@@ -10413,7 +10421,10 @@ Sub SetLeftClosedStyle(Value As Boolean, WithClose As Boolean = True)
 			tabLeft.TabPosition = tpLeft
 			.ImageKey = "Pin"
 			.Checked = False
-			pnlLeftPin.Top = 2
+			pnlLeftPin.Top = PinClosedTop(tabLeft)
+			#ifdef __USE_COCOA__
+				pnlLeftPin.Left = tabLeftWidth - pnlLeftPin.Width - PinClosedRightGap(tabLeft)
+			#endif
 			If WithClose Then CloseLeft
 		Else
 			pnlLeft.Width = tabLeftWidth
@@ -10971,7 +10982,7 @@ pnlAIAgent.Width = tabLeftWidth
 pnlLeftPin.Anchor.Right = AnchorStyle.asAnchor
 pnlLeftPin.Top = tabPinTop
 pnlLeftPin.Width = tbLeft.Width
-pnlLeftPin.Left = tabLeftWidth - pnlLeftPin.Width - 4
+pnlLeftPin.Left = tabLeftWidth - pnlLeftPin.Width - PinRightGap(tabLeft)
 pnlLeftPin.Height = tbLeft.Height
 pnlLeftPin.Parent = @pnlLeft
 #ifdef __USE_GTK__
@@ -17267,8 +17278,18 @@ Sub lvProperties_SelectedItemChanged(ByRef Designer As My.Sys.Object, ByRef Send
 	End If
 	#if defined(__USE_WASM__) OrElse defined(__USE_JNI__) OrElse defined(__USE_APPLE__)
 		'Web, Android: the editors have no frames outside of them like on Windows, they are in the cell (the button is square)
+		#ifdef __USE_COCOA__
+			'macOS: the panel is the whole cell (no line of the selected row under it), NSPopUpButton has its height
+			'(21) in the middle of the cell
+			pnlPropertyValue.Height = pnlPropertyValue.UnScaleY(lpRect.Bottom - lpRect.Top)
+		#endif
 		Dim As Integer iCellWidth = pnlPropertyValue.Width, iCellHeight = pnlPropertyValue.Height
-		cboPropertyValue.SetBounds 0, 0, iCellWidth, iCellHeight
+		#ifdef __USE_COCOA__
+			cboPropertyValue.SetBounds 0, (iCellHeight - 21) \ 2, iCellWidth, 21
+			txtPropertyValue.SetBounds 0, 0, iCellWidth, iCellHeight
+		#else
+			cboPropertyValue.SetBounds 0, 0, iCellWidth, iCellHeight
+		#endif
 		If btnPropertyValue.Visible Then
 			btnPropertyValue.SetBounds iCellWidth - iCellHeight, 0, iCellHeight, iCellHeight
 			txtPropertyValue.SetBounds 0, 0, iCellWidth - iCellHeight, iCellHeight
@@ -17348,6 +17369,10 @@ Sub lvProperties_EndScroll(ByRef Designer As My.Sys.Object, ByRef Sender As Tree
 		'    txtPropertyValue.Visible = False
 		'Else
 		pnlPropertyValue.SetBounds pnlPropertyValue.UnScaleX(lpRect.Left), pnlPropertyValue.UnScaleY(lpRect.Top), pnlPropertyValue.UnScaleX(lpRect.Right - lpRect.Left), pnlPropertyValue.UnScaleY(lpRect.Bottom - lpRect.Top - 1)
+		#ifdef __USE_COCOA__
+			'macOS: the panel is the whole cell (lvProperties_SelectedItemChanged)
+			pnlPropertyValue.Height = pnlPropertyValue.UnScaleY(lpRect.Bottom - lpRect.Top)
+		#endif
 		'CtrlEdit->SetBounds UnScaleX(lpRect.Left), UnScaleY(lpRect.Top), UnScaleX(lpRect.Right - lpRect.Left), UnScaleY(lpRect.Bottom - lpRect.Top - 1)
 		#ifdef __USE_GTK__
 			If pnlPropertyValue.Top < lvProperties.Top + RowHeight OrElse pnlPropertyValue.Top + pnlPropertyValue.Height > lvProperties.Top + lvProperties.Height Then
@@ -17615,8 +17640,8 @@ Sub SetRightClosedStyle(Value As Boolean, WithClose As Boolean = True)
 			tabRight.TabPosition = tpRight
 			.ImageKey = "Pin"
 			.Checked = False
-			pnlRightPin.Top = 2
-			pnlRightPin.Left = tabRightWidth - pnlRightPin.Width - tabItemHeight
+			pnlRightPin.Top = PinClosedTop(tabRight)
+			pnlRightPin.Left = tabRightWidth - pnlRightPin.Width - PinClosedRightGap(tabRight)
 			If WithClose Then CloseRight
 		Else
 			tabRight.TabPosition = tpTop
@@ -17628,7 +17653,7 @@ Sub SetRightClosedStyle(Value As Boolean, WithClose As Boolean = True)
 			.ImageKey = "Pinned"
 			.Checked = True
 			pnlRightPin.Top = tabPinTop
-			pnlRightPin.Left = tabRightWidth - pnlRightPin.Width - 4
+			pnlRightPin.Left = tabRightWidth - pnlRightPin.Width - PinRightGap(tabRight)
 		End If
 	End With
 	frmMain.RequestAlign
@@ -18001,7 +18026,7 @@ Sub pnlRight_Resize(ByRef Designer As My.Sys.Object, ByRef Sender As Control, Ne
 		#ifdef __USE_GTK__
 			If pnlRight.Width <> 30 Then tabRightWidth = NewWidth: tabRight.SetBounds(0, 0, tabRightWidth, NewHeight)
 		#else
-			If tabRight.SelectedTabIndex <> -1 Then tabRightWidth = tabRight.Width: If GetRightClosedStyle Then pnlRightPin.Left = tabRightWidth - pnlRightPin.Width - tabItemHeight
+			If tabRight.SelectedTabIndex <> -1 Then tabRightWidth = tabRight.Width: If GetRightClosedStyle Then pnlRightPin.Left = tabRightWidth - pnlRightPin.Width - PinClosedRightGap(tabRight)
 		#endif
 	End If
 End Sub
@@ -18077,7 +18102,7 @@ pnlRight.Add @tabRight
 pnlRightPin.Anchor.Right = AnchorStyle.asAnchor
 pnlRightPin.Top = tabPinTop
 pnlRightPin.Width = tbRight.Width
-pnlRightPin.Left = tabRightWidth - pnlRightPin.Width - 4
+pnlRightPin.Left = tabRightWidth - pnlRightPin.Width - PinRightGap(tabRight)
 pnlRightPin.Height = tbRight.Height
 pnlRightPin.Parent = @pnlRight
 #ifdef __USE_GTK__
@@ -19367,6 +19392,21 @@ Sub frmMain_Create(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
 		#endif
 		If Not GetLeftClosedStyle Then pnlLeftPin.Top = tabPinTop
 		If Not GetRightClosedStyle Then pnlRightPin.Top = tabPinTop
+		#ifdef __USE_COCOA__
+			'The margins of the tabs are known now (the handles are made): the pin panels are in their pages
+			If GetLeftClosedStyle Then
+				pnlLeftPin.Top = PinClosedTop(tabLeft)
+				pnlLeftPin.Left = tabLeftWidth - pnlLeftPin.Width - PinClosedRightGap(tabLeft)
+			Else
+				pnlLeftPin.Left = tabLeftWidth - pnlLeftPin.Width - PinRightGap(tabLeft)
+			End If
+			If GetRightClosedStyle Then
+				pnlRightPin.Top = PinClosedTop(tabRight)
+				pnlRightPin.Left = tabRightWidth - pnlRightPin.Width - PinClosedRightGap(tabRight)
+			Else
+				pnlRightPin.Left = tabRightWidth - pnlRightPin.Width - PinRightGap(tabRight)
+			End If
+		#endif
 		pnlPropertyValue.SendToBack
 		pnlToolBox_Resize *pnlToolBox.Designer, pnlToolBox, pnlToolBox.Width, pnlToolBox.Height + 1
 	#endif
