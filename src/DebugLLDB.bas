@@ -688,6 +688,9 @@ End Sub
 		Return 0
 	End Function
 
+	Sub kill_program()
+	End Sub
+
 	'The commands of the debugger of the IDE (mClick of VisualFBEditor.bas)
 	Sub LLDBCommand(ByRef sCommand As String)
 		Dim As Boolean UseLLDB = UseDebugger

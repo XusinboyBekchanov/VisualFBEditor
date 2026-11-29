@@ -5059,6 +5059,29 @@ Private Function GetFuncStartChar(sLine As WString Ptr, iSelEndChar As Integer, 
 	Return iSelStartCharFunc
 End Function
 
+'A constructor or destructor without its own comment shows the comment of its type
+Sub AddConstructorComment(ByRef Comments As UString, te As TypeElement Ptr)
+	If te = 0 OrElse (te->ElementType <> E_Constructor AndAlso te->ElementType <> E_Destructor) Then Exit Sub
+	Dim tb As TabWindow Ptr = Cast(TabWindow Ptr, ptabCode->SelectedTab)
+	Dim As TypeElement Ptr tt
+	Dim As Integer Idx = -1
+	If tb <> 0 Then Idx = tb->txtCode.Content.Types.IndexOf(te->Name)
+	If Idx > -1 Then
+		tt = tb->txtCode.Content.Types.Object(Idx)
+	Else
+		Idx = pComps->IndexOf(te->Name)
+		If Idx > -1 Then
+			tt = pComps->Object(Idx)
+		Else
+			Idx = pGlobalTypes->IndexOf(te->Name)
+			If Idx > -1 Then tt = pGlobalTypes->Object(Idx)
+		End If
+	End If
+	If tt = 0 OrElse tt->Comment = "" Then Exit Sub
+	Dim As UString sComment = GetElementComment(tt, tt->Name)
+	If InStr(Comments, sComment) = 0 Then Comments &= sComment
+End Sub
+
 Function GetParameters(sWord As String, te As TypeElement Ptr, teOld As TypeElement Ptr) As UString
 	Dim tb As TabWindow Ptr = Cast(TabWindow Ptr, ptabCode->SelectedTab)
 	If tb = 0 Then Return ""
@@ -5101,7 +5124,7 @@ Function GetParameters(sWord As String, te As TypeElement Ptr, teOld As TypeElem
 					Link1 = te->FileName & "|" & Str(te->StartLine) & "|" & FuncName & "|" & FuncName
 					ParametersList.Add te->Parameters
 					Parameters &= IIf(Parameters = "", "", !"\r") & ..Left(Parameter, iPos - 1) & "<a href=""" & Link1 & """>" & FuncName & "</a>" & Mid(Parameter, iPos + Len(sWord))
-					If te->Comment <> "" Then Comments &= "" & te->Comment
+					If te->Comment <> "" Then Comments &= "" & te->Comment Else AddConstructorComment Comments, te
 				End If
 			Next
 		End If
@@ -5134,7 +5157,7 @@ Function GetParameters(sWord As String, te As TypeElement Ptr, teOld As TypeElem
 						Link1 = te->FileName & "|" & WStr(te->StartLine) & "|" & FuncName & "|" & FuncName
 						ParametersList.Add te->Parameters
 						Parameters &= IIf(Parameters = "", "", !"\r") & ..Left(Parameter, iPos - 1) & "<a href=""" & Link1 & """>" & FuncName & "</a>" & Mid(Parameter, iPos + Len(sWord))
-						If te->Comment <> "" Then Comments &= "" & GetElementComment(te, te->Name)
+						If te->Comment <> "" Then Comments &= "" & GetElementComment(te, te->Name) Else AddConstructorComment Comments, te
 					End If
 				Next
 			End If
@@ -5149,7 +5172,7 @@ Function GetParameters(sWord As String, te As TypeElement Ptr, teOld As TypeElem
 						Link1 = te->FileName & "|" & Str(te->StartLine) & "|" & FuncName & "|" & FuncName
 						ParametersList.Add te->Parameters
 						Parameters &= IIf(Parameters = "", "", !"\r") & ..Left(Parameter, iPos - 1) & "<a href=""" & Link1 & """>" & FuncName & "</a>" & Mid(Parameter, iPos + Len(sWord))
-						If te->Comment <> "" Then Comments &= "" & GetElementComment(te, FuncName)
+						If te->Comment <> "" Then Comments &= "" & GetElementComment(te, FuncName) Else AddConstructorComment Comments, te
 					End If
 				End If
 			Next
@@ -5164,7 +5187,7 @@ Function GetParameters(sWord As String, te As TypeElement Ptr, teOld As TypeElem
 						Link1 = te->FileName & "|" & Str(te->StartLine) & "|" & FuncName & "|" & FuncName
 						ParametersList.Add te->Parameters
 						Parameters &= IIf(Parameters = "", "", !"\r") & ..Left(Parameter, iPos - 1) & "<a href=""" & Link1 & """>" & FuncName & "</a>" & Mid(Parameter, iPos + Len(sWord))
-						If te->Comment <> "" Then Comments &= "" & GetElementComment(te, FuncName)
+						If te->Comment <> "" Then Comments &= "" & GetElementComment(te, FuncName) Else AddConstructorComment Comments, te
 					End If
 				End If
 			Next
@@ -5186,7 +5209,7 @@ Function GetParameters(sWord As String, te As TypeElement Ptr, teOld As TypeElem
 						Link1 = te->FileName & "|" & Str(te->StartLine) & "|" & FuncName & "|" & FuncName
 						ParametersList.Add te->Parameters
 						Parameters &= IIf(Parameters = "", "", !"\r") & ..Left(Parameter, iPos - 1) & "<a href=""" & Link1 & """>" & FuncName & "</a>" & Mid(Parameter, iPos + Len(sWord))
-						If te->Comment <> "" Then Comments &= "" & te->Comment
+						If te->Comment <> "" Then Comments &= "" & te->Comment Else AddConstructorComment Comments, te
 					End If
 				Next
 			End If
@@ -5203,7 +5226,7 @@ Function GetParameters(sWord As String, te As TypeElement Ptr, teOld As TypeElem
 							Link1 = te->FileName & "|" & Str(te->StartLine) & "|" & FuncName & "|" & FuncName
 							ParametersList.Add te->Parameters
 							Parameters &= IIf(Parameters = "", "", !"\r") & ..Left(Parameter, iPos - 1) & "<a href=""" & Link1 & """>" & FuncName & "</a>" & Mid(Parameter, iPos + Len(sWord))
-							If te->Comment <> "" Then Comments &= "" & te->Comment
+							If te->Comment <> "" Then Comments &= "" & te->Comment Else AddConstructorComment Comments, te
 						End If
 					Next
 				End If
@@ -5239,7 +5262,7 @@ Function GetParameters(sWord As String, te As TypeElement Ptr, teOld As TypeElem
 									Link1 = te->FileName & "|" & Str(te->StartLine) & "|" & FuncName & "|" & FuncName
 									ParametersList.Add te->Parameters
 									Parameters &= IIf(Parameters = "", "", !"\r") & ..Left(Parameter, iPos - 1) & "<a href=""" & Link1 & """>" & FuncName & "</a>" & Mid(Parameter, iPos + Len(sWord))
-									If te->Comment <> "" Then Comments &= "" & GetElementComment(te, FuncName)
+									If te->Comment <> "" Then Comments &= "" & GetElementComment(te, FuncName) Else AddConstructorComment Comments, te
 								End If
 							Next
 						End If
@@ -5255,7 +5278,7 @@ Function GetParameters(sWord As String, te As TypeElement Ptr, teOld As TypeElem
 									Link1 = te->FileName & "|" & Str(te->StartLine) & "|" & FuncName & "|" & FuncName
 									ParametersList.Add te->Parameters
 									Parameters &= IIf(Parameters = "", "", !"\r") & ..Left(Parameter, iPos - 1) & "<a href=""" & Link1 & """>" & FuncName & "</a>" & Mid(Parameter, iPos + Len(sWord))
-									If te->Comment <> "" Then Comments &= "" & GetElementComment(te, FuncName)
+									If te->Comment <> "" Then Comments &= "" & GetElementComment(te, FuncName) Else AddConstructorComment Comments, te
 								End If
 							End If
 						Next
@@ -5270,7 +5293,7 @@ Function GetParameters(sWord As String, te As TypeElement Ptr, teOld As TypeElem
 									Link1 = te->FileName & "|" & Str(te->StartLine) & "|" & FuncName & "|" & FuncName
 									ParametersList.Add te->Parameters
 									Parameters &= IIf(Parameters = "", "", !"\r") & ..Left(Parameter, iPos - 1) & "<a href=""" & Link1 & """>" & FuncName & "</a>" & Mid(Parameter, iPos + Len(sWord))
-									If te->Comment <> "" Then Comments &= "" & GetElementComment(te, FuncName)
+									If te->Comment <> "" Then Comments &= "" & GetElementComment(te, FuncName) Else AddConstructorComment Comments, te
 								End If
 							End If
 						Next
@@ -5300,7 +5323,7 @@ Function GetParameters(sWord As String, te As TypeElement Ptr, teOld As TypeElem
 			Next n
 			Erase res1
 			ParametersList.Add te->Parameters
-			If te->Comment <> "" Then Comments &= "" & GetElementComment(te, te->Name)
+			If te->Comment <> "" Then Comments &= "" & GetElementComment(te, te->Name) Else AddConstructorComment Comments, te
 		End If
 		If CBool(FECLine > 0) AndAlso FECLine->InAsm AndAlso ShowKeywordsToolTip Then
 			Index = GlobalAsmFunctionsHelp.IndexOf(sWord)
@@ -5325,7 +5348,7 @@ Function GetParameters(sWord As String, te As TypeElement Ptr, teOld As TypeElem
 					Next n
 					Erase res1
 					ParametersList.Add te->Parameters
-					If te->Comment <> "" Then Comments &= "" & te->Comment
+					If te->Comment <> "" Then Comments &= "" & te->Comment Else AddConstructorComment Comments, te
 				End If
 			End If
 		Else
@@ -5341,7 +5364,7 @@ Function GetParameters(sWord As String, te As TypeElement Ptr, teOld As TypeElem
 							Link1 = te->FileName & "|" & Str(te->StartLine) & "|" & FuncName & "|" & FuncName
 							Parameters &= IIf(Parameters = "", "", !"\r") & ..Left(Parameter, iPos - 1) & "<a href=""" & Link1 & """>" & FuncName & "</a>" & Mid(Parameter, iPos + Len(sWord))
 							ParametersList.Add te->Parameters
-							If te->Comment <> "" Then Comments &= "" & GetElementComment(te, te->Name)
+							If te->Comment <> "" Then Comments &= "" & GetElementComment(te, te->Name) Else AddConstructorComment Comments, te
 						End If
 					Else
 						Exit For
@@ -5375,7 +5398,7 @@ Function GetParameters(sWord As String, te As TypeElement Ptr, teOld As TypeElem
 							Next n
 							Erase res
 							ParametersList.Add te->Parameters
-							If te->Comment <> "" Then Comments &= "" & te->Comment
+							If te->Comment <> "" Then Comments &= "" & te->Comment Else AddConstructorComment Comments, te
 							Index = GlobalFunctionsHelp.IndexOf(sWord)
 							If Index > -1 Then
 								te = GlobalFunctionsHelp.Object(Index)
@@ -5397,7 +5420,7 @@ Function GetParameters(sWord As String, te As TypeElement Ptr, teOld As TypeElem
 									Next n
 									Erase res
 									ParametersList.Add te->Parameters
-									If te->Comment <> "" Then Comments &= "" & GetElementComment(te, te->Name)
+									If te->Comment <> "" Then Comments &= "" & GetElementComment(te, te->Name) Else AddConstructorComment Comments, te
 								End If
 							End If
 						End If
@@ -7237,7 +7260,7 @@ Sub AnalyzeTab(Param As Any Ptr)
 												If LastItem Then ii = LastItem->Index + IIf(ContinueFromNext, 1, 0)
 												ContinueFromNext = False
 												Do While ii < lvSuggestions.ListItems.Count
-													If GetQuitThread(Project, tb) Then MutexUnlock tlockSuggestions: SetLastThread Project, tb, 0: Exit Sub
+													If GetQuitThread(Project, tb) Then ThreadsLeave: MutexUnlock tlockSuggestions: SetLastThread Project, tb, 0: Exit Sub
 													LastItem = lvSuggestions.ListItems.Item(ii)
 													With *LastItem
 														If Project Then
@@ -7399,7 +7422,7 @@ Sub AnalyzeTab(Param As Any Ptr)
 		If LastItem Then ii = LastItem->Index + IIf(ContinueFromNext, 1, 0)
 		ContinueFromNext = False
 		Do While ii < lvSuggestions.ListItems.Count
-			If GetQuitThread(Project, tb) Then MutexUnlock tlockSuggestions: SetLastThread Project, tb, 0: Exit Sub
+			If GetQuitThread(Project, tb) Then ThreadsLeave: MutexUnlock tlockSuggestions: SetLastThread Project, tb, 0: Exit Sub
 			LastItem = lvSuggestions.ListItems.Item(ii)
 			With *LastItem
 				If Project Then
@@ -12104,6 +12127,7 @@ End Sub
 Function GetMainFile(bSaveTab As Boolean = False, ByRef Project As ProjectElement Ptr = 0, ByRef ProjectNode As TreeNode Ptr = 0, WithoutMainNode As Boolean = False, FromProject As Boolean = False) As UString
 	Dim As TabWindow Ptr tb
 	Dim As TreeNode Ptr Node = ProjectNode
+	MainFileSaveCancelled = False
 	If FromProject AndAlso Project <> 0 Then Return *Project->MainFileName
 	If Node = 0 Then Node = MainNode
 	If Node <> 0 AndAlso Not WithoutMainNode Then
@@ -12144,7 +12168,7 @@ Function GetMainFile(bSaveTab As Boolean = False, ByRef Project As ProjectElemen
 					If tb AndAlso tb->tn = Node Then
 						If tb->Modified Then
 							If bSaveTab Then
-								tb->Save
+								If Not tb->Save Then MainFileSaveCancelled = True: Return ""
 							Else
 								Dim As UString FFileName
 								Dim As String TempFolder = GetUserTempPath()
@@ -12191,7 +12215,7 @@ Function GetMainFile(bSaveTab As Boolean = False, ByRef Project As ProjectElemen
 		Else
 			If tb->Modified Then
 				If bSaveTab Then
-					tb->Save
+					If Not tb->Save Then MainFileSaveCancelled = True: Return ""
 				Else
 					Dim As UString FFileName
 					FFileName = GetUserTempPath("Untitled.bas")

@@ -17,7 +17,8 @@
 #include once "mff/CommandButton.bi"
 #include once "mff/Dialogs.bi"
 'macOS: NSSavePanel of SaveFileDialog asks itself whether to replace an existing file (the IDE asked a second time)
-#ifdef __USE_COCOA__
+'GTK4: the file chooser always asks it, it cannot be turned off as in GTK3 (gtk_file_chooser_set_do_overwrite_confirmation)
+#if defined(__USE_COCOA__) OrElse defined(__USE_GTK4__)
 	Const SaveDialogAsksOverwrite = True
 #else
 	Const SaveDialogAsksOverwrite = False
@@ -211,7 +212,9 @@ Common Shared As Boolean CompileGUI, bAIAgentFirstRun
 Common Shared As Boolean mFormFindInFile
 Common Shared As Boolean InDebug, FormClosing, Restarting, FastRunning, RunningToCursor
 'Stop at the first line (Options): Start stops the program at its first line; SkipFirstLineStop: this start runs to the first breakpoint
-Common Shared As Boolean StopAtFirstLine, SkipFirstLineStop
+Common Shared As Boolean StopAtFirstLine, SkipFirstLineStop, ApplyCodeChangesAutomatically
+'Edit and Continue (DebugEnc.bas): the last command of fbc of Compile and its folder
+Common Shared As WString Ptr EncFbcCommand, EncFbcFolder
 Common Shared As Boolean HighlightCurrentLine, HighlightCurrentWord, HighlightBrackets
 Common Shared As Boolean mTabSelChangeByError
 'The compilation in progress: End stops it (CompileStopped), on Windows the job of its processes is terminated, on
@@ -220,6 +223,8 @@ Common Shared As Boolean CompileRunning, CompileStopped
 'The tab whose code was compiled as Untitled.bas of the temporary folder (GetMainFile of TabWindow.bas: a file not saved
 'or a modified main file of a project): the debuggers find its breakpoints and its lines with TabOfSourceFile
 Common Shared As Any Ptr UntitledCompiledTab
+'GetMainFile with saving: the Save As of a new file was cancelled (the compilation is not done)
+Common Shared As Boolean MainFileSaveCancelled
 Declare Function TabOfSourceFile(ByRef FileName As WString) As Any Ptr
 Common Shared As Any Ptr CompileJob
 Common Shared As Long CompilePid

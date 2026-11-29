@@ -1,6 +1,7 @@
 ﻿'#########################################################
 '#  AIChatView.bas                                       #
 '#  This file is part of VisualFBEditor                  #
+'#  Authors: Xusinboy Bekchanov (bxusinboy@mail.ru)      #
 '#########################################################
 
 'The views of the chat of the AI Agent. The chat is the markdown text of AIChatMD (the questions and the answers as

@@ -375,6 +375,7 @@ Wrong number of dimensions  = Неверное количество измере
 [General]
 &Cancel = &Отмена
 &Close = &Закрыть
+&Detach = &Отсоединить
 &Exit = &Выйти
 &Find = &Найти
 &Find Next = Найти следующую
@@ -560,6 +561,8 @@ Terminal =
 Termination request signal = Сигнал запроса завершения
 Text = Текст
 The language will change after the program is restarted = Язык будет изменен после перезапуска программы.
+The program is terminated, its unsaved data can be lost. = Программа будет завершена, её несохранённые данные могут быть потеряны.
+The program was detached from the debugger, it runs on. = Программа отсоединена от отладчика и продолжает работать.
 This name is exists! = 
 Threads = Потоки
 Toggle = Установить

@@ -112,10 +112,10 @@ Dim Shared As Label lblLeft
 Dim Shared As Panel pnlLeft, pnlRight, pnlBottom, pnlBottomTab, pnlLeftPin, pnlRightPin, pnlBottomPin, pnlPropertyValue, pnlColor
 Dim Shared As TrackBar trLeft
 Dim Shared As MainMenu mnuMain
-Dim Shared As MenuItem Ptr mnuStartWithCompile, mnuStart, mnuBreak, mnuEnd, mnuRestart, mnuStandardToolBar, mnuEditToolBar, mnuProjectToolBar, mnuFormatToolBar, mnuBuildToolBar, mnuDebugToolBar, mnuRunToolBar, mnuSplit, mnuSplitHorizontally, mnuSplitVertically, mnuWindowSeparator, miRecentProjects, miRecentFiles, miRecentFolders, miRecentSessions, miSetAsMain, miClearStartUp, miTabSetAsMain, miTabReloadHistoryCode, miRemoveFiles, miToolBars
+Dim Shared As MenuItem Ptr mnuStartWithCompile, mnuStart, mnuBreak, mnuEnd, mnuDetach, mnuRestart, mnuStandardToolBar, mnuEditToolBar, mnuProjectToolBar, mnuFormatToolBar, mnuBuildToolBar, mnuDebugToolBar, mnuRunToolBar, mnuSplit, mnuSplitHorizontally, mnuSplitVertically, mnuWindowSeparator, miRecentProjects, miRecentFiles, miRecentFolders, miRecentSessions, miSetAsMain, miClearStartUp, miTabSetAsMain, miTabReloadHistoryCode, miRemoveFiles, miToolBars
 Dim Shared As MenuItem Ptr miRecentAIChat,  miFileAIChat
 Dim Shared As MenuItem Ptr miSaveProject, miSaveProjectAs, miCloseProject, miCloseFolder, miSave, miSaveAs, miSaveAll, miClose, miCloseAll, miCloseSession, miPrint, miPrintPreview, miPageSetup, miOpenProjectFolder, miProjectProperties, miExplorerOpenProjectFolder, miExplorerRename, miExplorerProjectProperties, miExplorerCloseProject, miRename, miRemoveFileFromProject
-Dim Shared As MenuItem Ptr miUndo, miRedo, miCutCurrentLine, miCut, miCopy, miPaste, miSingleComment, miBlockComment, miUncommentBlock, miDuplicate, miSelectAll, miIndent, miOutdent, miFormat, miUnformat, miFormatProject, miUnformatProject, miAddSpaces, miDeleteBlankLines, miSuggestions, miCompleteWord, miParameterInfo, miStepInto, miStepOver, miStepOut, miRunToCursor, miGDBCommand, miAddWatch, miToggleBreakpoint, miClearAllBreakpoints, miSetNextStatement, miShowNextStatement
+Dim Shared As MenuItem Ptr miUndo, miRedo, miCutCurrentLine, miCut, miCopy, miPaste, miSingleComment, miBlockComment, miUncommentBlock, miDuplicate, miSelectAll, miIndent, miOutdent, miFormat, miUnformat, miFormatProject, miUnformatProject, miAddSpaces, miDeleteBlankLines, miSuggestions, miCompleteWord, miParameterInfo, miStepInto, miStepOver, miStepOut, miRunToCursor, miGDBCommand, miAddWatch, miToggleBreakpoint, miClearAllBreakpoints, miSetNextStatement, miShowNextStatement, miApplyCodeChanges
 Dim Shared As MenuItem Ptr miNumbering, miMacroNumbering, miRemoveNumbering, miProcedureNumbering, miProcedureMacroNumbering, miRemoveProcedureNumbering, miProjectMacroNumbering, miProjectMacroNumberingStartsOfProcedures, miRemoveProjectNumbering, miModuleMacroNumbering, miModuleMacroNumberingStartsOfProcedures, miRemoveModuleNumbering, miPreprocessorNumbering, miRemovePreprocessorNumbering, miProjectPreprocessorNumbering, miRemoveProjectPreprocessorNumbering, miModulePreprocessorNumbering, miRemoveModulePreprocessorNumbering, miOnErrorResumeNext, miOnErrorGoto, miOnErrorGotoResumeNext, miOnLocalErrorGoto, miOnLocalErrorGotoResumeNext, miRemoveErrorHandling
 Dim Shared As MenuItem Ptr dmiNumbering, dmiMacroNumbering, dmiRemoveNumbering, dmiProcedureNumbering, dmiProcedureMacroNumbering, dmiRemoveProcedureNumbering, dmiModuleMacroNumbering, dmiModuleMacroNumberingStartsOfProcedures, dmiRemoveModuleNumbering, dmiPreprocessorNumbering, dmiRemovePreprocessorNumbering, dmiModulePreprocessorNumbering, dmiRemoveModulePreprocessorNumbering, dmiOnErrorResumeNext, dmiOnErrorGoto, dmiOnErrorGotoResumeNext, dmiOnLocalErrorGoto, dmiOnLocalErrorGotoResumeNext, dmiRemoveErrorHandling, dmiMake, dmiMakeClean
 Dim Shared As MenuItem Ptr miCode, miForm, miCodeAndForm, miGotoCodeForm, miCollapseCurrent, miCollapseAllProcedures, miCollapseAll, miUnCollapseCurrent, miUnCollapseAllProcedures, miUnCollapseAll, miImageManager, miAddProcedure, miAddType, miAddVariable, miFind, miReplace, miFindNext, miFindPrevious, miGoto, miDefine, miToggleBookmark, miNextBookmark, miPreviousBookmark, miClearAllBookmarks, miSyntaxCheck, miCompile, miCompileAll, miBuildBundle, miBuildAPK, miGenerateSignedBundle, miGenerateSignedAPK, miMake, miMakeClean
@@ -1942,6 +1942,11 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 				ChDir(GetFolderName(*MainFile))
 			End If
 		End If
+		'Edit and Continue (DebugEnc.bas): the command of fbc and its folder, to compile a module again
+		If Parameter <> "Make" AndAlso Parameter <> "MakeClean" AndAlso Parameter <> "Check" Then
+			WLet(EncFbcCommand, *PipeCommand)
+			WLet(EncFbcFolder, CurDir)
+		End If
 		'Shell(*fbcCommand  + "> """ + *LogFileName + """" + " 2> """ + *LogFileName2 + """")
 		'Open Pipe *fbcCommand  + "> """ + *LogFileName + """" + " 2> """ + *LogFileName2 + """" For Input As #Fn
 		'Close #Fn
@@ -2396,7 +2401,12 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 						If Len(Trim(Buff)) <= 1 OrElse StartsWith(Trim(Buff), "|") Then Continue While
 						Dim As Integer nPos = InStr(Buff, ":")
 						If nPos < 1 Then nPos = InStr(Buff, " ")
-						If nPos < 1 Then
+						If StartsWith(LCase(Trim(Buff)), "freebasic compiler") Then
+							'"FreeBASIC Compiler - Version ...": no ":" in the line, its first word only was not in TmpStrKey and the
+							'line was a problem. It is the information of the compiler (in Output only, as on Windows)
+							TmpStr = "FreeBASIC Compiler"
+							nPos = InStr(LCase(Buff), "freebasic compiler") + Len(TmpStr)
+						ElseIf nPos < 1 Then
 							nPos = Len(Buff) + 1
 							TmpStr = Trim(Buff)
 						Else
@@ -2647,6 +2657,11 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 				While Not EOF(Fn)
 					Line Input #Fn, Buff
 					'If Trim(*Buff) <> "" Then lvErrors.ListItems.Add *Buff
+					'The information of the compiler (as on Windows): only in Output, not a problem
+					If CBool(Trim(Buff) = "") OrElse StartsWith(Trim(Buff), "FreeBASIC Compiler") OrElse StartsWith(Trim(Buff), "Copyright ") Then
+						If Trim(Buff) <> "" Then ThreadsEnter(): ShowMessages(Buff, False): ThreadsLeave()
+						Continue While
+					End If
 					bFlagErr = SplitError(Buff, ErrFileName, ErrTitle, iLine)
 					If bFlagErr = 2 Then
 						NumberErr += 1
@@ -2863,7 +2878,8 @@ Sub GenerateSignedBundleAPK(Parameter As String)
 			Exit Sub
 		End If
 		If Not FileExists(*Project->FileName & "/app/build.gradle") Then
-			ShowMessages ML("File ") & *Project->FileName & "/app/build.gradle " & ML("not found") & "!"
+			Dim As UString sNotFound = *Project->FileName & "/app/build.gradle"
+			ShowMessages MS("File $1 not found!", *sNotFound.vptr)
 			Exit Sub
 		End If
 		Fn = FreeFile_
@@ -2885,7 +2901,8 @@ Sub GenerateSignedBundleAPK(Parameter As String)
 		End If
 		If Parameter = "apk" Then
 			If Not FileExists(*Project->FileName & "/app/build/outputs/apk/release/app-release-unsigned.apk") Then
-				ShowMessages ML("File ") & *Project->FileName & "/app/build/outputs/apk/release/app-release-unsigned.apk " & ML("not found") & "!" & ML("You need to compile without debug.")
+				Dim As UString sNotFound = *Project->FileName & "/app/build/outputs/apk/release/app-release-unsigned.apk"
+				ShowMessages MS("File $1 not found!", *sNotFound.vptr) & " " & ML("You need to compile without debug.")
 				Exit Sub
 			End If
 			ChDir(*Project->FileName & "/app/build/outputs/apk/release")
@@ -3819,6 +3836,9 @@ Function SaveSession(WithoutQuestion As Boolean = False) As Boolean
 						tb = Cast(TabWindow Ptr, ptabCode->Tabs[i])
 						If tb AndAlso tb->tn = tn1 Then
 							If tb->Modified Then
+								'A new file without a name: on the automatic save of the session (closing) it is not asked here,
+								'CloseSession asks it once
+								If WithoutQuestion AndAlso InStr(tb->FileName, "/") = 0 AndAlso InStr(tb->FileName, "\") = 0 Then Continue For
 								If (Not tb->Save) AndAlso Not FileExists(tb->FileName) Then
 									Continue For
 								End If
@@ -4110,8 +4130,12 @@ Function SaveAllBeforeCompile() As Boolean
 		Dim As ProjectElement Ptr Project
 		Dim As TreeNode Ptr ProjectNode
 		GetMainFile(AutoSaveBeforeCompiling, Project, ProjectNode)
+		If MainFileSaveCancelled Then Return False 'Cancel in Save As: not asked again by Compile
 		If ProjectNode <> 0 Then SaveProject(ProjectNode)
 	ElseIf AutoSaveBeforeCompiling = 2 Then
+		'the main file first: Cancel in its Save As stops (else Compile asks it again)
+		GetMainFile(True)
+		If MainFileSaveCancelled Then Return False
 		SaveAll
 	ElseIf AutoSaveBeforeCompiling = 3 Then
 		Dim tnP As TreeNode Ptr
@@ -4957,11 +4981,13 @@ Sub ChangeEnabledDebug(bStart As Boolean, bBreak As Boolean, bEnd As Boolean)
 	mnuStart->Enabled = bStart
 	mnuBreak->Enabled = bBreak
 	mnuEnd->Enabled = bEnd
+	mnuDetach->Enabled = bEnd
 	mnuRestart->Enabled = bStart
 	miGDBCommand->Enabled = bEnd
 	miAddWatch->Enabled = bEnd
 	miStepOut->Enabled = bEnd
 	miShowNextStatement->Enabled = bEnd
+	miApplyCodeChanges->Enabled = bEnd AndAlso Not bBreak
 	DbgViewInvalidate
 End Sub
 
@@ -5032,8 +5058,9 @@ End Function
 	If iShowAgain > 0 Then iShowAgain -= 1: Exit Sub
 	#ifndef __USE_GTK__
 		SetForegroundWindow frmMain.Handle
-		ChangeEnabledDebug True, False, True
 	#endif
+	'stopped: Continue, Apply Code Changes (also GTK: the timer runs in the thread of the windows)
+	ChangeEnabledDebug True, False, True
 	fntab = 0
 	fcurlig = -1
 End Sub
@@ -8862,6 +8889,7 @@ Sub LoadSettings
 	LimitDebug = iniSettings.ReadBool("Options", "LimitDebug", False)
 	DisplayWarningsInDebug = iniSettings.ReadBool("Options", "DisplayWarningsInDebug", False)
 	StopAtFirstLine = iniSettings.ReadBool("Options", "StopAtFirstLine", False)
+	ApplyCodeChangesAutomatically = iniSettings.ReadBool("Options", "ApplyCodeChangesAutomatically", True)
 	TurnOnEnvironmentVariables = iniSettings.ReadBool("Options", "TurnOnEnvironmentVariables", True)
 	WLet(EnvironmentVariables, iniSettings.ReadString("Options", "EnvironmentVariables"))
 	Dim As UString LoadedProjectsPath = iniSettings.ReadString("Options", "ProjectsPath", "%USERDOCUMENTS%/Visual FB Editor Projects")
@@ -9734,12 +9762,18 @@ Sub CreateMenusAndToolBars
 	miDebug->Add("-")
 	miSetNextStatement = miDebug->Add(ML("Set &Next Statement") & HK("SetNextStatement"), "SetNextStatement", "SetNextStatement", @mClick, , , False)
 	miShowNextStatement = miDebug->Add(ML("Show Ne&xt Statement") & HK("ShowNextStatement"), "ShowNextStatement", "ShowNextStatement", @mClick, , , False)
+	miApplyCodeChanges = miDebug->Add(ML("&Apply Code Changes") & HK("ApplyCodeChanges", "Alt+F10"), "", "ApplyCodeChanges", @mClick, , , False)
 	
 	Var miRun = mnuMain.Add(ML("&Run"), "", "Run")
 	mnuStartWithCompile = miRun->Add(ML("Start With &Compile") & HK("StartWithCompile", "F5"), "StartWithCompile", "StartWithCompile", @mClick, , , False)
 	mnuStart = miRun->Add(ML("&Start") & HK("Start", "Ctrl+F5"), "Start", "Start", @mClick, , , False)
 	mnuBreak = miRun->Add(ML("&Break") & HK("Break", "Ctrl+Break"), "Break", "Break", @mClick, , , False)
 	mnuEnd = miRun->Add(ML("&End") & HK("End"), "EndProgram", "End", @mClick, , , False)
+	'Detach: the program runs on without the debugger (Integrated IDE Debugger)
+	mnuDetach = miRun->Add(ML("&Detach") & HK("Detach"), "", "Detach", @mClick, , , False)
+	#if defined(__NO_PROCESS_DEBUGGER__)
+		mnuDetach->Visible = False
+	#endif
 	mnuRestart = miRun->Add(ML("&Restart") & HK("Restart", "Shift+F5"), "", "Restart", @mClick, , , False)
 	
 	miXizmat = mnuMain.Add(ML("Servi&ce"), "", "Service")
@@ -9919,7 +9953,7 @@ Sub CreateMenusAndToolBars
 	mnuWatch.Add(ML("Break on Variable Value") & "...", "", "BreakOnVariableValueWatch", @mClick)
 	mnuWatch.Add(ML("Cancel Break on Variable"), "", "BreakOnVariableCancelWatch", @mClick)
 	
-	mnuProblems.Add(ML("Copy "), "", "ProblemsCopy", @mClick)
+	mnuProblems.Add(ML("Copy"), "", "ProblemsCopy", @mClick)
 	mnuProblems.Add(ML("Copy All"), "", "ProblemsCopyAll", @mClick)
 	
 	mnuProcedures.Add(ML("Locate procedure (source)"), "", "LocateProcedure", @mClick)
@@ -14618,7 +14652,7 @@ End Sub
 'The row under the box of the question: AI is working (on the left); the model, the mode of Claude Code (a click shows
 'their menu) and the circle of the context (on the right)
 Dim Shared As PopupMenu mnuAIModels
-#ifndef __USE_WINAPI__
+#ifdef __USE_GTK__
 	#if defined(__USE_GTK__) AndAlso Not defined(__USE_GTK4__) AndAlso Not defined(__USE_GTK2__)
 		'GTK 3.22 (not in the headers of fbc)
 		Extern "C"
@@ -14843,6 +14877,43 @@ Dim Shared As PopupMenu mnuAIModels
 			AIGtkMenuStyleTree mnuAIModels.Handle, Done()
 		End Sub
 	#endif
+
+	Sub AIGtkMenuShow(ByRef Ctrl As Control, x1 As Integer, x2 As Integer, AlignLeft As Boolean = False)
+		AIMenuPopup Ctrl, x1, x2, AlignLeft
+	End Sub
+#elseif Not defined(__USE_WINAPI__)
+	'Cocoa, UIKit, Android, Web: the menu of the platform at the mouse (PopupMenu.Popup), the check of the chosen item,
+	'the note and the value of the item in its text
+	Declare Sub mnuAIModels_Click(ByRef Designer As My.Sys.Object, Sender As My.Sys.Object)
+
+	Sub AIMenuPopup(ByRef Ctrl As Control, x1 As Integer, x2 As Integer, AlignLeft As Boolean = False, y1 As Integer = 0, y2 As Integer = -1)
+		mnuAIModels.ParentWindow = @frmMain
+		mnuAIModels.Popup 0, 0
+	End Sub
+
+	Function AIGtkMarkupEscape(ByRef Text As UString) As String
+		Return ToUtf8(Text)
+	End Function
+
+	Sub AIGtkMenuClear()
+		mnuAIModels.ParentWindow = @frmMain
+		mnuAIModels.Clear
+	End Sub
+
+	'An item of the menu (of the item ParentItem when it is not 0). Header: the text above the items (not chosen)
+	Function AIGtkMenuAdd(ParentItem As MenuItem Ptr, ByRef Title As UString, ByRef Key As String, ByRef Note As UString = "", ByRef RightText As UString = "", Checked As Boolean = False, Header As Boolean = False) As MenuItem Ptr
+		Dim As UString Caption = Replace(Title, "&", "")
+		If Note <> "" Then Caption &= " - " & Note
+		If RightText <> "" Then Caption &= "    " & RightText
+		Dim As MenuItem Ptr mi
+		If ParentItem <> 0 Then
+			mi = ParentItem->Add(Caption, "", Key, @mnuAIModels_Click, Checked, -1, Not Header)
+		Else
+			mi = mnuAIModels.Add(Caption, "", Key, @mnuAIModels_Click, Checked, -1, Not Header)
+		End If
+		If mi <> 0 AndAlso Checked Then mi->Checked = True
+		Return mi
+	End Function
 
 	Sub AIGtkMenuShow(ByRef Ctrl As Control, x1 As Integer, x2 As Integer, AlignLeft As Boolean = False)
 		AIMenuPopup Ctrl, x1, x2, AlignLeft
@@ -15516,7 +15587,7 @@ End Sub
 			End If
 		End If
 	End Sub
-#ifndef __USE_WINAPI__
+#ifdef __USE_GTK__
 	'The panel of the circle as in Windows (AIPanelPaint): a popover above the circle, the titles of the groups and the
 	'texts grey and small, the rows with a title, a grey text on the right and a bar under them
 	Sub AIGtkAddClass(w As GtkWidget Ptr, ByRef ClassName As String)
@@ -15637,6 +15708,19 @@ End Sub
 		gtk_popover_set_position(GTK_POPOVER(Popover), GTK_POS_TOP)
 		g_signal_connect(Popover, "closed", G_CALLBACK(@AIPanelPopoverClosed), NULL)
 		gtk_popover_popup(GTK_POPOVER(Popover))
+	End Sub
+#elseif Not defined(__USE_WINAPI__)
+	'Cocoa, UIKit, Android, Web: the rows of the panel as the items of the menu of the platform (not chosen)
+	Sub AIPanelPopup(ByRef Ctrl As Control, x1 As Integer, x2 As Integer)
+		AIPanelSetRows
+		AIGtkMenuClear
+		For i As Integer = 0 To UBound(AIPanelTitles)
+			If AIPanelValues(i) = -1 AndAlso i > 0 Then mnuAIModels.Add("-")
+			Dim As UString Text = AIPanelTitles(i)
+			If AIPanelRights(i) <> "" Then Text &= "    " & AIPanelRights(i)
+			mnuAIModels.Add(Replace(Text, "&", ""), "", "", 0, False, -1, False)
+		Next
+		AIMenuPopup Ctrl, x1, x2
 	End Sub
 #endif
 #ifdef __USE_WINAPI__
@@ -18541,6 +18625,38 @@ Sub tabBottom_Click(ByRef Designer As My.Sys.Object, ByRef Sender As Control) '<
 	End If
 End Sub
 
+#ifdef __USE_GTK__
+	'Output: the view goes to the last line, at the left. GTK places the empty line after the last CR LF (the caret) at the
+	'right, at the width of the longest line: the scroll to the inserted text (TextBox.SelText) went to the right after the
+	'command of the compiler, and a reset of the horizontal scroll was undone when GTK made the waiting scroll later.
+	'This scroll (xalign 0) replaces the waiting one
+	Sub OutputScrollToEnd
+		Dim As GtkWidget Ptr w = txtOutput.Handle
+		If w <> 0 AndAlso GTK_IS_SCROLLED_WINDOW(w) Then
+			#ifdef __USE_GTK4__
+				w = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(w))
+			#else
+				w = gtk_bin_get_child(GTK_BIN(w))
+			#endif
+		End If
+		If w = 0 OrElse GTK_IS_TEXT_VIEW(w) = 0 Then Exit Sub
+		Dim As GtkTextBuffer Ptr buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(w))
+		Dim As GtkTextIter iter
+		gtk_text_buffer_get_end_iter(buffer, @iter)
+		'The beginning of the last line with text: the empty line after it has its place at the right (its x is the
+		'width of the text), a scroll to the end went to the right
+		gtk_text_iter_set_line_offset(@iter, 0)
+		If gtk_text_iter_ends_line(@iter) AndAlso gtk_text_iter_get_line(@iter) > 0 Then gtk_text_iter_backward_line(@iter)
+		Dim As GtkTextMark Ptr EndMark = gtk_text_buffer_get_mark(buffer, "vfbe-output-end")
+		If EndMark = 0 Then
+			EndMark = gtk_text_buffer_create_mark(buffer, "vfbe-output-end", @iter, False)
+		Else
+			gtk_text_buffer_move_mark(buffer, EndMark, @iter)
+		End If
+		gtk_text_view_scroll_to_mark(GTK_TEXT_VIEW(w), EndMark, 0.0, True, 0.0, 1.0)
+	End Sub
+#endif
+
 Sub ShowMessages(ByRef msg As WString, ChangeTab As Boolean = True)
 	If ChangeTab Then
 		tabBottom_SelChange(*ptabBottom->Designer, *ptabBottom, ptabBottom->IndexOfTab(tpOutput))
@@ -18552,22 +18668,20 @@ Sub ShowMessages(ByRef msg As WString, ChangeTab As Boolean = True)
 	End If
 	txtOutput.SetSel txtOutput.GetTextLength, txtOutput.GetTextLength
 	txtOutput.SelText = msg & WChr(13) & WChr(10)
+	#ifdef __USE_GTK__
+		OutputScrollToEnd
+	#endif
 	tabBottom.Update
 	txtOutput.Update
 	frmMain.Update
 	#ifdef __USE_GTK__
+		'GTK3: gtk_events_pending and gtk_main_iteration take the lock of GDK at their end. Called by a timer (without the
+		'lock: the end of the debugging) the main thread kept it, and its next ThreadsEnter waited for ever
+		Dim As Boolean bThreadsHeld = ThreadsHeld()
 		While gtk_events_pending()
 			gtk_main_iteration()
 		Wend
-		'The text view scrolls to the end of the inserted text: after a long line (the command of the compiler) it stayed
-		'scrolled to the right. The new line begins at the left, the horizontal scroll is at the beginning again.
-		If txtOutput.Handle <> 0 Then
-			Dim As GtkWidget Ptr Scrolled = gtk_widget_get_parent(txtOutput.Handle)
-			If Scrolled <> 0 AndAlso GTK_IS_SCROLLED_WINDOW(Scrolled) Then
-				Dim As GtkAdjustment Ptr HAdj = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(Scrolled))
-				If HAdj <> 0 AndAlso gtk_adjustment_get_value(HAdj) <> gtk_adjustment_get_lower(HAdj) Then gtk_adjustment_set_value(HAdj, gtk_adjustment_get_lower(HAdj))
-			End If
-		End If
+		If Not bThreadsHeld Then ThreadsLeave
 	#endif
 	'    txtOutput.ScrollToCaret
 End Sub
@@ -18877,6 +18991,7 @@ Sub frmMain_ActiveControlChanged(ByRef Designer As My.Sys.Object, ByRef sender A
 	miUnCollapseAllProcedures->Enabled = bEnabledEditControl
 	miUnCollapseAll->Enabled = bEnabledEditControl
 	miSetNextStatement->Enabled = bEnabledEditControl AndAlso mnuEnd->Enabled AndAlso Not mnuBreak->Enabled
+	miApplyCodeChanges->Enabled = mnuEnd->Enabled AndAlso Not mnuBreak->Enabled
 	miRunToCursor->Enabled = bEnabledEditControl
 	miToggleBookmark->Enabled = bEnabledEditControl
 	miToggleBreakpoint->Enabled = bEnabledEditControl

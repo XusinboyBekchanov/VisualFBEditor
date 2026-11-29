@@ -167,6 +167,13 @@ pfOptions = @fOptions
 		pnlTerminal.TabIndex = 70
 		pnlTerminal.SetBounds 188, 4, 427, 400
 		pnlTerminal.Parent = @pplGeneral
+		' pnlDebugging
+		pnlDebugging.Name = "pnlDebugging"
+		pnlDebugging.Text = ""
+		pnlDebugging.Align = DockStyle.alClient
+		pnlDebugging.TabIndex = 71
+		pnlDebugging.SetBounds 188, 4, 427, 400
+		pnlDebugging.Parent = @pplGeneral
 		' pnlDesigner
 		pnlDesigner.Name = "pnlDesigner"
 		pnlDesigner.Text = ""
@@ -2007,7 +2014,7 @@ pfOptions = @fOptions
 			.Constraints.Height = 21
 			.AutoSize = True
 			.SetBounds 10, 138, 261, 21
-			.Parent = @pnlDebugger
+			.Parent = @pnlDebugging
 		End With
 		' chkDisplayWarningsInDebug
 		With chkDisplayWarningsInDebug
@@ -2019,7 +2026,7 @@ pfOptions = @fOptions
 			.Constraints.Height = 21
 			.AutoSize = True
 			.SetBounds 10, 159, 179, 21
-			.Parent = @pnlDebugger
+			.Parent = @pnlDebugging
 		End With
 		' chkStopAtFirstLine
 		With chkStopAtFirstLine
@@ -2031,7 +2038,19 @@ pfOptions = @fOptions
 			.Constraints.Height = 21
 			.AutoSize = True
 			.SetBounds 10, 185, 261, 21
-			.Parent = @pnlDebugger
+			.Parent = @pnlDebugging
+		End With
+		' chkApplyCodeChangesAutomatically
+		With chkApplyCodeChangesAutomatically
+			.Name = "chkApplyCodeChangesAutomatically"
+			.Text = ML("Apply code changes automatically (Edit and Continue)")
+			.ExtraMargins.Top = 0
+			.Align = DockStyle.alTop
+			.TabIndex = 308
+			.Constraints.Height = 21
+			.AutoSize = True
+			.SetBounds 10, 206, 400, 21
+			.Parent = @pnlDebugging
 		End With
 		' chkCreateNonStaticEventHandlers
 		With chkCreateNonStaticEventHandlers
@@ -2453,7 +2472,7 @@ pfOptions = @fOptions
 			.Constraints.Height = 21
 			.AutoSize = True
 			.SetBounds 10, 180, 219, 21
-			.Parent = @pnlDebugger
+			.Parent = @pnlDebugging
 		End With
 		' txtEnvironmentVariables
 		With txtEnvironmentVariables
@@ -2465,7 +2484,7 @@ pfOptions = @fOptions
 			.ExtraMargins.Left = 230
 			.ExtraMargins.Right = 15
 			.SetBounds 240, 178, 172, 21
-			.Parent = @pnlDebugger
+			.Parent = @pnlDebugging
 		End With
 		' lblDebugger321
 		With lblDebugger321
@@ -3539,6 +3558,7 @@ Sub frmOptions.LoadSettings()
 		.chkLimitDebug.Checked = LimitDebug
 		.chkDisplayWarningsInDebug.Checked = DisplayWarningsInDebug
 		.chkStopAtFirstLine.Checked = StopAtFirstLine
+		.chkApplyCodeChangesAutomatically.Checked = ApplyCodeChangesAutomatically
 		.chkTurnOnEnvironmentVariables.Checked = TurnOnEnvironmentVariables
 		.txtEnvironmentVariables.Text = *EnvironmentVariables
 		.txtTabSize.Text = Str(TabWidth)
@@ -4001,6 +4021,7 @@ Private Sub frmOptions.Form_Create(ByRef Designer As My.Sys.Object, ByRef Sender
 		tnCompiler->Nodes.Add(ML("Build Configurations"), "BuildConfigurations")
 		tnCompiler->Nodes.Add(ML("Includes"), "Includes")
 		tnCompiler->Nodes.Add(ML("Make Tool"), "MakeTool")
+		tnDebugger->Nodes.Add(ML("Debugging"), "Debugging")
 		tnDebugger->Nodes.Add(ML("Terminal"), "Terminal")
 		Var tnHelp = .tvOptions.Nodes.Add(ML("Help"), "Help")
 		tnHelp->Nodes.Add(ML("AI Agent"), "AIAgent")
@@ -4331,6 +4352,7 @@ Private Sub frmOptions.cmdApply_Click(ByRef Designer As My.Sys.Object, ByRef Sen
 		LimitDebug = .chkLimitDebug.Checked
 		DisplayWarningsInDebug = .chkDisplayWarningsInDebug.Checked
 		StopAtFirstLine = .chkStopAtFirstLine.Checked
+		ApplyCodeChangesAutomatically = .chkApplyCodeChangesAutomatically.Checked
 		TurnOnEnvironmentVariables = .chkTurnOnEnvironmentVariables.Checked
 		WLet(EnvironmentVariables, .txtEnvironmentVariables.Text)
 		AutoIncrement = .CheckBox1.Checked
@@ -4603,6 +4625,7 @@ Private Sub frmOptions.cmdApply_Click(ByRef Designer As My.Sys.Object, ByRef Sen
 		piniSettings->WriteBool "Options", "LimitDebug", LimitDebug
 		piniSettings->WriteBool "Options", "DisplayWarningsInDebug", DisplayWarningsInDebug
 		piniSettings->WriteBool "Options", "StopAtFirstLine", StopAtFirstLine
+		piniSettings->WriteBool "Options", "ApplyCodeChangesAutomatically", ApplyCodeChangesAutomatically
 		piniSettings->WriteBool "Options", "TurnOnEnvironmentVariables", TurnOnEnvironmentVariables
 		piniSettings->WriteString "Options", "EnvironmentVariables", *EnvironmentVariables
 		piniSettings->WriteBool "Options", "AutoIncrement", AutoIncrement
@@ -4964,6 +4987,7 @@ Private Sub frmOptions.TreeView1_SelChange(ByRef Designer As My.Sys.Object, ByRe
 		.pnlMake.Visible = Key = "MakeTool"
 		.pnlDebugger.Visible = Key = "Debugger"
 		.pnlTerminal.Visible = Key = "Terminal"
+		.pnlDebugging.Visible = Key = "Debugging"
 		.pnlDesigner.Visible = Key = "Designer"
 		.pnlBuildConfigurations.Visible = Key = "BuildConfigurations"
 		.pnlIncludes.Visible = Key = "Includes"

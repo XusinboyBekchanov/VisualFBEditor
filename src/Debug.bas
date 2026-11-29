@@ -208,7 +208,7 @@ Dim Shared As String vlog
 Dim Shared As Integer logtyp
 
 Dim Shared As Any Ptr heditorbx
-Dim Shared As Integer afterkilled ''what doing after debuggee killed
+Dim Shared As Integer afterkilled = -1 ''what doing after debuggee killed, KDONOTHING (0 is KRESTART: a program ended by a signal was started again)
 ''attach running exe
 Dim Shared As Any Ptr hattachbx
 
@@ -251,6 +251,10 @@ Dim Shared As Integer multiaction
 	Dim Shared As Long threadsaved
 	
 	Dim Shared As pt_regs regs
+	#ifdef __USE_ENC__
+		'Edit and Continue (DebugEnc.bas): KPT_SYSCALL, number and arguments of the system call, its result
+		Dim Shared As LongInt encsysarg(6), encsysret
+	#endif
 	Dim Shared As tthread thread(THREADMAX) ''zero based
 	Dim Shared As Integer threadnb
 	Dim Shared threadlist(THREADMAX) As Long
@@ -283,7 +287,7 @@ Dim Shared As Integer runtype = RTOFF ''running type
 Dim Shared As Integer breakcpu=&hCC ''asm code for breakpoint
 Dim Shared As Boolean dbgorders ''the thread of the debugger waits for the orders (brp_stop): exec_order only then
 Dim Shared As Boolean dbgthreadrunning ''the thread of the debugger (start_pgm/attach_pgm) runs: only one at a time
-#ifdef __FB_DARWIN__
+#if defined(__FB_DARWIN__) OrElse defined(__FB_LINUX__)
 	Dim Shared As Long dbg_tracefn ''the file of the trace (dbg_prt2, Debug.bi), 0: no trace
 	Extern "C"
 		Declare Function dbg_setvbuf Alias "setvbuf" (ByVal fp As Any Ptr, ByVal buf As Any Ptr, ByVal mode As Long, ByVal size As UInteger) As Long
@@ -295,7 +299,8 @@ Dim Shared As Boolean dbgthreadrunning ''the thread of the debugger (start_pgm/a
 		Dim As String sDir = Environ("TMPDIR")
 		If sDir = "" Then sDir = "/tmp/"
 		If Right(sDir, 1) <> "/" Then sDir &= "/"
-		Dim As Long fn = FreeFile
+		'The last number (not FreeFile): a number which was closed and is used again by the IDE does not end the trace
+		Dim As Long fn = 255
 		If Open(sDir & "VisualFBEditor_debug.log" For Append As #fn) <> 0 Then Exit Sub
 		dbg_setvbuf(Cast(Any Ptr, FileAttr(fn, 2)), 0, 2, 0) '_IONBF
 		dbg_tracefn = fn
@@ -309,6 +314,10 @@ Dim Shared As Integer dsptyp=0      ''type of display : 0 normal/ 1 source/ 2 va
 Dim Shared As Boolean procnodll
 Dim Shared As Boolean skipline = False
 Dim Shared As Boolean flagmain
+'Edit and Continue (DebugEnc.bas): the debug data of a module compiled again is loaded, its procedures from encprocstart
+Dim Shared As Boolean encloading
+Declare Function src_shown(sx As Integer) As String 'the name of a source as on the disk
+Dim Shared As Integer encprocstart
 Dim Shared As Boolean flagkill =False 'flag if killing process to avoid freeze in thread_del
 Dim Shared As Integer flagrestart=-1  'flag to indicate restart in fact number of bas files to avoid to reload those files
 Dim Shared As Integer flagwtch  =0     'flag =0 clean watched / 1 no cleaning in case of restart
@@ -1535,7 +1544,7 @@ Private Sub exception_handle(adr As Integer)
 		str_replace(stk, Chr(13), Chr(13, 10))
 		ShowMessages(Time & ": " & ML("EXCEPTION") & ": " & Replace(RTrim(libelexception, Chr(13)), Chr(13), " - ") & WStr(Chr(13, 10)) & ML("Call stack") & ":" & WStr(Chr(13, 10)) & stk)
 		If crashline Then
-			libelexception &= Chr(13) & ML("File") & "  : " & source(rline(crashline).sx) & Chr(13) & _
+			libelexception &= Chr(13) & ML("File") & "  : " & src_shown(rline(crashline).sx) & Chr(13) & _
 			ML("Proc") & "  : " & proc(rline(crashline).px).nm & Chr(13) & _
 			ML("Line") & "  : " & rline(crashline).nu & " " & ML("(selected and put in red)") & Chr(13)
 		End If
@@ -1568,7 +1577,7 @@ Private Sub exception_handle(adr As Integer)
 		libelexception += ML("Possible error on this line but not SURE") + Chr(13) + Chr(13)
 	End If
 	
-	libelexception += ML("File") & "  : " + source(rline(thread(threadcur).sv).sx) + Chr(13) + _
+	libelexception += ML("File") & "  : " + src_shown(rline(thread(threadcur).sv).sx) + Chr(13) + _
 	ML("Proc") & "  : " + proc(rline(thread(threadcur).sv).px).nm + Chr(13) + _
 	ML("Line") & "  : " + Str(rline(thread(threadcur).sv).nu) + ML("(selected and put in red)") + Chr(13) + _
 	linetext + Chr(13) + Chr(13) + ML("Try To continue? (if yes change values and/or use [M]odify execution)") + Chr(13)
@@ -1610,6 +1619,7 @@ Private Function debug_event() As Integer
 			udt_target_init()
 			If debug_extract(debugdata,exename)=0 Then ''otherwise there is a problem (no debug data or when reading debuggee memory)
 				init_debuggee(srcstart)
+				enc_session_start(debugdata) 'Edit and Continue: the sources of the program (DebugEnc.bas)
 			Else
 				TerminateProcess(dbghand,89)
 			End If
@@ -1621,6 +1631,10 @@ Private Function debug_event() As Integer
 				'The thread of the debugger waits in first_sigtrap (not in brp_stop): an order (exec_order) would wait for
 				'ever. The program is killed, the thread continues below and its waitpid ends the debugging (KDBGEXITPROCESS)
 				linux_kill(dbghand, 9) 'SIGKILL
+			#ifdef __USE_ENC__
+			Else
+				enc_session_start(0) 'Edit and Continue: the sources of the program (DebugEnc.bas)
+			#endif
 			End If
 			
 			MutexLock blocker
@@ -1845,7 +1859,7 @@ End Function
 '===================================================================================
 Private Function line_exec(pline As Integer,msg As String)As Integer
 	For iline As Integer =1 To linenb
-		If rline(iline).nu=pline AndAlso rline(iline).sx=srcdisplayed Then
+		If rline(iline).nu=pline AndAlso rline(iline).sx=srcdisplayed AndAlso CInt(proc(rline(iline).px).stale) = 0 Then
 			For jproc As Integer =1 To procnb
 				If rline(iline).ad = proc(jproc).db Then
 					ThreadsEnter
@@ -2033,7 +2047,7 @@ Private Sub var_tip(ope As Integer)
 	Dim As Integer nline=line_cursor()+1,lclproc=0,lclprocr=0,idx=-1
 	
 	For i As Integer =1 To linenb
-		If rline(i).nu=nline AndAlso rline(i).sx=srcdisplayed Then 'is executable (known) line ?
+		If rline(i).nu=nline AndAlso rline(i).sx=srcdisplayed AndAlso CInt(proc(rline(i).px).stale) = 0 Then 'is executable (known) line ?
 			lclproc=rline(i).px
 			Exit For ' with known line we know also the proc...
 		End If
@@ -2186,9 +2200,10 @@ End Sub
 		#define SYS_GETTID  186'224
 		#define SYS_SIGPEND 127
 	#else
-		#define SYS_TKILL  200
-		#define SYS_TGKILL 234
-		#define SYS_GETTID 186
+		'i386 (the numbers of x86_64 were here: 186 is sigaltstack, 234 listxattr)
+		#define SYS_TKILL  238
+		#define SYS_TGKILL 270
+		#define SYS_GETTID 224
 	#endif
 	
 	#define SA_SIGINFO	4
@@ -2558,6 +2573,57 @@ End Sub
 			syscall(SYS_TGKILL,dbgpid,thread2,SIGUSR1)
 		#endif
 	End Sub
+
+	''Pause (Break) while the program runs: ptrace writes the memory of a stopped thread only (the CC written by the IDE
+	''when the program ran failed: "in write peek errno=3", ESRCH, and the program did not stop). The main thread of
+	''the program gets SIGSTOP, the thread of the debugger (wait_signal) puts then the CC on every line and continues
+	''it: the program stops on the next line it runs
+	Dim Shared As Boolean dbgbreakreq
+	Dim Shared As Long dbgbreaktid
+	''Returns False if there is no running program in the Integrated IDE Debugger
+	Private Function break_request() As Boolean
+		If CBool(prun = False) OrElse CBool(thread(0).id = 0) OrElse dbgbreakreq Then Return False
+		MutexLock blocker
+		Dim As Boolean bStopped = dbgorders 'the thread of the debugger waits for orders: the program is stopped
+		MutexUnlock blocker
+		If bStopped Then Return False
+		If runtype = RTFREE OrElse runtype = RTFRUN Then runtype = RTFRUN Else runtype = RTSTEP
+		stopcode = CSHALTBU
+		dbgbreaktid = thread(0).id
+		dbgbreakreq = True
+		#ifdef __FB_DARWIN__
+			'macOS: the stop of the program (all its threads), waitpid gives one of them (wait_signal)
+			If linux_kill(debugpid, SIGSTOP) <> 0 Then dbgbreakreq = False: Return False
+		#else
+			If syscall(SYS_TGKILL, debugpid, dbgbreaktid, SIGSTOP) <> 0 Then dbgbreakreq = False: Return False
+		#endif
+		Return True
+	End Function
+
+	''Detach: the program runs on without the debugger. Stopped (brp_stop): the order KPT_DETACH. Running: SIGSTOP to the
+	''main thread as for Pause, wait_signal detaches then (detach_all_th2). The end of the session is given to the IDE as
+	''the end of the program (process_terminated with dbgdetached)
+	Dim Shared As Boolean dbgdetachreq, dbgdetached
+	Dim Shared As Long dbgdetachedpid 'a new session does not take the end of this program for its own
+	Private Function detach_request() As Boolean
+		If CBool(prun = False) OrElse CBool(thread(0).id = 0) OrElse dbgdetachreq Then Return False
+		MutexLock blocker
+		Dim As Boolean bStopped = dbgorders
+		MutexUnlock blocker
+		If bStopped Then
+			exec_order(KPT_DETACH)
+		Else
+			dbgbreakreq = False
+			dbgdetachreq = True
+			#ifdef __FB_DARWIN__
+				'macOS: the stop of the program (all its threads), waitpid gives its first thread (thread(0).id)
+				If linux_kill(debugpid, SIGSTOP) <> 0 Then dbgdetachreq = False: Return False
+			#else
+				If syscall(SYS_TGKILL, debugpid, thread(0).id, SIGSTOP) <> 0 Then dbgdetachreq = False: Return False
+			#endif
+		End If
+		Return True
+	End Function
 	
 	'===============================
 	''reads proc/maps-mem
@@ -2667,6 +2733,9 @@ End Sub
 			End If
 		#endif
 		dbg_prt2 "exec_order=";order
+		'The answer of an order that no one waits for (KDBGEXITTHREAD: msgcmd 0 ends brp_stop with bool1 True) is not the
+		'answer of this one: the order was not waited for, its data (msgad2: a variable of the caller) was read later
+		bool1=False
 		msgcmd=order
 		bool2=True
 		CondBroadcast(condid)
@@ -2733,7 +2802,59 @@ End Sub
 		End If
 		Return 1
 	End Function
-	Private Function readmemlongint(child As Long,addrdbge As Integer)As LongInt
+	#if defined(__USE_ENC__) AndAlso Not defined(__FB_WIN32__) AndAlso Not defined(__FB_DARWIN__)
+	''Edit and Continue (DebugEnc.bas): the current thread of the program (stopped) makes the system call encsysarg(0)
+	''with the arguments encsysarg(1..6), the result in encsysret. Its registers and the instruction at rip are saved,
+	''syscall (0F 05) is put at rip and run with a single step, then all is restored
+	Private Sub enc_syscall_th2(tid As Long)
+		Dim As pt_regs sv, r
+		Dim As Long status
+		encsysret = -1
+		If ptrace(PTRACE_GETREGS, tid, NULL, @sv) = -1 Then Exit Sub
+		Dim As Integer code = ptrace(PTRACE_PEEKTEXT, tid, Cast(Any Ptr, sv.xip), NULL)
+		r = sv
+		If encsysarg(0) = -1 Then
+			'a function without arguments at encsysarg(1) (the resolver of an IFUNC): it returns to rip, where int3 is put
+			r.xsp = ((sv.xsp - 512) And Not CLngInt(15)) - 8
+			ptrace(PTRACE_POKEDATA, tid, Cast(Any Ptr, r.xsp), Cast(Any Ptr, sv.xip))
+			r.xip = encsysarg(1): r.orig_rax = -1: r.rax = 0: r.rdi = 0: r.rsi = 0
+			ptrace(PTRACE_POKETEXT, tid, Cast(Any Ptr, sv.xip), Cast(Any Ptr, (code And &hFFFFFFFFFFFFFF00) Or &hCC))
+			ptrace(PTRACE_SETREGS, tid, NULL, @r)
+			Dim As Integer sg
+			For k As Long = 1 To 16
+				ptrace(PTRACE_CONT, tid, NULL, Cast(Any Ptr, sg))
+				If waitpid(tid, @status, &h40000000) <> tid OrElse (status And &hFF) <> &h7F Then Exit For
+				sg = (status Shr 8) And &hFF
+				If sg = 5 Then
+					Dim As pt_regs rr
+					ptrace(PTRACE_GETREGS, tid, NULL, @rr)
+					If rr.xip = sv.xip + 1 Then encsysret = rr.rax
+					Exit For
+				End If
+				If sg = 11 OrElse sg = 7 OrElse sg = 4 OrElse sg = 8 Then Exit For 'a fault in the function
+				sg = 0 'another signal (its handler would run here): not given
+			Next
+			ptrace(PTRACE_POKETEXT, tid, Cast(Any Ptr, sv.xip), Cast(Any Ptr, code))
+			ptrace(PTRACE_SETREGS, tid, NULL, @sv)
+			Exit Sub
+		End If
+		r.rax = encsysarg(0): r.orig_rax = -1
+		r.rdi = encsysarg(1): r.rsi = encsysarg(2): r.rdx = encsysarg(3)
+		r.r10 = encsysarg(4): r.r8 = encsysarg(5): r.r9 = encsysarg(6)
+		ptrace(PTRACE_POKETEXT, tid, Cast(Any Ptr, sv.xip), Cast(Any Ptr, (code And &hFFFFFFFFFFFF0000) Or &h050F))
+		For k As Long = 1 To 4 'a signal can stop the thread before the instruction (the signal is not given)
+			ptrace(PTRACE_SETREGS, tid, NULL, @r)
+			ptrace(PTRACE_SINGLESTEP, tid, NULL, NULL)
+			waitpid(tid, @status, &h40000000) '__WALL: also a thread
+			Dim As pt_regs rr
+			ptrace(PTRACE_GETREGS, tid, NULL, @rr)
+			If rr.xip = sv.xip + 2 Then encsysret = rr.rax: Exit For
+		Next
+		ptrace(PTRACE_POKETEXT, tid, Cast(Any Ptr, sv.xip), Cast(Any Ptr, code))
+		ptrace(PTRACE_SETREGS, tid, NULL, @sv)
+	End Sub
+#endif
+Private Function readmemlongint(child As Long,addrdbge As Integer)As LongInt
 		#ifdef __FB_64BIT__
 			Return ptrace(PTRACE_PEEKDATA,child, Cast(Any Ptr,addrdbge),NULL)
 		#else
@@ -2769,6 +2890,7 @@ End Sub
 		Case SIGILL: libelexception = "SIGILL (illegal instruction)"
 		Case SIGFPE: libelexception = "SIGFPE (arithmetic error, e.g. integer divide by zero)"
 		Case SIGBUS: libelexception = "SIGBUS (bus error)"
+		Case SIGABRT: libelexception = "SIGABRT (abort, e.g. free(): invalid pointer)"
 		Case Else: libelexception = "SIGNAL " & sig
 		End Select
 		libelexception &= Chr(13)
@@ -2893,8 +3015,9 @@ End Sub
 			''puts breakpoints
 			For j As Long=1 To linenb
 				With rline(j)
-					If proc(.px).nu=-1 Then
+					If proc(.px).nu=-1 OrElse .ad=0 Then
 						'dbg_prt2 " never reached added by compiler"
+						'.ad=0: Edit and Continue, the first line of a replaced procedure (DebugEnc.bas)
 					Else
 						If proc(.px).enab = True Then
 							dta = ptrace(PTRACE_PEEKTEXT,pid,Cast(Any Ptr,.ad),NULL)
@@ -2912,7 +3035,7 @@ End Sub
 			''restores intructions
 			For j As Long=1 To linenb
 				With rline(j)
-					If proc(.px).nu=-1 Then
+					If proc(.px).nu=-1 OrElse .ad=0 Then
 						'dbg_prt2 " never reached added by compiler"
 					Else
 						dta = ptrace(PTRACE_PEEKTEXT,pid,Cast(Any Ptr,.ad),NULL)
@@ -2923,6 +3046,54 @@ End Sub
 			Next
 			ccstate=KCC_NONE
 		End If
+	End Sub
+	''Detach (thread of the debugger): the instructions of the lines restored, every thread stopped then detached
+	''(PTRACE_DETACH only for a stopped thread). stoppedtid: the thread stopped now (brp_stop or the SIGSTOP of
+	''detach_request)
+	#ifdef __FB_DARWIN__
+		Declare Sub dbgmac_detach_rewind(ByVal stoppedtid As Long)
+		Declare Sub dbgmac_detach()
+	#endif
+	Private Sub detach_all_th2(stoppedtid As Long)
+		#ifdef __FB_DARWIN__
+			'macOS: all the threads are stopped together, PT_DETACH detaches the program (DebugMac.bi)
+			dbgmac_detach_rewind(stoppedtid)
+			putremove_breaks(stoppedtid, 0)
+			ssadr = 0
+			dbgmac_detach()
+			For ith As Integer = 0 To threadnb
+				thread(ith).sts = KTHD_RUN
+			Next
+			dbgdetached = True
+		#else
+		Dim As Long st
+		Dim As pt_regs rg
+		putremove_breaks(stoppedtid, 0)
+		ssadr = 0
+		For ith As Integer = 0 To threadnb
+			Dim As Long tid = thread(ith).id
+			If tid = 0 Then Continue For
+			If tid <> stoppedtid AndAlso thread(ith).sts <> KTHD_STOP Then
+				syscall(SYS_TGKILL, debugpid, tid, SIGSTOP)
+				If waitpid(tid, @st, __WALL) <> tid Then Continue For
+				If (st And &hFF) <> &h7F Then Continue For 'ended
+				If ((st Shr 8) And &hFF) = SIGTRAP Then
+					'on the CC of a line just before the SIGSTOP: the line again from its first byte (restored)
+					ptrace(PTRACE_GETREGS, tid, NULL, @rg)
+					For j As Long = 1 To linenb
+						If rline(j).ad = rg.xip - 1 Then rg.xip -= 1: ptrace(PTRACE_SETREGS, tid, NULL, @rg): Exit For
+					Next
+				End If
+			End If
+			ptrace(PTRACE_DETACH, tid, 0, 0)
+			thread(ith).sts = KTHD_RUN
+		Next
+		'A SIGSTOP not taken (the thread was stopped by another signal before it): SIGCONT removes it
+		linux_kill(debugpid, SIGCONT)
+		dbgdetachedpid = debugpid
+		dbgdetached = True
+		dbg_prt2 "detached pid=";debugpid
+		#endif
 	End Sub
 	'===========
 	Private Sub thread_new(pid As Long)
@@ -3016,10 +3187,33 @@ End Sub
 					dbg_prt2 "KPT_CONTALL idx,sts=";ith,thread(ith).sts
 					If thread(ith).sts=KTHD_STOP Then ' and rLine(thread(threadcur).sv).sv<>-1 then
 						If thread(ith).sv>0 Then ''if attachment no saved line
-							dta = ptrace(PTRACE_PEEKTEXT,thread(ith).id,Cast(Any Ptr,rline(thread(ith).sv).ad),NULL)
+							Dim As Integer lad = rline(thread(ith).sv).ad
+							dta = ptrace(PTRACE_PEEKTEXT,thread(ith).id,Cast(Any Ptr,lad),NULL)
+							Dim As Boolean wascc = (dta And &hFF) = &hCC
 							dta = (dta And FIRSTBYTE ) Or (rline(thread(ith).sv).sv And &hFF)
-							dbg_prt2 "KPT_CONTALL=";" ";Hex(rline(thread(ith).sv).ad);" ";,Hex(dta)
-							ptrace(PTRACE_POKETEXT,thread(ith).id,Cast(Any Ptr,rline(thread(ith).sv).ad),Cast(Any Ptr,dta))
+							dbg_prt2 "KPT_CONTALL=";" ";Hex(lad);" ";,Hex(dta)
+							ptrace(PTRACE_POKETEXT,thread(ith).id,Cast(Any Ptr,lad),Cast(Any Ptr,dta))
+							If wascc Then
+								'The thread is on the line (its CC, a breakpoint for example): it runs the first instruction of the
+								'line (single step, the other threads stay stopped), then the CC is put back. Otherwise the line has
+								'no more CC until the next stop: Continue on a breakpoint did not stop again on it (a loop)
+								Dim As pt_regs rg
+								ptrace(PTRACE_GETREGS, thread(ith).id, NULL, @rg)
+								If rg.xip = lad Then
+									Dim As Long stt, sig
+									For k As Long = 1 To 8
+										ptrace(PTRACE_SINGLESTEP, thread(ith).id, NULL, Cast(Any Ptr, CInt(sig)))
+										If waitpid(thread(ith).id, @stt, &h40000000) <> thread(ith).id Then Exit For '__WALL: also a thread
+										If (stt And &hFF) <> &h7F Then Exit For 'not stopped (ended)
+										sig = (stt Shr 8) And &hFF
+										If sig = 5 Then Exit For 'SIGTRAP: the instruction is done
+										'another signal (before the instruction): given to the thread with the next single step
+									Next
+									dta = ptrace(PTRACE_PEEKTEXT,thread(ith).id,Cast(Any Ptr,lad),NULL)
+									dta = (dta And FIRSTBYTE ) Or &hCC
+									ptrace(PTRACE_POKETEXT,thread(ith).id,Cast(Any Ptr,lad),Cast(Any Ptr,dta))
+								End If
+							End If
 						End If
 						thread(ith).sts=KTHD_RUN
 						thread(ith).rtype=runtype
@@ -3097,6 +3291,18 @@ End Sub
 				MutexUnlock blocker
 				Exit While
 
+			#if defined(__USE_ENC__) AndAlso Not defined(__FB_WIN32__) AndAlso Not defined(__FB_DARWIN__)
+			Case KPT_SYSCALL
+				enc_syscall_th2(thread(threadcur).id)
+			#endif
+
+			Case KPT_DETACH
+				detach_all_th2(thread(threadcur).id)
+				bool1=True
+				CondBroadcast(condid)
+				MutexUnlock blocker
+				Exit While ''wait_signal ends the session (dbgdetached)
+
 			Case KPT_KILL
 				dbg_prt2 "sending sigkill"
 				linux_kill(debugpid,9) ''send SIGKILL
@@ -3156,7 +3362,9 @@ End Sub
 		putbreaks()
 		firsttime=1
 		prun=True
-		runtype=RTSTEP
+		'Start without the option "Stop at the first line": RTFRUN (given by Start) is kept, gest_brk runs to the first
+		'breakpoint
+		If CBool(SkipFirstLineStop = False) OrElse CBool(runtype <> RTFRUN) Then runtype=RTSTEP
 		ptrace(PTRACE_SETOPTIONS, thread(threadcur).id, 0, Cast(Any Ptr,(PTRACE_O_TRACECLONE)))
 		ptrace(PTRACE_CONT,thread(threadcur).id,0,0)
 		'Attach to Process: the other threads (attached and stopped by attach_threads) run too
@@ -3177,9 +3385,7 @@ End Sub
 		MutexLock blocker
 		dbgorders=False
 		MutexUnlock blocker
-		#ifdef __FB_DARWIN__
-			dbg_trace_open()
-		#endif
+		dbg_trace_open()
 		debugpid = dbghand
 		threadnb=0
 		thread(threadcur).id = dbghand
@@ -3205,6 +3411,14 @@ End Sub
 		dbg_prt2 "entering in loop"
 		While 1
 			''waiting loop, exit when debuggee terminated
+			If dbgdetached Then ''Detach (detach_all_th2): the end of the session, the program runs on
+				dbgdetachreq=False
+				prun=False
+				afterkilled=KDONOTHING
+				debugdata=0
+				debugevent=KDBGEXITPROCESS
+				Exit While
+			End If
 			If statussaved Then
 				status=statussaved
 				threadSig=threadsaved
@@ -3215,6 +3429,13 @@ End Sub
 				threadSig=waitpid(-1,@status,__WALL)
 			End If
 			dbg_prt2 "======================================== pid=";threadSig;" ======== status=";Hex(status)
+			#ifndef __FB_DARWIN__
+				'The end of a program detached before (still a child of the IDE): not of this session
+				If dbgdetachedpid <> 0 AndAlso threadSig = dbgdetachedpid AndAlso threadSig <> debugpid Then
+					If WIFEXITED(status) OrElse WIFSIGNALED(status) Then dbgdetachedpid = 0
+					Continue While
+				End If
+			#endif
 			If threadSig=-1 Then
 				dbg_prt2 "thread =-1 so errno=";errno
 				#ifdef __FB_DARWIN__
@@ -3250,7 +3471,32 @@ End Sub
 				
 			ElseIf WIFSTOPPED(status) Then
 				dbg_prt2 "signal stop=";WSTOPSIG(status)
-				
+
+				''Detach (detach_request) while the program ran. macOS: the stop of all the threads, waitpid can give another
+				''thread (DebugMac.bi dbgmac_wait)
+				#ifdef __FB_DARWIN__
+					If dbgdetachreq AndAlso WSTOPSIG(status) = SIGSTOP Then
+				#else
+					If dbgdetachreq AndAlso threadSig = thread(0).id AndAlso WSTOPSIG(status) = SIGSTOP Then
+				#endif
+					dbgdetachreq = False
+					detach_all_th2(threadSig)
+					Continue While ''the loop ends (dbgdetached)
+				End If
+				''Pause (break_request): the thread is stopped, the CC are put, SIGSTOP is not given to the program. macOS: all
+				''the threads are stopped, waitpid can give another thread
+				#ifdef __FB_DARWIN__
+					If dbgbreakreq AndAlso WSTOPSIG(status) = SIGSTOP Then
+				#else
+					If dbgbreakreq AndAlso threadSig = dbgbreaktid AndAlso WSTOPSIG(status) = SIGSTOP Then
+				#endif
+					dbgbreakreq = False
+					dbg_prt2 "pause: CC on every line, thread=";threadSig
+					putremove_breaks(threadSig, 1)
+					ptrace(PTRACE_CONT, threadSig, 0, 0)
+					Continue While
+				End If
+
 				If threadSig<>thread(threadcur).id Then ''other thread than the current ?
 					dbg_prt2 "Thread signal <> current thread=";threadcur," sig=";threadSig
 					If WSTOPSIG(status)<>SIGSTOP Then ''maybe SIGSTOP for new thread so DON'T change threadcur
@@ -3421,8 +3667,8 @@ End Sub
 						End If
 					End If
 					
-				Case SIGSEGV, SIGILL, SIGFPE, SIGBUS
-					''crash : stop on the exact line with the call stack, the user chooses to continue (signal delivered) or not
+				Case SIGSEGV, SIGILL, SIGFPE, SIGBUS, SIGABRT
+					''crash (SIGABRT: abort, an error of the C library): stop on the exact line with the call stack, the user chooses to continue (signal delivered) or not
 					Dim As Long sig = WSTOPSIG(status)
 					crash_analyze_linux(sig)
 					dbg_prt2 "crash signal=";sig;" xip=";Hex(regs.xip);" line=";crashline
@@ -3460,10 +3706,20 @@ End Sub
 						Else
 							newpid=0
 						End If
-						threadnewid=threadSig
-						threadnewidcount=2
-						putremove_breaks(thread(threadnb).id)
+						If runtype<>RTFRUN Then
+							threadnewid=threadSig
+							threadnewidcount=2
+							putremove_breaks(thread(threadnb).id)
+						End If
+						'Start / Continue (RTFRUN): CC only on the breakpoints, the new thread stops on them like the others. With CC on
+						'every line the threads of GTK (created in gtk_icon_theme_get_default for example) made the program stop on the
+						'next line of the main thread
 						ptrace(PTRACE_CONT,thread(threadnb).id,0,0)
+					ElseIf WSTOPSIG(status) <> SIGSTOP Then
+						'Another signal of the program (SIGINT, SIGTERM, SIGUSR1, SIGPIPE...): it is delivered. The thread stayed
+						'stopped and the debugger waited for ever (the program did not end)
+						dbg_prt2 "signal delivered=";WSTOPSIG(status)
+						ptrace(PTRACE_CONT, threadSig, 0, Cast(Any Ptr, CInt(WSTOPSIG(status))))
 					End If
 				End Select
 			Else
@@ -3798,7 +4054,8 @@ End Sub
 				procsk=regs.xsp-2*TSZ
 			ElseIf rline(rln).sv=85 Then
 			#else
-			If rline(rln).sv=85 Then'check if the first instruction is push ebp opcode=85 / push rbp opcode=&h55=85dec
+			If rline(rln).sv=85 OrElse rline(rln).sv=&hF3 Then'check if the first instruction is push ebp opcode=85 / push rbp opcode=&h55=85dec
+				'or endbr64 (F3 0F 1E FA) before push rbp: gcc -fcf-protection (the default of gcc on Ubuntu, -gen gcc)
 			#endif
 				'in this case there is a prologue
 				'at the beginning of proc EBP not updated so use ESP
@@ -3844,6 +4101,26 @@ End Sub
 			Exit Sub
 		End If
 		thread(threadcur).sts=KTHD_STOP ''doing that here because can exit just above and still running
+		'Start without the option "Stop at the first line": the program does not stop at its first line, it runs to its
+		'first breakpoint (as fastrun)
+		If SkipFirstLineStop Then
+			SkipFirstLineStop = False
+			If CBool(runtype = RTFRUN) AndAlso CBool(flagattach = False) Then
+				Dim As Boolean bInBreakPoint
+				For j As Integer = 0 To brknb 'breakpoint
+					If brkol(j).typ < 3 AndAlso brkol(j).ad = ad Then bInBreakPoint = True: Exit For
+				Next
+				If Not bInBreakPoint Then
+					msgdata = 0 ''restore all instructions (ccstate=KCC_NONE)
+					exec_order(KPT_CCALL)
+					For j As Integer = 0 To brknb 'breakpoint
+						If brkol(j).typ < 3 Then WriteProcessMemory(dbghand, Cast(LPVOID, brkol(j).ad), @breakcpu, 1, 0) 'only enabled
+					Next
+					thread_rsm()
+					Exit Sub
+				End If
+			End If
+		End If
 		thread_status()
 		''=========== end of code to move ========================================================
 		If runtype=RTRUN Then
@@ -4174,6 +4451,8 @@ Dim Shared stringadr As Integer
 runtype = RTOFF
 
 #ifdef __FB_WIN32__
+	'Detach (detach_request, wait_debug)
+	Dim Shared As Boolean dbgdetachreq, dbgdetached
 	'====================================================
 	'' starts debuggee for windows
 	'====================================================
@@ -4221,6 +4500,7 @@ runtype = RTOFF
 				dbg_prt ("hand "+Str(dbghand)+" Pid "+Str(dbgprocid))
 			#endif
 			prun=True
+			dbgdetachreq = False
 			'runtype=RTSTEP
 			wait_debug()
 		Else
@@ -4248,6 +4528,7 @@ runtype = RTOFF
 		pinfo.hProcess = dbghand
 		pinfo.dwProcessId = pid
 		prun = True
+		dbgdetachreq = False
 		flagattach = True
 		ThreadsEnter
 		ShowMessages Time & ": " & ML("Attach to Process") & ": " & exename & " (PID " & pid & ")"
@@ -5528,6 +5809,8 @@ Private Function parse_proc(fullname As String) As String
 				namecpt+=1
 				names(namecpt)=mainname
 				p+=1+lg'next name
+				'the name of the procedure (the last one before E) is not a substitution (S3_ of SETBOUNDSEu7INTEGERS3_ is INTEGER)
+				If strg[p-1]=Asc("E") Then namecpt-=1
 			Else 'operator
 				strg2+=" "+parse_op(Mid(strg,p,2))+" " 'extract name of operator
 				p+=2
@@ -6583,6 +6866,12 @@ Function real_path_case(ByRef sPath As String) As String
 	#endif
 End Function
 
+'The name of a source for the messages: as on the disk (source() is in lower case on Windows)
+Function src_shown(sx As Integer) As String
+	If srcpath(sx) <> "" AndAlso LCase(srcpath(sx)) = LCase(source(sx)) Then Return srcpath(sx)
+	Return source(sx)
+End Function
+
 '' -------------------------------
 Private Sub dbg_file(strg As String, value As Integer)
 	Static As String path
@@ -6720,6 +7009,7 @@ Private Sub dbg_proc(strg As String, linenum As Integer, adr As Integer)
 			procnodll=True
 			skipline = False
 			procnb+=1
+			proc(procnb).stale = False 'Edit and Continue of a previous run
 			'dbg_prt2 "in proc=";procname,procnb,sourceix
 			proc(procnb).sr=sourceix
 			proc(procnb).nm=procname
@@ -6820,7 +7110,7 @@ Private Sub dbg_epilog(ofset As Integer)
 		''in case there are procedures after the last line of main
 		For iline As Integer = linenb To 1 Step -1
 			If rline(iline).px=procmain Then
-				For iproc As Integer = 1 To procnb
+				For iproc As Integer = IIf(encloading, encprocstart, 1) To procnb
 					If iproc = procmain Then Continue For
 					If proc(iproc).nu=rline(iline).nu Then
 						If proc(iproc).sr=proc(procmain).sr Then
@@ -8720,7 +9010,7 @@ Sub brk_apply
 					For s As Integer = 0 To tb->txtCode.Content.Lines.Count - 1
 						If Not (CInt(RunningToCursor AndAlso curtb = tb AndAlso s = FSelEndLine) OrElse CInt(Cast(EditControlLine Ptr, tb->txtCode.Content.Lines.Items[s])->Breakpoint)) Then Continue For
 						For k As Integer = 1 To linenb
-							If rline(k).nu=s+1 AndAlso rline(k).sx=j Then 'searching index in rline Then
+							If rline(k).nu=s+1 AndAlso rline(k).sx=j AndAlso CInt(proc(rline(k).px).stale) = 0 Then 'searching index in rline Then
 								If RunningToCursor Then
 									brknumber = 0
 									RunningToCursor = False
@@ -8867,7 +9157,7 @@ End Sub
 	'   <2845>   DW_AT_decl_line   : 91
 	'   <2846>   DW_AT_sibling     : <0x2874>
 	Private Sub dw_type_parse 'DW_TAG_structure_type '09/01/2014
-		If udtmax > TYPEMAX - 1 Then ThreadsEnter: MsgBox(ML("Storing UDT: Max limit reached ") + Str(TYPEMAX)): ThreadsLeave: Exit Sub
+		If udtmax > TYPEMAX - 1 Then ThreadsEnter: MsgBox(ML("Storing UDT: Max limit reached") & " " + Str(TYPEMAX)): ThreadsLeave: Exit Sub
 		udtmax+=1
 		udt(udtmax).what=1
 		udt(udtmax).index=ValInt("&h"+Mid(dwln,6))
@@ -9043,7 +9333,7 @@ End Sub
 	'   <28c>   DW_AT_type        : <0x1a6>
 	'   <290>   DW_AT_sibling     : <0x29b>
 	Private Sub dw_array_parse
-		If udtmax > TYPEMAX - 1 Then ThreadsEnter: MsgBox(ML("Storing UDT array: Max limit reached ") + Str(TYPEMAX)): ThreadsLeave: Exit Sub
+		If udtmax > TYPEMAX - 1 Then ThreadsEnter: MsgBox(ML("Storing UDT array: Max limit reached") & " " + Str(TYPEMAX)): ThreadsLeave: Exit Sub
 		udtmax+=1
 		udt(udtmax).what=3
 		udt(udtmax).index=ValInt("&h"+Mid(dwln,6))
@@ -9155,6 +9445,7 @@ End Sub
 		Line Input #dwff, dwln 'skip external
 		If InStr(dwln,"DW_AT_external    : 1") Then Line Input #dwff, dwln
 		procnb+=1
+		proc(procnb).stale = False 'Edit and Continue of a previous run
 		proc(procnb).nm=RTrim(Mid(dwln,InStr(dwln,":")+2),Any" "+Chr(9))
 		proc(procnb).nm=cutup_proc(proc(procnb).nm+":") ''23/07/2015
 		'dbg_prt2 ("PRC==="+proc(procnb).nm+"xx")'23/07/2015
@@ -9850,9 +10141,10 @@ Private Function elf_extract(filename As String) As Integer
 					Get #1, sec + 1, *Cast(UByte Ptr, @sectnm), 16
 					Get #1, sec + 41, sectsize
 					Get #1, sec + 49, sectoff
-					If sectnm = ".dbgdat" Then
+					'(gas64 of fbc 1.20: Mach-O names without the dot, dbgdat and dbgstr)
+					If sectnm = ".dbgdat" OrElse sectnm = "dbgdat" Then
 						dbg_dat_of = sectoff: dbg_dat_size = sectsize
-					ElseIf sectnm = ".dbgstr" Then
+					ElseIf sectnm = ".dbgstr" OrElse sectnm = "dbgstr" Then
 						dbg_str_of = sectoff
 					End If
 				Next
@@ -10679,8 +10971,15 @@ Private Sub process_terminated()
 		GetExitCodeProcess(pinfo.hProcess, @ExitCode)
 	#endif
 	Var Result = ExitCode
-	ShowMessages(Time & ": " & ML("Application finished. Returned code") & ": " & Result & " - " & Err2Description(Result))
-	CheckProfiler GetFolderName(exename), exename
+	Dim As Boolean bDetached = dbgdetached
+	dbgdetached = False
+	If bDetached Then
+		'Detach: the program runs on without the debugger
+		ShowMessages(Time & ": " & ML("The program was detached from the debugger, it runs on."))
+	Else
+		ShowMessages(Time & ": " & ML("Application finished. Returned code") & ": " & Result & " - " & Err2Description(Result))
+		CheckProfiler GetFolderName(exename), exename
+	End If
 	ChangeEnabledDebug True, False, False
 	#ifndef __DBG_MFF_UI__
 		If CurrentTimer <> 0 Then KillTimer 0, CurrentTimer
@@ -10690,12 +10989,13 @@ Private Sub process_terminated()
 	'menu_enable()
 	'shortcut_enable()
 	
+	'Terminated by the user (End, kill_program): no message, the user knows it (Output has the line of the end)
 	#ifdef __FB_WIN32__
-		ThreadsEnter: MsgBox(ML("END OF DEBUGGED PROCESS"), App.Title): ThreadsLeave
+		If flagkill = False AndAlso bDetached = False Then ThreadsEnter: MsgBox(ML("END OF DEBUGGED PROCESS"), App.Title): ThreadsLeave
 		MutexUnlock blocker
 		MutexLock blocker
 	#else
-		ThreadsEnter: MsgBox(ML("END OF DEBUGGED PROCESS") + " " + ML("afterkilled code=") + Str(afterkilled), App.Title): ThreadsLeave
+		If flagkill = False AndAlso bDetached = False Then ThreadsEnter: MsgBox(ML("END OF DEBUGGED PROCESS") + " " + ML("afterkilled code=") + Str(afterkilled), App.Title): ThreadsLeave
 		Select case As Const afterkilled
 		Case KDONOTHING
 			Exit Sub
@@ -10710,33 +11010,53 @@ Private Sub process_terminated()
 	#endif
 End Sub
 
+''Terminates the program of the Integrated IDE Debugger without a question (End). The OS frees its memory and handles,
+''only the data not saved by the program (buffers of files...) is lost
+Sub kill_program()
+	If prun = False Then Exit Sub
+	flagkill = True
+	#ifdef __FB_WIN32__
+		Dim As Long retcode, lasterr
+		retcode=TerminateProcess(dbghand,999)
+		lasterr=GetLastError
+		#ifdef fulldbg_prt
+			dbg_prt ("return code terminate process ="+Str(retcode)+" lasterror="+GetErrorString(lasterr))
+		#endif
+		Dim As DebuggerTypes CurrentDebugger = IIf(tbt32Bit->Checked, CurrentDebuggerType32, CurrentDebuggerType64)
+		If CurrentDebugger = IntegratedIDEDebugger Then
+			thread_rsm()
+		End If
+		'The thread of the debugger gives each event (also the end of the program) when the IDE releases blocker (the
+		'IDE keeps it, debug_event releases it): released here while waiting, else both threads wait for ever. The end
+		'(KDBGEXITPROCESS) is then handled by the timer of the IDE (process_terminated)
+		Dim As Integer iWait
+		While prun AndAlso iWait < 200
+			MutexUnlock blocker
+			Sleep 20, 1
+			MutexLock blocker
+			iWait += 1
+		Wend
+	#else
+		dbgbreakreq = False
+		'Stopped (the thread of the debugger waits for orders in brp_stop): it kills the program. Running: the thread of
+		'the debugger is in waitpid and would not answer the order (the IDE waited for ever), SIGKILL from here
+		MutexLock blocker
+		Dim As Boolean bStopped = dbgorders
+		MutexUnlock blocker
+		If bStopped Then
+			If exec_order(KPT_KILL) = False Then linux_kill(thread(0).id,9) ''macOS: not waiting in brp_stop
+		Else
+			linux_kill(thread(0).id,9)
+		End If
+	#endif
+End Sub
+
+''Terminates the program after a question (a new start while it runs)
 Private Function kill_process(text As String) As Integer
-	Dim As Long retcode,lasterr
 	If prun Then ''debuggee waiting or running Then
 		If MsgBox(ML("Kill current running Program?") & " " & text + Chr(10) + Chr(10) + _
-			ML("USE CARREFULLY SYSTEM CAN BECOME UNSTABLE, LOSS OF DATA, MEMORY LEAK") + Chr(10) + _
-			ML("Try to close your program first"), , mtWarning, btYesNo) = mrYes Then
-			flagkill = True
-			#ifdef __FB_WIN32__
-				retcode=TerminateProcess(dbghand,999)
-				lasterr=GetLastError
-				#ifdef fulldbg_prt
-					dbg_prt ("return code terminate process ="+Str(retcode)+" lasterror="+GetErrorString(lasterr))
-				#endif
-				Dim As DebuggerTypes CurrentDebugger = IIf(tbt32Bit->Checked, CurrentDebuggerType32, CurrentDebuggerType64)
-				If CurrentDebugger = IntegratedIDEDebugger Then
-					thread_rsm()
-				End If
-				While prun:Sleep 500:Wend
-			#else
-				'dbg_prt2 "Killing process=";pid
-				If runtype=RTSTEP Then ''waiting
-					If exec_order(KPT_KILL) = False Then linux_kill(thread(0).id,9) ''macOS: not waiting in brp_stop
-				Else ''running
-					linux_kill(thread(0).id,9)
-				End If
-				'dbg_prt2"end of cmd exit"
-			#endif
+			ML("The program is terminated, its unsaved data can be lost."), , mtWarning, btYesNo) = mrYes Then
+			kill_program()
 			Return True
 		Else
 			Return False
@@ -11914,7 +12234,7 @@ End Function
 		nline += 1 'in source 1 to n <> inside richedit 0 to n-1
 		lclproc = 0
 		For i As Integer = 1 To linenb
-			If rline(i).nu = nline AndAlso rline(i).sx = shwtab Then 'is executable (known) line ?
+			If rline(i).nu = nline AndAlso rline(i).sx = shwtab AndAlso CInt(proc(rline(i).px).stale) = 0 Then 'is executable (known) line ?
 				lclproc = rline(i).px: Exit For ' with known line we know also the proc...
 			End If
 		Next
@@ -12712,7 +13032,7 @@ End Sub
 		l = iSelEndLine 'sendmessage(dbgrichedit,EM_EXLINEFROMCHAR,0,-1) 'get line
 		
 		For i=1 To linenb  'check nline
-			If rline(i).nu=l+1 And rline(i).sx=shwtab Then
+			If rline(i).nu=l+1 AndAlso rline(i).sx=shwtab AndAlso CInt(proc(rline(i).px).stale) = 0 Then
 				If rline(i+1).nu=l+1 And rline(i+1).sx=shwtab Then i+=1 'weird case : first line main proc
 				Exit For
 			End If
@@ -12848,7 +13168,7 @@ Private Function crash_frame_text(nfrm As Integer, ad As UInteger) As String
 	Dim As Integer l = line_from_adr(ad)
 	Dim As String s = "#" & nfrm & "  "
 	If l = 0 Then Return s & "0x" & Hex(ad)
-	s &= proc(rline(l).px).nm & "  " & GetFileName(source(rline(l).sx)) & "(" & rline(l).nu & ")"
+	s &= proc(rline(l).px).nm & "  " & GetFileName(src_shown(rline(l).sx)) & "(" & rline(l).nu & ")"
 	Return s
 End Function
 #ifdef __FB_WIN32__
@@ -13287,7 +13607,7 @@ End Sub
 		
 		For i=1 To linenb
 			'?rline(i).nu, l+1, proc(rline(i).pr).sr, shwtab
-			If rline(i).nu=l+1 And rline(i).sx=shwtab Then Exit For 'check nline
+			If rline(i).nu=l+1 AndAlso rline(i).sx=shwtab AndAlso CInt(proc(rline(i).px).stale) = 0 Then Exit For 'check nline
 		Next
 		If i>linenb Then MsgBox(ML("Break point Not possible: Inaccessible line (not executable)")) :Exit Sub
 		For j As Integer =1 To procnb
@@ -13785,6 +14105,9 @@ End Sub
 		If ad>=procfn Then
 				'Attach to Process: the break of Windows, the program stops at once
 				If flagattach AndAlso attach_stop() Then Exit Sub
+				'thread_search has suspended the thread: a 32-bit program (WOW64) has a second first breakpoint
+				'(STATUS_WX86_BREAKPOINT) when the thread is already running (KTHD_RUN): thread_resume resumes it only stopped
+				If thread(threadcur).sts = KTHD_RUN Then thread(threadcur).sts = KTHD_STOP
 				thread_resume()
 				Exit Sub 'out of normal area, the first exception breakpoint is dummy or in case of use of debugbreak
 			End If
@@ -14135,6 +14458,11 @@ Sub fastrun() 'running until cursor or breakpoint !!! Be carefull
 		End If
 	Next
 	DeleteDebugCursor
+	#ifndef __FB_WIN32__
+		'Linux: the continuation (KPT_CONTALL) runs the instruction of the breakpoint of the current line and puts its CC
+		'back, so CC stays only on the breakpoints (with CC on every line the program stopped at the next line of any thread)
+		bInBreakPoint = False
+	#endif
 	If bInBreakPoint Then
 		FastRunning = True
 	Else
@@ -14145,6 +14473,10 @@ Sub fastrun() 'running until cursor or breakpoint !!! Be carefull
 		For j As Integer = 0 To brknb 'breakpoint
 			If brkol(j).typ<3 Then WriteProcessMemory(dbghand,Cast(LPVOID,brkol(j).ad),@breakcpu,1,0) 'only enabled
 		Next
+		#ifndef __FB_WIN32__
+			'CC only on the breakpoints: Step puts them back on every line (Windows: at the stop, gest_brk)
+			ccstate=KCC_NONE
+		#endif
 	End If
 	runtype=RTFRUN
 	fasttimer=Timer
@@ -14172,6 +14504,115 @@ End Sub
 		End If
 	End Sub
 	
+	'Detach (Windows): the program runs on without the debugger. The IDE asks it (detach_request), the thread of the
+	'debugger makes it between two events (wait_debug, DebugActiveProcessStop only from the thread of the debugger).
+	'The end of the session is given to the IDE as the end of the program (process_terminated with dbgdetached)
+	Function detach_request() As Boolean
+		If CBool(prun = False) OrElse CBool(dbghand = 0) OrElse dbgdetachreq Then Return False
+		dbgdetachreq = True
+		Return True
+	End Function
+
+	'The line of this address (0: none)
+	Private Function detach_line(ByVal adr As UInteger) As Integer
+		If adr = 0 Then Return 0
+		For j As Integer = 1 To linenb
+			If rline(j).ad = adr Then Return j
+		Next
+		Return 0
+	End Function
+
+	'The thread of the debugger: every thread suspended, the instructions of the lines restored (the code of Edit and
+	'Continue stays: its jumps are not lines), no trace and no hardware watch, the events already there continued (a CC
+	'of a line just hit: its line again from its first byte), then the program is detached and its threads resumed.
+	'Returns False if the program has ended meanwhile (EXIT_PROCESS_DEBUG_EVENT: the normal end, ExitCode)
+	Private Function detach_win(ByRef ExitCode As Long) As Boolean
+		Dim As Integer dummy 'used to align vcontext
+		Dim vcontext As DBGCONTEXT
+		Dim As Boolean bSuspended(threadnb)
+		For ith As Integer = 0 To threadnb
+			If thread(ith).hd <> 0 AndAlso SuspendThread(thread(ith).hd) <> &hFFFFFFFF Then bSuspended(ith) = True
+		Next
+		For j As Integer = 1 To linenb
+			If rline(j).ad <> 0 Then WriteProcessMemory(dbghand, Cast(LPVOID, rline(j).ad), @rline(j).sv, 1, 0)
+		Next
+		ssadr = 0
+		ccstate = KCC_NONE
+		For ith As Integer = 0 To threadnb
+			If bSuspended(ith) = False Then Continue For
+			vcontext.ContextFlags = CONTEXT_CONTROL Or CONTEXT_DEBUG_REGISTERS
+			If DbgGetThreadContext(thread(ith).hd, @vcontext) Then
+				vcontext.EFlags = BitReset(vcontext.EFlags, 8) 'trace flag
+				vcontext.Dr7 And= Not Cast(Integer, &hF0003) 'the hardware watch of Break on Variable
+				vcontext.Dr6 = 0
+				DbgSetThreadContext(thread(ith).hd, @vcontext)
+			End If
+		Next
+		FlushInstructionCache(dbghand, NULL, 0)
+		'the events already there (the threads are suspended: no new ones)
+		Dim DebugEv As DEBUG_EVENT
+		Dim As Boolean bEnded
+		While WaitForDebugEvent(@DebugEv, 0)
+			Dim As Long dwStatus = DBG_CONTINUE
+			Select Case DebugEv.dwDebugEventCode
+			Case EXCEPTION_DEBUG_EVENT
+				Dim As UInteger adr = Cast(UInteger, DebugEv.u.Exception.ExceptionRecord.ExceptionAddress)
+				Select Case DebugEv.u.Exception.ExceptionRecord.ExceptionCode
+				Case EXCEPTION_BREAKPOINT, &h4000001F
+					If detach_line(adr) Then
+						For ith As Integer = 0 To threadnb
+							If thread(ith).id = DebugEv.dwThreadId Then
+								vcontext.ContextFlags = CONTEXT_CONTROL
+								If DbgGetThreadContext(thread(ith).hd, @vcontext) AndAlso vcontext.regip = adr + 1 Then
+									vcontext.regip = adr
+									DbgSetThreadContext(thread(ith).hd, @vcontext)
+								End If
+								Exit For
+							End If
+						Next
+					End If
+				Case EXCEPTION_SINGLE_STEP, &h4000001E
+				Case Else
+					dwStatus = DBG_EXCEPTION_NOT_HANDLED 'an exception of the program: for the program
+				End Select
+			Case LOAD_DLL_DEBUG_EVENT
+				If DebugEv.u.LoadDll.hFile Then CloseHandle(DebugEv.u.LoadDll.hFile)
+			Case EXIT_PROCESS_DEBUG_EVENT
+				ExitCode = DebugEv.u.ExitProcess.dwExitCode
+				bEnded = True
+			End Select
+			ContinueDebugEvent(DebugEv.dwProcessId, DebugEv.dwThreadId, dwStatus)
+			If bEnded Then Exit While
+		Wend
+		If bEnded = False Then
+			'DebugActiveProcessStop closes the handles of the threads given by the events: their copies resume them
+			Dim As HANDLE hDup(threadnb)
+			For ith As Integer = 0 To threadnb
+				If bSuspended(ith) Then DuplicateHandle(GetCurrentProcess(), thread(ith).hd, GetCurrentProcess(), @hDup(ith), 0, False, DUPLICATE_SAME_ACCESS)
+			Next
+			DebugSetProcessKillOnExit(False)
+			If DebugActiveProcessStop(dbgprocid) = 0 Then
+				dbg_prt2 "DebugActiveProcessStop error=";GetLastError()
+			End If
+			For ith As Integer = 0 To threadnb
+				If hDup(ith) = 0 Then Continue For
+				'the threads stopped by the debugger (thread_search: SuspendThread), then the suspend of detach_win
+				If thread(ith).sts = KTHD_STOP OrElse thread(ith).sts = KTHD_BLKD Then ResumeThread(hDup(ith))
+				ResumeThread(hDup(ith))
+				CloseHandle(hDup(ith))
+				thread(ith).sts = KTHD_RUN
+				thread(ith).hd = 0
+			Next
+		End If
+		CloseHandle(dbghand)
+		CloseHandle(dbghfile)
+		CloseHandle(dbghthread)
+		For i As Integer = 1 To dllnb
+			CloseHandle dlldata(i).hdl
+		Next
+		Return Not bEnded
+	End Function
+
 	Function wait_debug() As Integer
 		Dim DebugEv As debug_event    ' debugging event information
 		Dim dwContinueStatus As Long = DBG_CONTINUE ' exception continuation
@@ -14184,8 +14625,27 @@ End Sub
 		' Wait for a debugging event to occur. The second parameter indicates
 		' that the function does not return until a debugging event occurs.
 		Do
-			If WaitForDebugEvent(@DebugEv, INFINITE) = 0 Then
+			If dbgdetachreq Then
+				'Detach (detach_request): between two events (each one is continued)
+				dbgdetachreq = False
+				Dim As Long ExitCode
+				If detach_win(ExitCode) Then
+					dbgdetached = True
+					debugdata = 0
+				Else
+					debugdata = ExitCode
+				End If
+				debugevent = KDBGEXITPROCESS
+				MutexLock blocker
+				MutexUnlock blocker
+				prun = False
+				runtype = RTEND
+				Exit Do
+			End If
+			'A time limit: a Detach asked while the program is stopped (no event) is made
+			If WaitForDebugEvent(@DebugEv, 100) = 0 Then
 				ErrNumber = GetLastError
+				If ErrNumber = ERROR_SEM_TIMEOUT Then Continue Do
 				ContinueDebugEvent(DebugEv.dwProcessId, DebugEv.dwThreadId, dwContinueStatus)
 				Exit Function
 			End If
@@ -14856,6 +15316,23 @@ Private Sub reinit()
 	threadlistidx=-1
 	prolog=0
 End Sub
+#ifdef __DBG_MFF_UI__
+	'==============================
+	'' A new debugging (in the main thread, before the start sets runtype): the data and the views of the previous one
+	'' are removed (Windows: re_ini), otherwise Locals showed "Globals" twice and the procedures of the previous program again.
+	'' Not in the thread of the start: the timers of the debugger (TIMERPROC, DEBUG_EVENT) run in the main thread
+	'==============================
+	Sub DebugSessionReset()
+		'The items of the trees are removed: no pointer to them stays (thread_text wrote into a freed item)
+		For i As Integer = 0 To THREADMAX
+			thread(i).tv = 0
+		Next
+		reinit()
+		tviewvar->Nodes.Clear
+		tviewprc->Nodes.Clear
+		tviewthd->Nodes.Clear
+	End Sub
+#endif
 '================================================================
 '' check if exe bitness if not wrong 32bit<>64bit windows only
 '================================================================
@@ -15008,12 +15485,13 @@ End Sub
 	#ifdef __USE_GTK__
 		Dim Shared As guint w9T(50000)
 		
+		'The timer of SetTimer: 0 is 1 there too. A timer which is not there (never set, killed, or its procedure returned
+		'False: GLib removed it) is not removed ("GLib-CRITICAL g_source_remove: assertion 'tag > 0' failed")
 		Sub KillTimer(hwnd As Any Ptr = 0, idTimer As Long)
-			
-			g_source_remove_ (w9T(idTimer))
-			
-			w9T(idTimer) = 0
-			
+			Dim As Long IDTimer_ = IIf(idTimer = 0, 1, idTimer)
+			If IDTimer_ < 0 OrElse IDTimer_ > UBound(w9T) Then Exit Sub
+			If w9T(IDTimer_) <> 0 AndAlso g_main_context_find_source_by_id(NULL, w9T(IDTimer_)) <> 0 Then g_source_remove_(w9T(IDTimer_))
+			w9T(IDTimer_) = 0
 		End Sub
 		
 		Function SetTimer(hwnd As Any Ptr = 0, ByRef idTimer As Long, iElapse As Long, pTimerProc As Any Ptr) As Long
@@ -15023,11 +15501,8 @@ End Sub
 			Dim As Long IDTimer_ = idTimer
 			If idTimer = 0 Then IDTimer_ = 1
 			
-			If w9T(IDTimer_) <> 0 Then
-				
-				'KillTimer(0, IDTimer_)
-				
-			End If
+			'The timer with this number again: the old one is removed (it ran on and KillTimer could not remove it any more)
+			KillTimer(0, IDTimer_)
 			
 			'		If pTimerProc = 0 Then
 			'
@@ -18202,3 +18677,6 @@ End Sub
 		End If
 	End Sub
 #endif
+
+'Edit and Continue (Debug > Apply Code Changes)
+#include once "DebugEnc.bas"

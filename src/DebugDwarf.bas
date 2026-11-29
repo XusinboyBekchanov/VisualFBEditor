@@ -1,3 +1,9 @@
+'#########################################################
+'#  DebugDwarf.bas                                       #
+'#  This file is part of VisualFBEditor                  #
+'#  Authors: Xusinboy Bekchanov (bxusinboy@mail.ru)      #
+'#########################################################
+
 '' Integrated IDE Debugger: the programs compiled with -gen gcc -g
 ''
 '' gas and gas64 write STABS (.stab/.stabstr, .dbgdat/.dbgstr), gcc writes DWARF 2-5 (.debug_info, .debug_abbrev,
@@ -77,6 +83,52 @@ Dim Shared As Boolean dwmacho 'the file is a Mach-O
 Dim Shared As Boolean dwarm64 'the code is of arm64 (Mach-O): the frame register is x29, not rbp/ebp
 Dim Shared As LongInt dwspofs = -1 'arm64: x29 - sp after the prologue of the procedure (DW_OP_breg31), -1: unknown
 Dim Shared As String dwuuid 'LC_UUID of the Mach-O (the .dSYM must be the one of the program)
+'Edit and Continue (DebugEnc.bas): the STABS of the DWARF are kept in dwcap* (not given to the debugger)
+'codes of gas64 (100, 132, 36, 68, 224, 128, 160, 38, 40) and: 0 start of a module, 997 procedure added by the
+'compiler (before its end), 998 frofs, 999 rvadr of the procedure, 996 32-bit: a line before main
+Dim Shared As Boolean dwcap
+Dim Shared As Long dwobjshift = 40 'COFF object: the address of section i is i Shl dwobjshift
+Dim Shared As Long dwcapcod(Any), dwcapdesc(Any), dwcapnb
+Dim Shared As LongInt dwcapval(Any)
+Dim Shared As String dwcaps(Any)
+
+Private Sub dwc_add(ByVal cod As Long, ByVal desc As Long, ByVal value As LongInt, ByRef s As String)
+	If dwcapnb > UBound(dwcapcod) Then
+		Dim As Long n = dwcapnb * 2 + 256
+		ReDim Preserve dwcapcod(n): ReDim Preserve dwcapdesc(n): ReDim Preserve dwcapval(n): ReDim Preserve dwcaps(n)
+	End If
+	dwcapcod(dwcapnb) = cod: dwcapdesc(dwcapnb) = desc: dwcapval(dwcapnb) = value: dwcaps(dwcapnb) = s
+	dwcapnb += 1
+End Sub
+
+Private Sub dwc_include(ByRef s As String)
+	If dwcap Then dwc_add(132, 0, 0, s) Else dbg_include(s)
+End Sub
+
+Private Sub dwc_proc(ByRef s As String, ByVal ln As Long, ByVal adr As LongInt)
+	If dwcap Then dwc_add(36, ln, adr, s) Else dbg_proc(s, ln, adr)
+End Sub
+
+Private Sub dwc_line(ByVal ln As Long, ByVal ofs As LongInt)
+	If dwcap Then dwc_add(68, ln, ofs, "") Else dbg_line(ln, ofs)
+End Sub
+
+Private Sub dwc_epilog(ByVal ofs As LongInt)
+	If dwcap Then dwc_add(224, 0, ofs, "") Else dbg_epilog(ofs)
+End Sub
+
+Private Sub dwc_var(ByRef s As String, ByVal v As LongInt)
+	If dwcap = False Then parse_var(s, v): Exit Sub
+	Dim As Long p = InStr(s, ":"), cod = 128
+	If p > 0 Then
+		Select Case Mid(s, p + 1, 1)
+		Case "p", "v": cod = 160
+		Case "S": cod = 40
+		Case "V": cod = 38
+		End Select
+	End If
+	dwc_add(cod, 0, v, s)
+End Sub
 
 '' ---------------------------------------------------------------------------------------------------------------
 '' Reading
@@ -681,7 +733,7 @@ Private Function dw_udt(ByVal i As Long, ByVal nest As Long) As String
 	If members = "" Then dwdie(i).stab = -1: Return "7" 'parse_udt needs a member
 	Dim As String nm = dw_cleanname(dwdie(i).nm)
 	If nm = "" Then nm = "UDT"
-	parse_var(nm + ":Tt" + Str(dwdie(i).stab) + "=s" + Str(dw_tsize(i)) + members + ";", 0)
+	dwc_var(nm + ":Tt" + Str(dwdie(i).stab) + "=s" + Str(dw_tsize(i)) + members + ";", 0)
 	Return Str(dwdie(i).stab)
 End Function
 
@@ -854,14 +906,15 @@ Private Sub dw_procs()
 		If df < dwfilelo OrElse df > dwfilehi OrElse dwfilefb(df) = 0 Then df = dwrow(rr(1)).fl
 		Dim As String pnm = dwdie(ip).nm
 		Dim As Long declline = IIf(dwdie(ip).declline > 0, dwdie(ip).declline, 1)
-		dbg_include(dwfile(df))
-		If CBool(Not T64) AndAlso CBool(pnm = "main") AndAlso flagmain Then linenb += 1 'dbg_proc removes the line of the stabd of gas
-		dbg_proc(pnm + IIf(dwdie(ip).ext, ":F", ":f") + dw_tdesc(dwdie(ip).typ), declline, lo + dwdelta)
-		If skipline Then Continue For
+		dwc_include(dwfile(df))
+		If CBool(Not T64) AndAlso CBool(pnm = "main") AndAlso dwcap Then dwc_add(996, 0, 0, "") 'replay: linenb += 1
+		If CBool(Not T64) AndAlso CBool(pnm = "main") AndAlso flagmain AndAlso CBool(Not dwcap) Then linenb += 1 'dbg_proc removes the line of the stabd of gas
+		dwc_proc(pnm + IIf(dwdie(ip).ext, ":F", ":f") + dw_tdesc(dwdie(ip).typ), declline, lo + dwdelta)
+		If skipline AndAlso Not dwcap Then Continue For
 		'The parameters and the variables
 		Dim As LongInt cfa = dw_cfa(lo), fbofs = cfa, v
 		dwspofs = IIf(dwarm64, dw_arm64_fpofs(lo), -1)
-		proc(procnb).frofs = cfa - 2 * dwasz 'lea rbp, [rsp+n]: the previous rbp is not at [rbp]
+		If dwcap Then dwc_add(998, 0, cfa - 2 * dwasz, "") Else proc(procnb).frofs = cfa - 2 * dwasz 'lea rbp, [rsp+n]: the previous rbp is not at [rbp]
 		If dwdie(ip).fbp <> 0 AndAlso dwdie(ip).fbl > 0 Then
 			Dim As UByte Ptr q = dwdie(ip).fbp + 1
 			Dim As UByte op = dwdie(ip).fbp[0]
@@ -878,7 +931,9 @@ Private Sub dw_procs()
 			Dim As Long k = dw_loc(dwdie(j).locp, dwdie(j).locl, fbofs, v)
 			If k = 0 Then Continue For
 			If tag = &h34 AndAlso Left(dwdie(j).nm, 10) = "fb$result$" Then
-				If k = 1 AndAlso v <> 0 Then proc(procnb).rvadr = v 'the return value
+				If k = 1 AndAlso v <> 0 Then
+					If dwcap Then dwc_add(999, 0, v, "") Else proc(procnb).rvadr = v 'the return value
+				End If
 				Continue For
 			End If
 			Dim As String vnm = dw_varname(dwdie(j).nm)
@@ -889,19 +944,19 @@ Private Sub dw_procs()
 				If t > 0 AndAlso (dwdie(t).tag = &h0f OrElse dwdie(t).tag = &h10) Then
 					t2 = dw_strip(dwdie(t).typ)
 					If t2 > 0 AndAlso (dwdie(t2).tag = &h13 OrElse dwdie(t2).tag = &h17 OrElse dw_stdtyp(t2) = 13) Then
-						parse_var(vnm + ":v" + dw_tdesc(dwdie(t).typ), v) 'Byref String / UDT
+						dwc_var(vnm + ":v" + dw_tdesc(dwdie(t).typ), v) 'Byref String / UDT
 						Continue For
 					End If
 				End If
-				parse_var(vnm + ":p" + dw_tdesc(dwdie(j).typ), v)
+				dwc_var(vnm + ":p" + dw_tdesc(dwdie(j).typ), v)
 			ElseIf k = 2 Then 'static
-				parse_var(vnm + ":V" + dw_tdesc(dwdie(j).typ), v + dwdelta)
+				dwc_var(vnm + ":V" + dw_tdesc(dwdie(j).typ), v + dwdelta)
 			Else
-				parse_var(vnm + ":" + dw_tdesc(dwdie(j).typ), v)
+				dwc_var(vnm + ":" + dw_tdesc(dwdie(j).typ), v)
 			End If
 		Next
 		'The lines: line 1 at the beginning like gas64, the first row (the prologue) is in it
-		dbg_line(1, 0)
+		dwc_line(1, 0)
 		Dim As Long cf = df, pl = 1, pf = df, nlines
 		Dim As ULongInt lastad = lo
 		Dim As Boolean allsame = True
@@ -909,14 +964,19 @@ Private Sub dw_procs()
 			Dim As Long ir = rr(i)
 			If dwrow(ir).ad = lo Then Continue For
 			If dwrow(ir).ln = pl AndAlso dwrow(ir).fl = pf Then Continue For
-			If dwrow(ir).fl <> cf Then cf = dwrow(ir).fl: dbg_include(dwfile(cf))
-			dbg_line(dwrow(ir).ln, dwrow(ir).ad - lo)
+			If dwrow(ir).fl <> cf Then cf = dwrow(ir).fl: dwc_include(dwfile(cf))
+			dwc_line(dwrow(ir).ln, dwrow(ir).ad - lo)
 			pl = dwrow(ir).ln: pf = dwrow(ir).fl: lastad = dwrow(ir).ad: nlines += 1
 			If pl <> declline Then allsame = False
 		Next
-		dbg_epilog(lastad - lo) 'the last line (End Sub/Function) is the last instruction of the procedure
-		If cf <> df Then dbg_include(dwfile(df))
-		dbg_proc("", 0, hi - lo)
+		dwc_epilog(lastad - lo) 'the last line (End Sub/Function) is the last instruction of the procedure
+		If cf <> df Then dwc_include(dwfile(df))
+		If dwcap Then
+			If pnm <> "main" AndAlso Left(pnm, 2) = "_Z" AndAlso (nlines = 0 OrElse allsame) Then dwc_add(997, 0, 0, "")
+			dwc_add(36, 0, hi - lo, "")
+			Continue For
+		End If
+		dwc_proc("", 0, hi - lo)
 		'The procedures added by the compiler (constructor, destructor, Let of a Type) have only the line of the Type
 		If procnb <> procmain AndAlso Left(pnm, 2) = "_Z" AndAlso (nlines = 0 OrElse allsame) Then
 			proc(procnb).nu = -1
@@ -934,19 +994,34 @@ Private Function dw_cu() As Long
 	If dwdienb < 1 OrElse (dwdie(1).tag <> &h11 AndAlso dwdie(1).tag <> &h3c) Then Return 0
 	Dim As String cuname = dwdie(1).nm, compdir = dwcompdir
 	If dwstmt < 0 OrElse dw_lines(dwstmt, compdir) = False Then Return 0
-	'The main source: <name of the C file>.bas or the first source
+	'The main source: <name of the C file>.bas (or .frm, ...: the same name without the extension) or the first source
 	Dim As Integer imain = -1
 	Dim As String basnm = LCase(dw_path("", cuname, compdir))
-	If InStrRev(basnm, ".") Then basnm = Left(basnm, InStrRev(basnm, ".") - 1) + ".bas"
+	If InStrRev(basnm, ".") > InStrRev(basnm, Any "\/") Then basnm = Left(basnm, InStrRev(basnm, ".") - 1)
 	For i As Integer = dwfilelo To dwfilehi
 		If dwfilefb(i) Then
 			If imain = -1 Then imain = i
-			If LCase(dwfile(i)) = basnm Then imain = i: Exit For
+			Dim As String fnm = LCase(dwfile(i))
+			If InStrRev(fnm, ".") > InStrRev(fnm, Any "\/") Then fnm = Left(fnm, InStrRev(fnm, ".") - 1)
+			If fnm = basnm Then imain = i: Exit For
 		End If
 	Next
 	If imain = -1 Then Return 0
-	dbg_include(dwfile(imain))
-	stabstdlast = TYPESTD
+	If dwcap Then
+		'the start of a module: its folder and its file (relative when it is in the folder)
+		Dim As String cd = compdir, fl = dwfile(imain)
+		#ifdef __FB_WIN32__
+			If cd <> "" AndAlso Right(cd, 1) <> "\" AndAlso Right(cd, 1) <> "/" Then cd &= "\"
+		#else
+			If cd <> "" AndAlso Right(cd, 1) <> "/" Then cd &= "/"
+		#endif
+		If cd <> "" AndAlso LCase(Left(fl, Len(cd))) = LCase(cd) Then fl = Mid(fl, Len(cd) + 1)
+		dwc_add(0, 0, 0, "")
+		If cd <> "" Then dwc_add(100, 0, 0, cd)
+		dwc_add(100, 0, 0, fl)
+	End If
+	dwc_include(dwfile(imain))
+	If Not dwcap Then stabstdlast = TYPESTD
 	dwtypecnt = TYPESTD
 	'The global variables
 	Dim As LongInt v
@@ -954,12 +1029,12 @@ Private Function dw_cu() As Long
 		If dwdie(i).tag = &h34 AndAlso dwdie(i).depth = 1 AndAlso dwdie(i).decl = 0 Then
 			If dw_loc(dwdie(i).locp, dwdie(i).locl, 0, v) = 2 Then
 				Dim As String vnm = dw_varname(dwdie(i).nm)
-				If vnm <> "" Then parse_var(vnm + ":S" + dw_tdesc(dwdie(i).typ), v + dwdelta)
+				If vnm <> "" Then dwc_var(vnm + ":S" + dw_tdesc(dwdie(i).typ), v + dwdelta)
 			End If
 		End If
 	Next
 	dw_procs()
-	dbg_file("", 0) 'end of the module: the next UDTs after these ones
+	If dwcap Then dwc_add(100, 0, 0, "") Else dbg_file("", 0) 'end of the module: the next UDTs after these ones
 	Return 1
 End Function
 
@@ -1049,6 +1124,8 @@ Private Function dw_sections() As LongInt
 	End If
 	If dwbuf[0] = &h7F AndAlso dwbuf[1] = Asc("E") AndAlso dwbuf[2] = Asc("L") AndAlso dwbuf[3] = Asc("F") Then
 		Dim As Boolean e64 = dwbuf[4] = 2
+		'object file (Edit and Continue, ET_REL): section i at i Shl 40 like a COFF object
+		Dim As Boolean erel = dwbuf[16] = 1 AndAlso dwbuf[17] = 0
 		Dim As ULongInt shoff
 		Dim As Integer shentsize, shnum, shstrndx
 		p = dwbuf + IIf(e64, &h28, &h20): shoff = dw_rd(p, IIf(e64, 8, 4))
@@ -1064,7 +1141,32 @@ Private Function dw_sections() As LongInt
 			Dim As ULongInt fo = dw_rd(p, IIf(e64, 8, 4)), sz = dw_rd(p, IIf(e64, 8, 4))
 			If typ = 8 OrElse (flags And &h800) <> 0 Then Continue For 'NOBITS, compressed
 			If stroff + nmo >= dwbufsz Then Continue For
+			If erel Then va = CULngInt(i) Shl 40
 			dw_setsect(*Cast(ZString Ptr, dwbuf + stroff + nmo), fo, sz, va)
+		Next
+		Return 0
+	End If
+	If (dwbuf[0] = &h64 AndAlso dwbuf[1] = &h86) OrElse (dwbuf[0] = &h4C AndAlso dwbuf[1] = &h01) Then
+		'COFF object x86-64 / i386 (Edit and Continue): section i at i Shl dwobjshift (40 / 24)
+		dwobjshift = IIf(dwbuf[0] = &h4C, 24, 40)
+		p = dwbuf + 2
+		Dim As Integer onsec = dw_rd(p, 2)
+		p = dwbuf + 8
+		Dim As ULong osym = dw_rd(p, 4), onsym = dw_rd(p, 4)
+		Dim As Integer ooptsz = dw_rd(p, 2)
+		For i As Integer = 0 To onsec - 1
+			Dim As UByte Ptr sh = dwbuf + 20 + ooptsz + i * 40
+			If sh + 40 - dwbuf > dwbufsz Then Exit For
+			Dim As String nm = Left(*Cast(ZString Ptr, sh), 8)
+			If InStr(nm, Chr(0)) Then nm = Left(nm, InStr(nm, Chr(0)) - 1)
+			If Left(nm, 1) = "/" AndAlso osym <> 0 Then
+				Dim As ULongInt so = osym + CULngInt(onsym) * 18 + Val(Mid(nm, 2))
+				If so < dwbufsz Then nm = *Cast(ZString Ptr, dwbuf + so)
+			End If
+			p = sh + 16
+			Dim As ULong rawsz = dw_rd(p, 4), rawptr = dw_rd(p, 4)
+			If rawptr = 0 OrElse rawsz = 0 Then Continue For
+			dw_setsect(nm, rawptr, rawsz, CULngInt(i + 1) Shl dwobjshift)
 		Next
 		Return 0
 	End If
@@ -1124,9 +1226,13 @@ Private Function dw_loadfile(ByRef nfile As String, ByRef sz As Integer) As UByt
 	Return b
 End Function
 
-Private Function dwarf_extract(ByRef nfile As String, ByVal loadbase As ULongInt = 0) As Long
+Private Function dwarf_extract(ByRef nfile As String, ByVal loadbase As ULongInt = 0, ByVal membuf As UByte Ptr = 0, ByVal membufsz As Integer = 0) As Long
 	Dim As Long nb
-	dwbuf = dw_loadfile(nfile, dwbufsz)
+	If membuf Then
+		dwbuf = membuf: dwbufsz = membufsz 'Allocate: deallocated at the end
+	Else
+		dwbuf = dw_loadfile(nfile, dwbufsz)
+	End If
 	If dwbuf = 0 Then Return 0
 	dwsinfo.p = 0: dwsabbrev.p = 0: dwsline.p = 0: dwsstr.p = 0: dwslinestr.p = 0
 	dwmapnb = 0: dwabofs = -1: dwerr = 0: dwmapon = True
