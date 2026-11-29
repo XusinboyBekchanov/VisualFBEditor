@@ -350,7 +350,8 @@ End Function
 			If des <> cur Then
 				Dim As Integer ib = dbgmac_bpfind(w)
 				Dim As ULong orig = IIf(ib >= 0, dbgmac_bps(ib).orig, cur)
-				If (des And &hFF) = &hCC AndAlso (des Shr 8) = (orig Shr 8) AndAlso (orig And &hFF) <> &hCC AndAlso dbgmac_iscode(w) Then
+				Dim As Boolean bCC = CBool((des And &hFF) = &hCC AndAlso (des Shr 8) = (orig Shr 8) AndAlso (orig And &hFF) <> &hCC)
+				If bCC AndAlso dbgmac_iscode(w) Then
 					If ib < 0 Then 'a new breakpoint
 						Dim As ULong brk = DBGMAC_BRK
 						If dbgmac_rawwrite(w, @brk, 4) Then

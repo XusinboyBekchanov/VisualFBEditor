@@ -1999,7 +1999,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 					IIf(tbt32Bit->Checked, CurrentDebuggerType32, CurrentDebuggerType64) = IntegratedIDEDebugger
 			#endif
 			'gas64 of macOS writes no information for lldb (-g): the program for lldb is compiled with -gen gcc
-			If UseGas64 AndAlso InStr(PipeNoLog & " ", " -g ") > 0 AndAlso Not ForIDEDebugger Then
+			If UseGas64 AndAlso CBool(InStr(PipeNoLog & " ", " -g ") > 0) AndAlso Not ForIDEDebugger Then
 				PipeNoLog = Replace(PipeNoLog, " -gen gas64", " -gen gcc")
 				UseGas64 = False
 				ShowMessages(Str(Time) & ": " & ML("Use Debugger") & ": -gen gas64 -> -gen gcc")

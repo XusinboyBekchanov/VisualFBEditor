@@ -2553,7 +2553,7 @@ End Sub
 	Dim Shared As pid_t debugpid,order,threadchild,retsegv,addr
 	
 	
-	Dim Shared As String sigcode(20)
+	Dim Shared As String sigcode(31) 'macOS: SIGUSR1 30, SIGUSR2 31
 	sigcode(SIGINT)="SIGINT"
 	sigcode(SIGTRAP)="SIGTRAP"
 	sigcode(SIGABRT)="SIGABRT"

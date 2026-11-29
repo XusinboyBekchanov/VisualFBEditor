@@ -743,7 +743,7 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 					'#endif
 					'thread_set()
 					SetTimer(0, GTIMER001, 1, Cast(Any Ptr, @DEBUG_EVENT))
-					CurrentTimer = SetTimer(0, 0, 1, @TIMERPROC)
+					CurrentTimer = SetTimer(0, 0, 1, Cast(Any Ptr, @TIMERPROC))
 					ThreadCounter(ThreadCreate_(@StartDebuggingWithCompile))
 				Else
 					ThreadCounter(ThreadCreate_(@CompileAndRun))
@@ -784,7 +784,7 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 				SkipFirstLineStop = Not StopAtFirstLine
 				'runtype = RTRUN
 				SetTimer(0, GTIMER001, 1, Cast(Any Ptr, @DEBUG_EVENT))
-				CurrentTimer = SetTimer(0, 0, 1, @TIMERPROC)
+				CurrentTimer = SetTimer(0, 0, 1, Cast(Any Ptr, @TIMERPROC))
 				'#endif
 				ThreadCounter(ThreadCreate_(@StartDebugging))
 			Else
@@ -868,7 +868,7 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 			SkipFirstLineStop = Not StopAtFirstLine
 			'runtype = RTRUN
 			SetTimer(0, GTIMER001, 1, Cast(Any Ptr, @DEBUG_EVENT))
-			CurrentTimer = SetTimer(0, 0, 1, @TIMERPROC)
+			CurrentTimer = SetTimer(0, 0, 1, Cast(Any Ptr, @TIMERPROC))
 			Restarting = True
 			ThreadCounter(ThreadCreate_(@StartDebugging))
 			'#endif
@@ -913,7 +913,7 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 				runtype = RTSTEP
 				SkipFirstLineStop = False
 				SetTimer(0, GTIMER001, 1, Cast(Any Ptr, @DEBUG_EVENT))
-				CurrentTimer = SetTimer(0, 0, 1, @TIMERPROC)
+				CurrentTimer = SetTimer(0, 0, 1, Cast(Any Ptr, @TIMERPROC))
 				ThreadCounter(ThreadCreate_(@StartDebugging))
 			End If
 		End If
@@ -945,7 +945,7 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 					runtype = RTFRUN
 					SkipFirstLineStop = False
 					SetTimer(0, GTIMER001, 1, Cast(Any Ptr, @DEBUG_EVENT))
-					CurrentTimer = SetTimer(0, 0, 1, @TIMERPROC)
+					CurrentTimer = SetTimer(0, 0, 1, Cast(Any Ptr, @TIMERPROC))
 				#endif
 				ThreadCounter(ThreadCreate_(@StartDebugging))
 			End If
@@ -1165,7 +1165,7 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 					SkipFirstLineStop = True 'the program stops at the line of the cursor
 					runtype = RTFRUN
 					'#ifndef __USE_GTK__
-					CurrentTimer = SetTimer(0, 0, 1, @TIMERPROC)
+					CurrentTimer = SetTimer(0, 0, 1, Cast(Any Ptr, @TIMERPROC))
 					'#endif
 					ThreadCounter(ThreadCreate_(@StartDebugging))
 				End If
