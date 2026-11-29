@@ -98,7 +98,7 @@ Sub DbgCommandDebug(ByRef sCom As String)
 	If StartsWith(sCom, "print ") Then
 		If WatchIndex >= 0 AndAlso WatchIndex < lvWatches.Nodes.Count Then
 			Dim As String sName = Mid(sCom, 7), sType, sValue = DbgFindValue(sName, sType)
-			lvWatches.Nodes.Item(WatchIndex)->Text(1) = IIf(DbgHasValue(sName), DbgText(sValue), ML("No symbol in the current context"))
+			lvWatches.Nodes.Item(WatchIndex)->Text(1) = IIf(DbgHasValue(sName), WStr(DbgText(sValue)), ML("No symbol in the current context"))
 			lvWatches.Nodes.Item(WatchIndex)->Text(2) = sType
 			DbgViewInvalidate
 		End If

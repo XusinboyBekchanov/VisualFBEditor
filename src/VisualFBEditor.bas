@@ -1274,7 +1274,7 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 			ECLine->BreakpointCondition = Trim(sCond)
 			mClick Designer_, *miToggleBreakpoint
 		End If
-		If ECLine->Breakpoint Then ShowMessages ML("Breakpoint Condition") & ": " & ML("Line") & " " & (iSelEndLine + 1) & " - " & IIf(Trim(sCond) = "", ML("always"), UString(Trim(sCond)))
+		If ECLine->Breakpoint Then ShowMessages ML("Breakpoint Condition") & ": " & ML("Line") & " " & (iSelEndLine + 1) & " - " & IIf(Trim(sCond) = "", ML("always"), Trim(sCond))
 	Case "EditValue", "EditValueWatch", "BreakOnVariable", "BreakOnVariableValue", "BreakOnVariableCancel", "BreakOnVariableWatch", "BreakOnVariableValueWatch", "BreakOnVariableCancelWatch", _
 		"VariableDump", "PointedDataDump", "MemoryDumpWatch", "ShowStringWatch", "ShowExpandVariableWatch", "ShowString", "ShowExpandVariable"
 		DbgViewVariableCommand Sender.ToString

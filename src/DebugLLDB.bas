@@ -541,7 +541,7 @@ Sub LLDBCommandDebug(sCom As String)
 	If StartsWith(sCom, "print ") Then
 		If WatchIndex >= 0 AndAlso WatchIndex < lvWatches.Nodes.Count Then
 			Dim As String sType, sValue = DbgFindValue(Mid(sCom, 7), sType)
-			lvWatches.Nodes.Item(WatchIndex)->Text(1) = IIf(DbgHasValue(Mid(sCom, 7)), DbgText(sValue), ML("No symbol in the current context"))
+			lvWatches.Nodes.Item(WatchIndex)->Text(1) = IIf(DbgHasValue(Mid(sCom, 7)), WStr(DbgText(sValue)), ML("No symbol in the current context"))
 			lvWatches.Nodes.Item(WatchIndex)->Text(2) = sType
 			DbgViewInvalidate
 		End If
