@@ -8967,9 +8967,12 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 	If bNotDesign OrElse FormClosing OrElse txtCode.LinesCount > 50000 Then Exit Sub
 	If Not txtCode.SyntaxEdit Then
 		If cboClass.Items.Count = 0 Then
+			Dim As Boolean bOldNotFunctionChange = bNotFunctionChange
+			bNotFunctionChange = True
 			cboClass.Items.Clear
 			cboClass.Items.Add "(" & ML("General") & ")" & Chr(0), , "DropDown", "DropDown"
 			cboClass.ItemIndex = 0
+			bNotFunctionChange = bOldNotFunctionChange
 		End If
 		Exit Sub
 	End If
@@ -9059,9 +9062,14 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 		End With
 	End If
 	If CInt(NotForms = False) Then
+		'GTK raises the Change events also when ItemIndex is set by code (Windows does not): cboFunction_Change
+		'with (Declarations) then moved the cursor to the first line (Undo, Redo scrolled the code to the top)
+		Dim As Boolean bOldNotFunctionChange = bNotFunctionChange
+		bNotFunctionChange = True
 		cboClass.Items.Clear
 		cboClass.Items.Add "(" & ML("General") & ")" & Chr(0), , "DropDown", "DropDown"
 		cboClass.ItemIndex = 0
+		bNotFunctionChange = bOldNotFunctionChange
 	End If
 	'LoadFunctionsWithContent FileName, Project, txtCode.Content
 	Dim As TypeElement Ptr te, te1, func
