@@ -14127,7 +14127,7 @@ Sub RunPr(Debugger As String = "", ByRef ProjectFileName As WString, ByRef Proje
 				CloseHandle pi.hThread
 				CloseHandle hReadPipe
 				result1 = GetLastError()
-				ShowMessages(Time & ": " & ML("Application finished. Returned code") & ": " & IIf(result1 = ERROR_BROKEN_PIPE, "0 - " & Err2Description(0), result1  & " - " & GetErrorString(result1)))
+				ShowMessages(Time & ": " & ML("Application finished. Returned code") & ": " & IIf(result1 = ERROR_BROKEN_PIPE, "0 - " & Err2Description(0), result1  & " - " & WStr(GetErrorString(result1))))
 				CheckProfiler *Workdir, *ExeFileName
 			Else
 				Dim SInfo As STARTUPINFO

@@ -411,7 +411,7 @@ Sub DbgShowWord(ByRef sCommand As String)
 	Dim As String sWord = Trim(ToUtf8(tb->txtCode.GetWordAtCursor))
 	If sWord = "" Then Exit Sub
 	Dim As String sType, sValue = DbgFindValue(sWord, sType)
-	Dim As UString sShown = IIf(DbgHasValue(sWord), DbgText(sValue), ML("No symbol in the current context"))
+	Dim As UString sShown = IIf(DbgHasValue(sWord), WStr(DbgText(sValue)), ML("No symbol in the current context"))
 	If sCommand = "ShowVar" Then
 		ShowMessages DbgText(sWord) & " = " & sShown & IIf(sType = "", "", " (" & sType & ")")
 	Else

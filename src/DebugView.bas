@@ -1045,7 +1045,7 @@ Sub DbgViewShowString(ByRef sCommand As String)
 	Dim As UString sName
 	Dim As TreeListViewItem Ptr NameItem = Item
 	Do While NameItem
-		sName = IIf(sName = "", NameItem->Text(0), NameItem->Text(0) & "." & sName)
+		sName = IIf(sName = "", NameItem->Text(0), NameItem->Text(0) & "." & WStr(sName))
 		NameItem = NameItem->ParentItem
 	Loop
 	frmShowString.Text = ML("Show String") & ": " & sName
