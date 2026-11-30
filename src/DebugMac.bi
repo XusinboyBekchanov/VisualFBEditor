@@ -350,7 +350,8 @@ End Function
 			If des <> cur Then
 				Dim As Integer ib = dbgmac_bpfind(w)
 				Dim As ULong orig = IIf(ib >= 0, dbgmac_bps(ib).orig, cur)
-				If (des And &hFF) = &hCC AndAlso (des Shr 8) = (orig Shr 8) AndAlso (orig And &hFF) <> &hCC AndAlso dbgmac_iscode(w) Then
+				Dim As Boolean bCC = CBool((des And &hFF) = &hCC AndAlso (des Shr 8) = (orig Shr 8) AndAlso (orig And &hFF) <> &hCC)
+				If bCC AndAlso dbgmac_iscode(w) Then
 					If ib < 0 Then 'a new breakpoint
 						Dim As ULong brk = DBGMAC_BRK
 						If dbgmac_rawwrite(w, @brk, 4) Then
@@ -580,6 +581,52 @@ Function dbgmac_wait(ByVal pid As Long, ByVal status As Long Ptr, ByVal options 
 	dbgmac_curthread = found
 	Return dbgmac_tid(found)
 End Function
+
+'Detach (detach_all_th2 of Debug.bas), the program is stopped. x86: a thread other than the one of the stop just after
+'the CC of a line (stopped at the same time) runs the line again from its first byte (restored after this)
+Sub dbgmac_detach_rewind(ByVal stoppedtid As Long)
+	#ifndef __FB_ARM__
+		Dim As ULong thlist(Any)
+		Dim As Integer nb = dbgmac_threads(thlist())
+		Dim As ULong cur = dbgmac_thread(stoppedtid)
+		For i As Integer = 0 To nb - 1
+			If thlist(i) = cur Then Continue For
+			Dim As dbgmac_state64 st
+			If dbgmac_getstate(thlist(i), st) = False Then Continue For
+			Dim As UByte b
+			If dbgmac_read(st.rip - 1, @b, 1) = False OrElse b <> &hCC Then Continue For
+			For j As Long = 1 To linenb
+				If rline(j).ad = st.rip - 1 Then
+					st.rip -= 1
+					dbgmac_setstate(thlist(i), st)
+					Exit For
+				End If
+			Next
+		Next
+	#endif
+End Sub
+
+'Detach: no single step in the threads, PT_DETACH (the program continues without the signal of its stop), SIGCONT
+'for a stop not taken, the ports of the task released
+Sub dbgmac_detach()
+	Dim As ULong thlist(Any)
+	Dim As Integer nb = dbgmac_threads(thlist())
+	For i As Integer = 0 To nb - 1
+		dbgmac_step(thlist(i), 0)
+	Next
+	Dim As Long pid = dbgmac_pid
+	If pid <> 0 Then
+		Dim As Long r = dbgmac_ptrace(DBGMAC_PT_DETACH, pid, Cast(Any Ptr, 1), 0)
+		dbg_prt2 "PT_DETACH=";r;" pid=";pid
+		'PT_DETACH ends later: a SIGCONT sent at once comes while the program is still traced, it stops it again (the
+		'stop of SIGSTOP of Detach while it ran stays). SIGCONT after a moment, again in case the first one came too soon
+		For i As Integer = 1 To 3
+			Sleep 50, 1
+			kill_(pid, SIGCONT)
+		Next
+	End If
+	dbgmac_close
+End Sub
 
 'Starts the program for the debugger (child of fork, after PT_TRACE_ME): exec without ASLR. Returns only on an error
 Sub dbgmac_exec(ByRef sExe As String, ByRef sArgs As String, ByRef sDir As String)

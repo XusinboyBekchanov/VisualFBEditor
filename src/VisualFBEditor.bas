@@ -479,6 +479,10 @@ End Sub
 
 Sub ClearThreadsWindow
 	DbgViewDataChanging
+	#ifdef __DBG_MFF_UI__
+		'A new debugging of the Integrated IDE Debugger (not the continuation)
+		If Not InDebug AndAlso CBool(IIf(tbt32Bit->Checked, CurrentDebuggerType32, CurrentDebuggerType64) = IntegratedIDEDebugger) Then DebugSessionReset
+	#endif
 	lvThreads.Nodes.Clear
 	tpThreads->Caption = ML("Threads")
 End Sub
@@ -487,6 +491,17 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 	#ifdef __USE_EXTERNAL_DEBUGGERS__
 		'Integrated LLDB Debugger and the interfaces MI and DAP of gdb and lldb (DebugExternal.bas)
 		If DbgCommand(Sender.ToString) Then Exit Sub
+	#endif
+	#ifdef __USE_ENC__
+		'Edit and Continue (Options > Debugger > Debugging): the changes of the code are applied before the program continues
+		If ApplyCodeChangesAutomatically AndAlso InDebug Then
+			Select Case Sender.ToString
+			Case "StartWithCompile", "Start", "StepInto", "StepOver", "StepOut", "RunToCursor"
+				If IIf(tbt32Bit->Checked, CurrentDebuggerType32, CurrentDebuggerType64) = IntegratedIDEDebugger Then
+					If enc_apply(True) = False Then Exit Sub
+				End If
+			End Select
+		End If
 	#endif
 	Select Case Sender.ToString
 	Case "NewProject":                          NewProject
@@ -728,7 +743,7 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 					'#endif
 					'thread_set()
 					SetTimer(0, GTIMER001, 1, Cast(Any Ptr, @DEBUG_EVENT))
-					CurrentTimer = SetTimer(0, 0, 1, @TIMERPROC)
+					CurrentTimer = SetTimer(0, 0, 1, Cast(Any Ptr, @TIMERPROC))
 					ThreadCounter(ThreadCreate_(@StartDebuggingWithCompile))
 				Else
 					ThreadCounter(ThreadCreate_(@CompileAndRun))
@@ -758,9 +773,8 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 			If InDebug Then
 				'#ifndef __USE_GTK__
 				ChangeEnabledDebug False, True, True
-				#ifdef __FB_WIN32__
-					fastrun()
-				#endif
+				'the program continues (Linux, macOS: as Start With Compile)
+				fastrun()
 				'runtype = RTRUN
 				'thread_resume()
 				'#endif
@@ -770,7 +784,7 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 				SkipFirstLineStop = Not StopAtFirstLine
 				'runtype = RTRUN
 				SetTimer(0, GTIMER001, 1, Cast(Any Ptr, @DEBUG_EVENT))
-				CurrentTimer = SetTimer(0, 0, 1, @TIMERPROC)
+				CurrentTimer = SetTimer(0, 0, 1, Cast(Any Ptr, @TIMERPROC))
 				'#endif
 				ThreadCounter(ThreadCreate_(@StartDebugging))
 			Else
@@ -779,6 +793,12 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 		End If
 	Case "Break":
 		#ifdef __DBG_MFF_UI__
+			#if Not defined(__FB_WIN32__) AndAlso Not defined(__NO_PROCESS_DEBUGGER__)
+				'Linux and macOS, Integrated IDE Debugger: the program stops on the next line it runs (break_request of Debug.bas), the
+				'buttons change then. Only the buttons changed here: the program ran on, Continue wrote then the memory of the
+				'running program ("in write peek errno=3")
+				If break_request() Then Exit Select
+			#endif
 			ChangeEnabledDebug True, False, True
 		#else
 			If runtype=RTFREE Or runtype=RTFRUN Then
@@ -815,20 +835,20 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 				End If
 			#endif
 		Else
-			'#ifdef __USE_GTK__
-			'	ChangeEnabledDebug True, False, False
-			'#else
-			'kill_process("Terminate immediatly no saved data, other option Release")
-			For i As Integer = 1 To linenb 'restore old instructions
-				WriteProcessMemory(dbghand, Cast(LPVOID, rline(i).ad), @rline(i).sv, 1, 0)
-			Next
-			runtype = RTFREE
-			'but_enable()
-			thread_resume()
+			'End terminates the program, as Stop Debugging of other IDEs and the Integrated GDB Debugger (before: the CC
+			'were removed and the program ran on without the debugger, on Linux the memory of the running program was
+			'written: "in write peek errno=3")
+			kill_program()
 			DeleteDebugCursor
 			ChangeEnabledDebug True, False, False
-			'#endif
 		End If
+	Case "Detach":
+		'The program runs on without the debugger: the instructions restored, its threads detached (Debug.bas). The IDE
+		'ends the session when the thread of the debugger has done it (process_terminated)
+		#if Not defined(__NO_PROCESS_DEBUGGER__)
+			Dim As DebuggerTypes CurrentDebugger = IIf(tbt32Bit->Checked, CurrentDebuggerType32, CurrentDebuggerType64)
+			If CurrentDebugger = IntegratedIDEDebugger AndAlso detach_request() Then DeleteDebugCursor
+		#endif
 	Case "Restart"
 		ClearThreadsWindow
 		Dim As DebuggerTypes CurrentDebugger = IIf(tbt32Bit->Checked, CurrentDebuggerType32, CurrentDebuggerType64)
@@ -841,11 +861,14 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 			If prun AndAlso kill_process(ML("Trying to launch but debuggee still running")) = False Then
 				Exit Sub
 			End If
+			#ifdef __DBG_MFF_UI__
+				If InDebug AndAlso CurrentDebugger = IntegratedIDEDebugger Then DebugSessionReset
+			#endif
 			runtype = RTFRUN
 			SkipFirstLineStop = Not StopAtFirstLine
 			'runtype = RTRUN
 			SetTimer(0, GTIMER001, 1, Cast(Any Ptr, @DEBUG_EVENT))
-			CurrentTimer = SetTimer(0, 0, 1, @TIMERPROC)
+			CurrentTimer = SetTimer(0, 0, 1, Cast(Any Ptr, @TIMERPROC))
 			Restarting = True
 			ThreadCounter(ThreadCreate_(@StartDebugging))
 			'#endif
@@ -890,7 +913,7 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 				runtype = RTSTEP
 				SkipFirstLineStop = False
 				SetTimer(0, GTIMER001, 1, Cast(Any Ptr, @DEBUG_EVENT))
-				CurrentTimer = SetTimer(0, 0, 1, @TIMERPROC)
+				CurrentTimer = SetTimer(0, 0, 1, Cast(Any Ptr, @TIMERPROC))
 				ThreadCounter(ThreadCreate_(@StartDebugging))
 			End If
 		End If
@@ -922,7 +945,7 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 					runtype = RTFRUN
 					SkipFirstLineStop = False
 					SetTimer(0, GTIMER001, 1, Cast(Any Ptr, @DEBUG_EVENT))
-					CurrentTimer = SetTimer(0, 0, 1, @TIMERPROC)
+					CurrentTimer = SetTimer(0, 0, 1, Cast(Any Ptr, @TIMERPROC))
 				#endif
 				ThreadCounter(ThreadCreate_(@StartDebugging))
 			End If
@@ -942,7 +965,7 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 		ptxtAIRequest->SetFocus
 	Case "SaveAs", "Close", "SyntaxCheck", "Compile", "CompileAndRun", "Run", "RunToCursor", "SplitHorizontally", "SplitVertically", _
 		"Start", "Stop", "StepOut", "FindNext", "FindPrev", "Goto", "SetNextStatement", "SplitLines", "CombineLines", "SortLines", "DeleteBlankLines", "FormatWithBasisWord", "ConvertFromHexStrUnicode", "ConvertToHexStrUnicode", "ConvertToUppercaseFirstLetter", "ConvertToLowercase", "ConvertToUppercase", "SplitUp", "SplitDown", "SplitLeft", "SplitRight", _
-		"AddWatch", "ShowVar", "NextBookmark", "PreviousBookmark", "ClearAllBookmarks", "Code", "Form", "CodeAndForm", "GotoCodeForm", "AddProcedure", "AddType", "AddVariable", "AIAddComment", "AIOptimizeCode", "AIIntellicode", "AITracepointError", "AITranslate", "AITranslateE"
+		"AddWatch", "ShowVar", "NextBookmark", "PreviousBookmark", "ClearAllBookmarks", "Code", "Form", "CodeAndForm", "GotoCodeForm", "AddProcedure", "AddType", "AddVariable", "AIAddComment", "AIOptimizeCode", "AIIntellicode", "AITracepointError", "AITranslate", "AITranslateE", "ApplyCodeChanges"
 		Dim tb As TabWindow Ptr = Cast(TabWindow Ptr, ptabCode->SelectedTab)
 		If tb = 0 Then Exit Sub
 		Select Case Sender.ToString
@@ -1142,7 +1165,7 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 					SkipFirstLineStop = True 'the program stops at the line of the cursor
 					runtype = RTFRUN
 					'#ifndef __USE_GTK__
-					CurrentTimer = SetTimer(0, 0, 1, @TIMERPROC)
+					CurrentTimer = SetTimer(0, 0, 1, Cast(Any Ptr, @TIMERPROC))
 					'#endif
 					ThreadCounter(ThreadCreate_(@StartDebugging))
 				End If
@@ -1151,6 +1174,17 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 			'#ifndef __USE_GTK__
 			var_tip(2)
 			'#endif
+		Case "ApplyCodeChanges": 'Edit and Continue (DebugEnc.bas)
+			#ifdef __USE_ENC__
+				Dim As DebuggerTypes CurrentDebugger = IIf(tbt32Bit->Checked, CurrentDebuggerType32, CurrentDebuggerType64)
+				If InDebug AndAlso CurrentDebugger = IntegratedIDEDebugger Then
+					enc_apply()
+				Else
+					MsgBox ML("Edit and Continue: only with the Integrated IDE Debugger, while the program is stopped")
+				End If
+			#else
+				MsgBox ML("Edit and Continue: only in the IDE on Windows, Linux x86-64 and macOS")
+			#endif
 		#endif
 		Case "FindNext":                    pfFind->Find(True)
 		Case "FindPrev":                    pfFind->Find(False)

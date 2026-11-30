@@ -5709,11 +5709,16 @@ Namespace My.Sys.Forms
 				#endif
 				If FECLine->Breakpoint Then
 					#ifdef __USE_GTK__
-						cairo_set_source_rgb(cr, IndicatorLines.ForegroundRed, IndicatorLines.ForegroundGreen, IndicatorLines.ForegroundBlue)
-						cairo_arc(cr, ScaleX(LeftMargin - 11 + CodePaneX) - 0.5, ScaleY((i - VScrollPos) * dwCharY + 8 + CodePaneY) - 0.5, ScaleX(5), 0, 2 * G_PI)
-						cairo_fill_preserve(cr)
+						'like Windows: at the left of the line numbers, filled with the color of the breakpoint
+						cairo_save(cr)
+						cairo_new_path(cr)
+						cairo_arc(cr, ScaleX(2 + CodePaneX + (dwCharY - 4) / 2), ScaleY((i - VScrollPos) * dwCharY + 2 + CodePaneY + (dwCharY - 4) / 2), ScaleX((dwCharY - 4) / 2), 0, 2 * G_PI)
 						cairo_set_source_rgb(cr, Breakpoints.IndicatorRed, Breakpoints.IndicatorGreen, Breakpoints.IndicatorBlue)
+						cairo_fill_preserve(cr)
+						cairo_set_source_rgb(cr, IndicatorLines.ForegroundRed, IndicatorLines.ForegroundGreen, IndicatorLines.ForegroundBlue)
+						cairo_set_line_width(cr, 1)
 						cairo_stroke(cr)
+						cairo_restore(cr)
 					#else
 						If pRenderTarget = 0 Then
 							This.Canvas.Pen.Color = IndicatorLines.Foreground
@@ -5741,8 +5746,9 @@ Namespace My.Sys.Forms
 				End If
 				If FECLine->Bookmark Then
 					#ifdef __USE_GTK__
-						Var x = LeftMargin - 18, y = (i - VScrollPos) * dwCharY + 3
-						Var width1 = 14, height1 = 10, radius = 2
+						'like Windows: at the left of the line numbers
+						Var x = 2, y = (i - VScrollPos) * dwCharY + 4
+						Var width1 = dwCharY - 4, height1 = dwCharY - 8, radius = 2
 						cairo_set_source_rgb(cr, Bookmarks.IndicatorRed, Bookmarks.IndicatorGreen, Bookmarks.IndicatorBlue)
 						cairo_move_to cr, ScaleX(x + CodePaneX) - 0.5, ScaleY(y + radius + CodePaneY) - 0.5
 						cairo_arc (cr, ScaleX(x + radius + CodePaneX) - 0.5, ScaleY(y + radius + CodePaneY) - 0.5, ScaleX(radius), G_PI, -G_PI / 2)
@@ -5986,9 +5992,14 @@ Namespace My.Sys.Forms
 					'	cairo_set_source_rgb(cr, NormalText.ForegroundRed, NormalText.ForegroundGreen, NormalText.ForegroundBlue)
 					'	gtk_render_insertion_cursor(gtk_widget_get_style_context(widget), cr, HCaretPos, VCaretPos, layout, 0, PANGO_DIRECTION_LTR)
 					'#else
-					cairo_rectangle (cr, ScaleX(HCaretPos), ScaleY(VCaretPos), ScaleX(HCaretPos) + 0.5, ScaleY(VCaretPos + dwCharY), True)
-					cairo_set_source_rgb(cr, NormalText.ForegroundRed, NormalText.ForegroundGreen, NormalText.ForegroundBlue)
+					'2 pixels and the inverted background: with 0.5 pixels in the color of the text the caret was hardly seen,
+					'on the colored lines (breakpoint, current line of the debugger, highlighted text) also not
+					cairo_save(cr)
+					cairo_rectangle (cr, ScaleX(HCaretPos), ScaleY(VCaretPos), ScaleX(HCaretPos) + 2, ScaleY(VCaretPos + dwCharY), True)
+					cairo_set_source_rgb(cr, 1, 1, 1)
+					cairo_set_operator(cr, CAIRO_OPERATOR_DIFFERENCE)
 					cairo_fill (cr)
+					cairo_restore(cr)
 					'#endif
 				End If
 				'cairo_paint(cr)

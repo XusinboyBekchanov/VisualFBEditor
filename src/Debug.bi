@@ -119,8 +119,8 @@ End Function
 #define TSZ IIf(T64, 8, 4)
 
 '#define fulldbg_prt 'uncomment to get more information
-#ifdef __FB_DARWIN__
-	'macOS: the trace of the Integrated IDE Debugger when VFBE_DEBUG_TRACE is set (dbg_trace_open in Debug.bas)
+#if defined(__FB_DARWIN__) OrElse defined(__FB_LINUX__)
+	'macOS, Linux: the trace of the Integrated IDE Debugger when VFBE_DEBUG_TRACE is set (dbg_trace_open in Debug.bas)
 	#define dbg_prt2 If dbg_tracefn Then Print #dbg_tracefn, Time; " ";
 #else
 	#define dbg_prt2 Rem ' dbg_prt 'used temporary for debugging, change rem by print 
@@ -228,6 +228,8 @@ End Function
 		KPT_XIP     ''for updating xip
 		KPT_SIGNAL  ''pending signal
 		KPT_CONTSIG ''continue the current thread delivering the signal msgdata (crash not handled by the user)
+		KPT_SYSCALL ''Edit and Continue (DebugEnc.bas): a system call (mmap, munmap) made by the current thread
+		KPT_DETACH  ''Detach: the instructions restored, all the threads detached, the program runs on without the debugger
 	End Enum
 
 	Enum
@@ -324,6 +326,8 @@ End Function
 	#endif
 	#define linux_kill kill_
 	Declare Sub sigusr_send()
+	Declare Function break_request() As Boolean
+	Declare Function detach_request() As Boolean
 	Declare Function signal_pending() As Integer
 	Declare Function exec_order(order As Integer) As Boolean
 	Declare Sub linmsg()
@@ -454,6 +458,7 @@ Declare Sub shwexp_new(tview As Any Ptr)
 	Common Shared tviewthd As TreeView Ptr 'all threads
 	Common Shared tviewwch As TreeView Ptr 'watched variables
 	Declare Function var_sh1(i As Integer) As String
+	Declare Sub DebugSessionReset()
 #else
 	Declare Sub fastrun()
 	Declare Sub thread_rsm()
@@ -654,6 +659,7 @@ Type tproc
     tv As Any Ptr 'in tview2
     st As Byte     'state followed = not checked
     enab As Boolean 'state enable/disable
+    stale As Boolean 'Edit and Continue (DebugEnc.bas): replaced by a new version, its first instruction jumps to it
 End Type
 
 Const PROCRMAX=50000 'Running proc
@@ -1126,6 +1132,10 @@ Declare Sub var_tip(ope As Integer)
 Declare Sub show_regs()
 Declare Sub set_cc()
 Declare Function kill_process(text As String) As Integer
+Declare Sub kill_program()
+#ifdef __FB_WIN32__
+	Declare Function detach_request() As Boolean 'Detach (Linux and macOS: above)
+#endif
 Declare Sub attach_ok()
 Declare Sub str_replace(strg As String, srch As String, repl As String)
 Declare Sub attach_debuggee(p As Any Ptr)
@@ -1161,6 +1171,15 @@ frmShowString.Add @txtShowString
 
 'Edit Value and Break on Variable Value: InputBox (sMessage: its lines with Chr(10) between them). Returns False when it is cancelled
 Declare Function DbgInputBox(ByRef sCaption As WString, ByRef sMessage As WString, ByRef sDefault As WString, ByRef sResult As UString) As Boolean
+
+'Edit and Continue of the Integrated IDE Debugger (DebugEnc.bas): Windows (-gen gas64/gas -g, -gen gcc -g),
+'Linux x86-64 (-gen gas64 -g, -gen gcc -g), macOS x86-64 (-gen gas64 -g) and arm64 (-gen gcc -g), the Mach calls of
+'DebugMac.bi
+#if Not defined(__NO_PROCESS_DEBUGGER__) AndAlso (defined(__FB_WIN32__) OrElse (defined(__FB_LINUX__) AndAlso defined(__FB_64BIT__) AndAlso defined(__FB_X86__)) OrElse (defined(__FB_DARWIN__) AndAlso defined(__FB_64BIT__)))
+	#define __USE_ENC__
+	Declare Sub enc_session_start(exebase As Integer)
+	Declare Function enc_apply(bAuto As Boolean = False) As Boolean
+#endif
 
 #ifndef __USE_MAKE__
 	#if defined(__NO_PROCESS_DEBUGGER__)
