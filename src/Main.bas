@@ -14771,10 +14771,16 @@ Dim Shared As PopupMenu mnuAIModels
 		If AIGtkMenuRights(Index) = "" OrElse Not InBox Then Exit Sub
 		Dim As GtkWidget Ptr RightLbl = gtk_label_new("")
 		gtk_label_set_markup(GTK_LABEL(RightLbl), AIGtkMenuRights(Index))
-		gtk_label_set_xalign(GTK_LABEL(RightLbl), 1.0)
-		gtk_widget_set_margin_start(RightLbl, 24)
-		gtk_widget_set_hexpand(Lbl, True)
-		gtk_widget_set_valign(RightLbl, GTK_ALIGN_START)
+		#ifdef __USE_GTK2__
+			'GTK 2 has no margins and expand of widgets: the alignment and the padding of GtkMisc
+			gtk_misc_set_alignment(GTK_MISC(RightLbl), 1.0, 0.0)
+			gtk_misc_set_padding(GTK_MISC(RightLbl), 12, 0)
+		#else
+			gtk_label_set_xalign(GTK_LABEL(RightLbl), 1.0)
+			gtk_widget_set_margin_start(RightLbl, 24)
+			gtk_widget_set_hexpand(Lbl, True)
+			gtk_widget_set_valign(RightLbl, GTK_ALIGN_START)
+		#endif
 		#ifdef __USE_GTK4__
 			gtk_box_append(GTK_BOX(Parent), RightLbl)
 		#else
@@ -15598,7 +15604,7 @@ End Sub
 			End If
 		End If
 	End Sub
-#ifdef __USE_GTK__
+#if defined(__USE_GTK__) AndAlso Not defined(__USE_GTK2__)
 	'The panel of the circle as in Windows (AIPanelPaint): a popover above the circle, the titles of the groups and the
 	'texts grey and small, the rows with a title, a grey text on the right and a bar under them
 	Sub AIGtkAddClass(w As GtkWidget Ptr, ByRef ClassName As String)
@@ -15721,7 +15727,8 @@ End Sub
 		gtk_popover_popup(GTK_POPOVER(Popover))
 	End Sub
 #elseif Not defined(__USE_WINAPI__)
-	'Cocoa, UIKit, Android, Web: the rows of the panel as the items of the menu of the platform (not chosen)
+	'Cocoa, UIKit, Android, Web, GTK 2 (no popovers and CSS): the rows of the panel as the items of the menu of the
+	'platform (not chosen)
 	Sub AIPanelPopup(ByRef Ctrl As Control, x1 As Integer, x2 As Integer)
 		AIPanelSetRows
 		AIGtkMenuClear
