@@ -4636,6 +4636,16 @@ Namespace My.Sys.Forms
 					Else
 						Canvas.DrawAlpha ScaleX(dwClientX - 10) - EditControlFrame.Width, 0, EditControlFrame.Width, EditControlFrame.Height, EditControlFrame
 					End If
+				#elseif defined(__USE_GTK4__)
+					'GTK4: the frame is in the context of this drawing (cr): Canvas drew it in the buffer of the widget
+					'(mff_widget_begin_paint), over the text and in its old places
+					Dim As Any Ptr OldCanvasHandle = Canvas.Handle
+					Dim As Boolean OldHandleSetted = Canvas.HandleSetted
+					Canvas.Handle = cr
+					Canvas.HandleSetted = True
+					Canvas.DrawAlpha ScaleX(dwClientX - 10) - EditControlFrame.Width, 0, EditControlFrame.Width, EditControlFrame.Height, EditControlFrame
+					Canvas.Handle = OldCanvasHandle
+					Canvas.HandleSetted = OldHandleSetted
 				#else
 					Canvas.DrawAlpha ScaleX(dwClientX - 10) - EditControlFrame.Width, 0, EditControlFrame.Width, EditControlFrame.Height, EditControlFrame
 				#endif
