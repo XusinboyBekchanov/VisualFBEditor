@@ -4630,8 +4630,8 @@ Namespace My.Sys.Forms
 							destRect.bottom = EditControlFrame.Height
 							
 							pRenderTarget->lpVtbl->DrawBitmap(pRenderTarget, bmp, @destRect, 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, 0)
-							
-							bmp->lpVtbl->Release(bmp)
+							'The bitmap is in the list of the bitmaps of Canvas (CreateD2DBitmapFromHBITMAP), Canvas releases it:
+							'releasing it here made the next painting use the released bitmap (the crash on the first days of December)
 						End If
 					Else
 						Canvas.DrawAlpha ScaleX(dwClientX - 10) - EditControlFrame.Width, 0, EditControlFrame.Width, EditControlFrame.Height, EditControlFrame
