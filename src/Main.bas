@@ -9866,7 +9866,7 @@ Sub CreateMenusAndToolBars
 	ElseIf Not FileExists(ToolsINI) AndAlso FileExists(LegacyToolsINI) Then
 		If Not CopyFileToPath(LegacyToolsINI, ToolsINI) Then MsgBox "Unable to migrate tools configuration to: " & ToolsINI
 	End If
-	EnsureGitHubToolsRegistered ToolsINI
+	'EnsureGitHubToolsRegistered ToolsINI
 	If FileExists(ToolsINI) Then
 		Dim As Integer Fn = FreeFile_
 		Open ToolsINI For Input Encoding "utf8" As #Fn
@@ -13160,14 +13160,14 @@ Dim Shared As Integer AIImageHoverIndex = -1
 Dim Shared As Boolean AIImageHoverClose
 
 'The small image at x, y (-1: none), OnClose: the point is on its button x
-Function AIImageHitTest(x As Integer, y As Integer, ByRef OnClose As Boolean) As Integer
-	OnClose = False
+Function AIImageHitTest(x As Integer, y As Integer, ByRef bOnClose As Boolean) As Integer
+	bOnClose = False
 	If y < AIImageThumbGap OrElse y > AIImageThumbGap + AIImageThumbSize Then Return -1
 	For i As Integer = 0 To AIImageCount - 1
 		Dim As Integer Left_ = AIImageThumbLeft(i)
 		If x >= Left_ AndAlso x <= Left_ + AIImageThumbSize Then
 			Dim As Integer cx = Left_ + AIImageThumbSize - AIImageCloseSize - 3, cy = AIImageThumbGap + 3
-			OnClose = x >= cx - 2 AndAlso x <= cx + AIImageCloseSize + 2 AndAlso y >= cy - 2 AndAlso y <= cy + AIImageCloseSize + 2
+			bOnClose = x >= cx - 2 AndAlso x <= cx + AIImageCloseSize + 2 AndAlso y >= cy - 2 AndAlso y <= cy + AIImageCloseSize + 2
 			Return i
 		End If
 	Next
@@ -13175,13 +13175,13 @@ Function AIImageHitTest(x As Integer, y As Integer, ByRef OnClose As Boolean) As
 End Function
 
 'The small image under the mouse is lighter, the button x under the mouse is inverted, the hint says what a click does
-Sub AIImageSetHover(Index As Integer, OnClose As Boolean)
-	If Index = AIImageHoverIndex AndAlso OnClose = AIImageHoverClose Then Exit Sub
+Sub AIImageSetHover(Index As Integer, bOnClose As Boolean)
+	If Index = AIImageHoverIndex AndAlso bOnClose = AIImageHoverClose Then Exit Sub
 	AIImageHoverIndex = Index
-	AIImageHoverClose = OnClose
+	AIImageHoverClose = bOnClose
 	If Index < 0 OrElse Index >= AIImageCount Then
 		pnlAIImages.Hint = ""
-	ElseIf OnClose Then
+	ElseIf bOnClose Then
 		pnlAIImages.Hint = ML("Remove the picture")
 	Else
 		pnlAIImages.Hint = Mid(AIImageFiles(Index), InStrRev(AIImageFiles(Index), Any "\/") + 1) & " - " & ML("Click to open")
@@ -13220,7 +13220,7 @@ Sub pnlAIImages_Paint(ByRef Designer As My.Sys.Object, ByRef Sender As Control, 
 			GdipDeleteBrush(Brush)
 			Dim As My.Sys.Drawing.BitmapType Ptr Bitm = AIImageBitmaps(i)
 			If Bitm <> 0 AndAlso Bitm->pImage <> 0 AndAlso Bitm->Width > 0 AndAlso Bitm->Height > 0 Then
-				Dim As Integer Side = Min(Bitm->Width, Bitm->Height)
+				Dim As Integer Side = min(Bitm->Width, Bitm->Height)
 				GdipSetClipPath(G, Path, CombineModeReplace)
 				GdipDrawImageRectRectI(G, Bitm->pImage, CInt(sx), CInt(sy), CInt(ss), CInt(ss), (Bitm->Width - Side) \ 2, (Bitm->Height - Side) \ 2, Side, Side, UnitPixel, 0, 0, 0)
 				'The small image under the mouse is lighter
@@ -13269,7 +13269,7 @@ Sub pnlAIImages_Paint(ByRef Designer As My.Sys.Object, ByRef Sender As Control, 
 		Dim As My.Sys.Drawing.BitmapType Ptr Bitm = AIImageBitmaps(i)
 		If Bitm <> 0 AndAlso Bitm->Width > 0 AndAlso Bitm->Height > 0 Then
 			'The picture fits in the small image, its proportions are kept
-			Dim As Double Scale_ = Min((s - 4) / Bitm->Width, (s - 4) / Bitm->Height)
+			Dim As Double Scale_ = min((s - 4) / Bitm->Width, (s - 4) / Bitm->Height)
 			Dim As Double dw = Bitm->Width * Scale_, dh = Bitm->Height * Scale_
 			Canvas.DrawAlpha Sender.ScaleX(x + (s - dw) / 2), Sender.ScaleY(y + (s - dh) / 2), Sender.ScaleX(dw), Sender.ScaleY(dh), *Bitm
 		Else
@@ -13589,7 +13589,7 @@ End Sub
 
 Sub frmAIImagePreview_KeyDown(ByRef Designer As My.Sys.Object, ByRef Sender As Control, Key As Integer, Shift As Integer)
 	#ifdef __USE_GTK__
-		If Key = GDK_KEY_Escape OrElse Key = GDK_KEY_Return OrElse Key = GDK_KEY_space Then frmAIImagePreview.CloseForm
+		If Key = GDK_KEY_Escape OrElse Key = GDK_KEY_Return OrElse Key = GDK_KEY_SPACE Then frmAIImagePreview.CloseForm
 	#else
 		If Key = 27 OrElse Key = 13 OrElse Key = 32 Then frmAIImagePreview.CloseForm
 	#endif
@@ -13621,7 +13621,7 @@ Sub AIImagePreviewShow(Index As Integer)
 	End If
 	'The picture in its size, not larger than 85% of the main window
 	Dim As Double w = frmMain.UnScaleX(Bitm->Width), h = frmMain.UnScaleY(Bitm->Height)
-	Dim As Double Scale_ = Min(1, Min(frmMain.Width * 0.85 / w, frmMain.Height * 0.85 / h))
+	Dim As Double Scale_ = min(1, min(frmMain.Width * 0.85 / w, frmMain.Height * 0.85 / h))
 	frmAIImagePreview.Text = Mid(AIImageFiles(Index), InStrRev(AIImageFiles(Index), Any "\/") + 1) & "  (" & Bitm->Width & " x " & Bitm->Height & ")"
 	frmAIImagePreview.Width = Max(200, CInt(w * Scale_) + 16)
 	frmAIImagePreview.Height = Max(150, CInt(h * Scale_) + 39)
@@ -13635,15 +13635,15 @@ End Sub
 'The button x on a small image removes its picture, a click on the small image shows the picture in its size
 Sub pnlAIImages_MouseDown(ByRef Designer As My.Sys.Object, ByRef Sender As Control, MouseButton As Integer, x As Integer, y As Integer, Shift As Integer)
 	If MouseButton <> 0 Then Exit Sub
-	Dim As Boolean OnClose
-	Dim As Integer Index = AIImageHitTest(x, y, OnClose)
+	Dim As Boolean bOnClose
+	Dim As Integer Index = AIImageHitTest(x, y, bOnClose)
 	If Index < 0 Then Exit Sub
-	If OnClose Then
+	If bOnClose Then
 		AIImageRemove Index
 		'The small image that came to the place of the removed one is under the mouse now
 		AIImageHoverIndex = -2
-		Index = AIImageHitTest(x, y, OnClose)
-		AIImageSetHover Index, OnClose
+		Index = AIImageHitTest(x, y, bOnClose)
+		AIImageSetHover Index, bOnClose
 	Else
 		AIImageSetHover -1, False
 		AIImagePreviewShow Index
@@ -13652,9 +13652,9 @@ Sub pnlAIImages_MouseDown(ByRef Designer As My.Sys.Object, ByRef Sender As Contr
 End Sub
 
 Sub pnlAIImages_MouseMove(ByRef Designer As My.Sys.Object, ByRef Sender As Control, MouseButton As Integer, x As Integer, y As Integer, Shift As Integer)
-	Dim As Boolean OnClose
-	Dim As Integer Index = AIImageHitTest(x, y, OnClose)
-	AIImageSetHover Index, OnClose
+	Dim As Boolean bOnClose
+	Dim As Integer Index = AIImageHitTest(x, y, bOnClose)
+	AIImageSetHover Index, bOnClose
 End Sub
 
 Sub pnlAIImages_MouseLeave(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
