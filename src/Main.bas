@@ -8209,7 +8209,8 @@ Sub LoadToolBox(ForLibrary As Library Ptr = 0)
 			Print #Fn, GetTypeLink(tbi->TypeName)
 			CloseFile_(Fn)
 		Next i
-	#else
+	#elseif 0 
+		''TODO Will be out of stack if working with all the *EX MFF controls together
 		' Markdown STYLE
 		'This is a component of the MyFbFramework, which is part of the freeBasic framework and belongs to the container control.
 		
@@ -9256,6 +9257,57 @@ Sub GDBCommand
 	End If
 End Sub
 
+Sub EnsureGitHubToolsRegistered(ByRef ToolsINI As WString)
+	If ToolsINI = "" Then Exit Sub
+	If iniSettings.ReadBool("Tools", "GitHubLibrariesRegistered", False) Then Exit Sub
+	Dim ToolNames(5) As UString
+	Dim ToolPaths(5) As UString
+	Dim ToolParams(5) As UString
+	#ifdef __USE_GTK__
+		ToolNames(0) = "GitHub: Build c2fb": ToolPaths(0) = "sh": ToolParams(0) = """" & Replace(ExePath & "/Tools/c2fb-main/DownloadAndBuild.sh", "\", "/") & """"
+		ToolNames(1) = "GitHub: Build thorvg": ToolPaths(1) = "sh": ToolParams(1) = """" & Replace(ExePath & "/Tools/thorvg-main/DownloadAndBuild.sh", "\", "/") & """"
+		ToolNames(2) = "GitHub: Build md4c": ToolPaths(2) = "sh": ToolParams(2) = """" & Replace(ExePath & "/Tools/md4c-main/DownloadAndBuild.sh", "\", "/") & """"
+		ToolNames(3) = "GitHub: Install nanosvg headers": ToolPaths(3) = "sh": ToolParams(3) = """" & Replace(ExePath & "/Tools/nanosvg-main/DownloadAndBuild.sh", "\", "/") & """"
+	#else
+		ToolNames(0) = "GitHub: Build c2fb": ToolPaths(0) = ".\Tools\c2fb-main\DownloadAndBuild.bat": ToolParams(0) = "-64"
+		ToolNames(1) = "GitHub: Build thorvg (64-bit)": ToolPaths(1) = ".\Tools\thorvg-main\DownloadAndBuild.bat": ToolParams(1) = "-64"
+		ToolNames(2) = "GitHub: Build thorvg (32-bit)": ToolPaths(2) = ".\Tools\thorvg-main\DownloadAndBuild.bat": ToolParams(2) = "-32"
+		ToolNames(3) = "GitHub: Build md4c (64-bit)": ToolPaths(3) = ".\Tools\md4c-main\DownloadAndBuild.bat": ToolParams(3) = "-64"
+		ToolNames(4) = "GitHub: Build md4c (32-bit)": ToolPaths(4) = ".\Tools\md4c-main\DownloadAndBuild.bat": ToolParams(4) = "-32"
+		ToolNames(5) = "GitHub: Install nanosvg headers": ToolPaths(5) = ".\Tools\nanosvg-main\DownloadAndBuild.bat": ToolParams(5) = ""
+	#endif
+	Dim As WString * 2048 Buff
+	Dim As Integer Fn
+	Dim As UString ExistingNames
+	If FileExists(ToolsINI) Then
+		Fn = FreeFile_
+		If Open(ToolsINI For Input Encoding "utf8" As #Fn) = 0 Then
+			Do Until EOF(Fn)
+				Line Input #Fn, Buff
+				If StartsWith(Buff, "Name=") Then ExistingNames &= !"\n" & Mid(Buff, 6) & !"\n"
+			Loop
+			CloseFile_(Fn)
+		End If
+	End If
+	For i As Integer = 0 To UBound(ToolNames)
+		If ToolNames(i) <> "" AndAlso InStr(ExistingNames, !"\n" & ToolNames(i) & !"\n") = 0 Then
+			Fn = FreeFile_
+			If Open(ToolsINI For Append Encoding "utf8" As #Fn) = 0 Then
+				Print #Fn, ""
+				Print #Fn, "Path=" & ToolPaths(i)
+				Print #Fn, "Name=" & ToolNames(i)
+				Print #Fn, "Parameters=" & ToolParams(i)
+				Print #Fn, "WorkingFolder="
+				Print #Fn, "Accelerator="
+				Print #Fn, "LoadType=0"
+				Print #Fn, "WaitComplete=false"
+				CloseFile_(Fn)
+			End If
+		End If
+	Next
+	iniSettings.WriteBool("Tools", "GitHubLibrariesRegistered", True)
+End Sub
+
 Sub CreateMenusAndToolBars
 	pfSplash->lblProcess.Text = ML("Load On Startup") & ": " & ML("Create Menus And ToolBars"): pApp->DoEvents
 	imgList.Name = "imgList"
@@ -9814,6 +9866,7 @@ Sub CreateMenusAndToolBars
 	ElseIf Not FileExists(ToolsINI) AndAlso FileExists(LegacyToolsINI) Then
 		If Not CopyFileToPath(LegacyToolsINI, ToolsINI) Then MsgBox "Unable to migrate tools configuration to: " & ToolsINI
 	End If
+	EnsureGitHubToolsRegistered ToolsINI
 	If FileExists(ToolsINI) Then
 		Dim As Integer Fn = FreeFile_
 		Open ToolsINI For Input Encoding "utf8" As #Fn
