@@ -4712,18 +4712,29 @@ Namespace My.Sys.Forms
 		End If
 	End Sub
 	
+	#ifndef __USE_GTK__
+		'Restores the procedure of a window hooked with HookProc. When another procedure was set
+		'over it, only the designer is taken away: HookProc then calls the old procedure only
+		Private Sub UnHookWindow(Wnd As HWND, HookProc As Any Ptr)
+			If Wnd = 0 OrElse IsWindow(Wnd) = 0 Then Exit Sub
+			RemoveProp(Wnd, "@@@Designer")
+			If GetWindowLongPtr(Wnd, GWLP_WNDPROC) = Cast(LONG_PTR, HookProc) Then
+				SetWindowLongPtr(Wnd, GWLP_WNDPROC, Cast(LONG_PTR, GetProp(Wnd, "@@@Proc")))
+				RemoveProp(Wnd, "@@@Proc")
+			End If
+		End Sub
+	#endif
+	
 	Sub Designer.UnHook
 		#ifndef __USE_GTK__
-			If FDialog Then
-				SetWindowLongPtr(FDialog, GWLP_WNDPROC, CInt(GetProp(FDialog, "@@@Proc")))
-				RemoveProp(FDialog, "@@@Designer")
-				RemoveProp(FDialog, "@@@Proc")
-				UnHookParent
+			If FDialog AndAlso IsWindow(FDialog) Then
+				UnHookWindow FDialog, @HookDialogProc
 				GetChilds
 				For i As Integer = 0 To FChilds.Count-1
 					UnHookControl(FChilds.Child[i])
 				Next
 			End If
+			UnHookParent
 		#endif
 	End Sub
 	
@@ -4753,13 +4764,17 @@ Namespace My.Sys.Forms
 			End If
 		#else
 			If IsWindow(FDialog) Then
-				SetProp(GetParent(FDialog), "@@@Designer", @This)
-				If GetWindowLongPtr(GetParent(FDialog), GWLP_WNDPROC) <> @HookDialogParentProc Then
-					SetProp(GetParent(FDialog), "@@@Proc", Cast(Any Ptr, SetWindowLongPtr(GetParent(FDialog), GWLP_WNDPROC, CInt(@HookDialogParentProc))))
+				FHookedParent = GetParent(FDialog)
+				SetProp(FHookedParent, "@@@Designer", @This)
+				If GetWindowLongPtr(FHookedParent, GWLP_WNDPROC) <> @HookDialogParentProc Then
+					SetProp(FHookedParent, "@@@Proc", Cast(Any Ptr, SetWindowLongPtr(FHookedParent, GWLP_WNDPROC, CInt(@HookDialogParentProc))))
 				End If
-				SetProp(TopMenu->Handle, "@@@Designer", @This)
-				If GetWindowLongPtr(TopMenu->Handle, GWLP_WNDPROC) <> @HookTopMenuProc Then
-					SetProp(TopMenu->Handle, "@@@Proc", Cast(Any Ptr, SetWindowLongPtr(TopMenu->Handle, GWLP_WNDPROC, CInt(@HookTopMenuProc))))
+				If TopMenu AndAlso TopMenu->Handle Then
+					FHookedTopMenu = TopMenu->Handle
+					SetProp(FHookedTopMenu, "@@@Designer", @This)
+					If GetWindowLongPtr(FHookedTopMenu, GWLP_WNDPROC) <> @HookTopMenuProc Then
+						SetProp(FHookedTopMenu, "@@@Proc", Cast(Any Ptr, SetWindowLongPtr(FHookedTopMenu, GWLP_WNDPROC, CInt(@HookTopMenuProc))))
+					End If
 				End If
 			End If
 		#endif
@@ -4767,11 +4782,12 @@ Namespace My.Sys.Forms
 	
 	Sub Designer.UnHookParent
 		#ifndef __USE_GTK__
-			If FDialog Then
-				SetWindowLongPtr(GetParent(FDialog), GWLP_WNDPROC, CInt(GetProp(GetParent(FDialog), "@@@Proc")))
-				RemoveProp(FDialog, "@@@Designer")
-				RemoveProp(FDialog, "@@@Proc")
-			End If
+			'FHookedParent and FHookedTopMenu: FDialog can be destroyed already (the TabWindow deletes
+			'the form before the designer), and they stayed hooked with the deleted designer
+			UnHookWindow FHookedParent, @HookDialogParentProc
+			FHookedParent = 0
+			UnHookWindow FHookedTopMenu, @HookTopMenuProc
+			FHookedTopMenu = 0
 		#endif
 	End Sub
 	

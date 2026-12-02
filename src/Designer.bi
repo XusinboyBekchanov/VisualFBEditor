@@ -112,6 +112,9 @@ Namespace My.Sys.Forms
 		#else
 			FDialog        As HWND
 			FDialogParent  As HWND
+			'The windows hooked by HookParent: UnHookParent restores them even when FDialog is destroyed already
+			FHookedParent  As HWND
+			FHookedTopMenu As HWND
 		#endif
 		FTopMenuHeight     As Integer
 		FClass         As String
