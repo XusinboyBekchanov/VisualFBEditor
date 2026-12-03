@@ -433,6 +433,9 @@ Declare Function GetIconName(ByRef FileName As WString, ppe As ProjectElement Pt
 
 Declare Function GetFirstCompileLine(ByRef FileName As WString, ByRef Project As ProjectElement Ptr, CompileLine As UString, ForWindows As Boolean = False) As UString
 
+'The native subsystem of Windows of the project (NativeSubsystems of Main.bi)
+Declare Function GetNativeSubsystem(Project As ProjectElement Ptr) As NativeSubsystems
+
 Declare Function GetParentNode(tn As TreeNode Ptr) As TreeNode Ptr
 
 Declare Function GetMainFile(bSaveTab As Boolean = False, ByRef Project As ProjectElement Ptr = 0, ByRef ProjectNode As TreeNode Ptr = 0, WithoutMainNode As Boolean = False, FromProject As Boolean = False) As UString

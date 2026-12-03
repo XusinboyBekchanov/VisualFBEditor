@@ -1266,6 +1266,82 @@ Function GetCompileTarget(ByRef CompileWith As WString) As String
 	Return Trim(TargetName)
 End Function
 
+'The values of an option of fbc (-l, -p...) in the arguments, quoted or not, to Values
+Sub GetOptionValues(ByRef Args As WString, ByRef OptionName As String, Values As WStringList)
+	Dim As UString sArgs = " " & Args & " "
+	Dim As String sOption = " " & OptionName & " "
+	Dim As Long Pos1 = InStr(sArgs, sOption), Pos2
+	Do While Pos1 > 0
+		Pos1 += Len(sOption)
+		Do While Mid(sArgs, Pos1, 1) = " "
+			Pos1 += 1
+		Loop
+		If Mid(sArgs, Pos1, 1) = """" Then
+			Pos1 += 1
+			Pos2 = InStr(Pos1, sArgs, """")
+		Else
+			Pos2 = InStr(Pos1, sArgs, " ")
+		End If
+		If Pos2 = 0 Then Pos2 = Len(sArgs) + 1
+		If Pos2 > Pos1 Then Values.Add Mid(sArgs, Pos1, Pos2 - Pos1)
+		Pos1 = InStr(Pos2, sArgs, sOption)
+	Loop
+End Sub
+
+'The command of ld of the compiler which links the object files of fbc -c (ObjectFiles, quoted) into a program of the NT
+'native subsystem of Windows. fbc can not link it itself: it always links crt2.o or dllcrt2.o, the startup code of the C
+'runtime of user mode, and the runtime of FreeBASIC. The program has neither of them: a driver imports ntoskrnl.exe, a
+'native application ntdll.dll. The -l and -p options of fbc go to ld. ErrorText: why there is no command ("")
+Function GetNativeLinkCommand(ByRef FbcExe As WString, ByRef CompileWith As WString, ByVal Bit32 As Boolean, NativeKind As NativeSubsystems, ByRef ExeName As WString, ByRef ObjectFiles As WString, ByRef ErrorText As UString) As UString
+	ErrorText = ""
+	Dim As String TargetName = GetCompileTarget(CompileWith)
+	If TargetName <> "" Then
+		If CBool(Not StartsWith(TargetName, "win")) AndAlso CBool(InStr(TargetName, "mingw") = 0) AndAlso CBool(InStr(TargetName, "windows") = 0) Then
+			ErrorText = ML("The native subsystem is only for Windows") & ": -target " & TargetName
+			Return ""
+		End If
+		Bit32 = InStr(TargetName, "64") = 0
+	End If
+	Dim As String Arch = IIf(Bit32, "win32", "win64")
+	Dim As UString FbcFolder = GetFolderName(FbcExe)
+	'The standalone compiler (bin\win64\ld.exe, lib\win64), the other one (ld.exe next to fbc, lib\freebasic\win64)
+	Dim As UString LdExe = FbcFolder & "bin" & Slash & Arch & Slash & "ld.exe"
+	If Not FileExists(LdExe) Then LdExe = FbcFolder & "ld.exe"
+	If Not FileExists(LdExe) Then
+		ErrorText = ML("File not found") & ": " & FbcFolder & "bin" & Slash & Arch & Slash & "ld.exe"
+		Return ""
+	End If
+	Dim As String SystemLibrary = IIf(NativeKind = NativeDriver, "ntoskrnl", "ntdll")
+	Dim As UString LibFolder = FbcFolder & "lib" & Slash & Arch
+	If Not FileExists(LibFolder & Slash & "lib" & SystemLibrary & ".dll.a") Then LibFolder = FbcFolder & ".." & Slash & "lib" & Slash & "freebasic" & Slash & Arch
+	If Not FileExists(LibFolder & Slash & "lib" & SystemLibrary & ".dll.a") Then
+		ErrorText = ML("File not found") & ": " & FbcFolder & "lib" & Slash & Arch & Slash & "lib" & SystemLibrary & ".dll.a"
+		Return ""
+	End If
+	'The entry point: stdcall, its name is decorated on 32-bit (DriverEntry has 2 parameters, NtProcessStartup 1)
+	Dim As String EntryPoint
+	If NativeKind = NativeDriver Then
+		EntryPoint = IIf(Bit32, "_DriverEntry@8", "DriverEntry")
+	Else
+		EntryPoint = IIf(Bit32, "_NtProcessStartup@4", "NtProcessStartup")
+	End If
+	Dim As WStringList Values
+	Dim As UString LibraryFolders, Libraries
+	GetOptionValues CompileWith, "-p", Values
+	For i As Integer = 0 To Values.Count - 1
+		LibraryFolders &= " -L """ & Values.Item(i) & """"
+	Next
+	Values.Clear
+	GetOptionValues CompileWith, "-l", Values
+	For i As Integer = 0 To Values.Count - 1
+		Libraries &= " -l""" & Values.Item(i) & """"
+	Next
+	'A driver is loaded at any address of the kernel: -shared keeps its relocations (as the drivers of MinGW-w64)
+	Return """" & LdExe & """ -m " & IIf(Bit32, "i386pe", "i386pep") & " --subsystem native --image-base 0x10000 --entry " & EntryPoint & _
+		IIf(NativeKind = NativeDriver, " -shared", "") & " -nostdlib" & IIf(InStr(" " & CompileWith & " ", " -g ") > 0, "", " -s") & _
+		" -L """ & LibFolder & """" & LibraryFolders & " " & ObjectFiles & Libraries & " -l" & SystemLibrary & " -o """ & ExeName & """"
+End Function
+
 'Targets of fbc whose programs are .exe (and .dll): Windows (win32, win64, x86_64-w64-mingw32, windows-*...), Cygwin and DOS
 Function IsExeTarget(ByRef TargetName As String) As Boolean
 	Return CBool(StartsWith(TargetName, "win")) OrElse CBool(InStr(TargetName, "mingw") > 0) OrElse CBool(InStr(TargetName, "windows") > 0) OrElse _
@@ -1613,6 +1689,24 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 		Versioning *MainFile, *FirstLine & CompileLine, Project, ProjectNode
 		Dim FileOut As Integer
 		WLet(ExeName, GetExeFileName(*MainFile, CompileLine & " " & *FirstLine))
+		'Windows, Project Properties > Subsystem > Native: fbc -c compiles the modules, ld links them (GetNativeLinkCommand).
+		'Make, a batch compilation file, the Web and Android build the program their own way
+		Dim As NativeSubsystems NativeKind = GetNativeSubsystem(Project)
+		If Parameter = "Make" OrElse Parameter = "MakeClean" OrElse InStr(*FirstLine & CompileLine, "__USE_JNI__") > 0 OrElse InStr(*FirstLine & CompileLine, "__USE_WASM__") > 0 Then NativeKind = NativeNone
+		#ifdef __FB_WIN32__
+			If Project <> 0 AndAlso WGet(Project->BatchCompilationFileNameWindows) <> "" Then NativeKind = NativeNone
+		#else
+			If Project <> 0 AndAlso WGet(Project->BatchCompilationFileNameLinux) <> "" Then NativeKind = NativeNone
+		#endif
+		#if defined(__USE_COCOA__) OrElse defined(__USE_WASM__) OrElse defined(__USE_JNI__) OrElse defined(__USE_UIKIT__)
+			If NativeKind <> NativeNone Then
+				ThreadsEnter()
+				ShowMessages(Str(Time) & ": " & ML("The native subsystem is only for Windows"))
+				ThreadsLeave()
+				CompileResult = 0
+				Continue For
+			End If
+		#endif
 		#ifdef __USE_WASM__
 			'Web: the browser can not start the compiler, the server compiles the files of the project
 			If Not CompileOnWebServer(Parameter, *MainFile, *ProjectPath, *FirstLine & CompileLine) Then CompileResult = 0
@@ -1758,7 +1852,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 		If CompilerTool <> 0 Then
 			WLet(CompileWith, CompilerTool->GetCommand(, True))
 		End If
-		If Parameter = "Check" Then WAdd(CompileWith, " -c")
+		If Parameter = "Check" OrElse NativeKind <> NativeNone Then WAdd(CompileWith, " -c")
 		WAdd(CompileWith, " " & *FirstLine)
 		If CBool(Parameter <> "Make") AndAlso CBool(Parameter <> "MakeClean") AndAlso CBool(Not UseJNI) Then WAdd(CompileWith, GetFbcArchOption(*FbcExe, *CompileWith & " " & CompileLine, Bit32))
 		WLet(MainFileNameOnly, GetFileName(*MainFile))
@@ -1832,18 +1926,28 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 		WAdd(CompileWith, " -d _DebugWindow_=" & Str(txtImmediate.Handle))
 		'WLet LogFileName, ExePath & "/Temp/debug_compil.log"
 		WLet(LogFileName2, GetUserTempPath("Compile.log"))
-		Dim As UString OtherModuleFiles
+		Dim As UString OtherModuleFiles, ModuleFile
+		'The native subsystem: fbc -c puts the object file of each module next to it (main.bas: main.o), ld links them
+		Dim As UString NativeObjectFiles
+		If NativeKind <> NativeNone Then
+			Var PosDot = InStrRev(*MainFileNameOnly, ".")
+			NativeObjectFiles = """" & IIf(PosDot > 0, Left(*MainFileNameOnly, PosDot - 1), *MainFileNameOnly) & ".o"""
+		End If
 		If CInt(ProjectNode <> 0) AndAlso CInt(Project <> 0) AndAlso CInt(Project->PassAllModuleFilesToCompiler) Then
 			For i As Integer = 0 To ProjectNode->Nodes.Count - 1
 				If EndsWith(LCase(ProjectNode->Nodes.Item(i)->Text), ".bas") Then
 					If LCase(*MainFileNameOnly) <> LCase(ProjectNode->Nodes.Item(i)->Text) Then
-						OtherModuleFiles &= " """ & MakeRelativePath(*Cast(ExplorerElement Ptr, ProjectNode->Nodes.Item(i)->Tag)->FileName, GetFolderName(*Project->MainFileName)) & """"
+						ModuleFile = MakeRelativePath(*Cast(ExplorerElement Ptr, ProjectNode->Nodes.Item(i)->Tag)->FileName, GetFolderName(*Project->MainFileName))
+						OtherModuleFiles &= " """ & ModuleFile & """"
+						NativeObjectFiles &= " """ & Left(ModuleFile, Len(ModuleFile) - 4) & ".o"""
 					End If
 				Else
 					For j As Integer = 0 To ProjectNode->Nodes.Item(i)->Nodes.Count - 1
 						If EndsWith(LCase(ProjectNode->Nodes.Item(i)->Nodes.Item(j)->Text), ".bas") Then
 							If LCase(*MainFileNameOnly) <> LCase(ProjectNode->Nodes.Item(i)->Nodes.Item(j)->Text) Then
-								OtherModuleFiles &= " """ & MakeRelativePath(*Cast(ExplorerElement Ptr, ProjectNode->Nodes.Item(i)->Nodes.Item(j)->Tag)->FileName, GetFolderName(*Project->MainFileName)) & """"
+								ModuleFile = MakeRelativePath(*Cast(ExplorerElement Ptr, ProjectNode->Nodes.Item(i)->Nodes.Item(j)->Tag)->FileName, GetFolderName(*Project->MainFileName))
+								OtherModuleFiles &= " """ & ModuleFile & """"
+								NativeObjectFiles &= " """ & Left(ModuleFile, Len(ModuleFile) - 4) & ".o"""
 							End If
 						End If
 					Next
@@ -2269,6 +2373,19 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 				GradleTask = "assembleRelease"
 			End If
 			CompileCommands.Add "Gradle:  ", GradlewFile & " " & GradleTask
+		ElseIf NativeKind <> NativeNone AndAlso Parameter <> "Check" Then
+			'The native subsystem: fbc -c, then ld of the compiler (GetNativeLinkCommand)
+			Dim As UString NativeError
+			Dim As UString LinkCommand = GetNativeLinkCommand(*FbcExe, *CompileWith & " " & CompileLine, Bit32, NativeKind, *ExeName, NativeObjectFiles, NativeError)
+			If LinkCommand = "" Then
+				ThreadsEnter()
+				ShowMessages(Str(Time) & ": " & NativeError)
+				ThreadsLeave()
+				CompileResult = 0
+				Continue For
+			End If
+			CompileCommands.Add "", *PipeCommand
+			CompileCommands.Add "linking :      ", LinkCommand
 		Else
 			CompileCommands.Add "", *PipeCommand
 		End If
@@ -2740,7 +2857,14 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 			End If
 			StopProgress
 			ThreadsLeave()
-			If Parameter = "Run" Then
+			If NativeKind <> NativeNone AndAlso (Parameter = "Run" OrElse Parameter = "RunWithDebug") Then
+				'Windows starts a driver as a service (sc create/start) and a native application at boot (BootExecute)
+				ThreadsEnter()
+				ShowMessages(Str(Time) & ": " & ML("A program of the native subsystem can not be started from the IDE") & ": " & *ExeName)
+				ThreadsLeave()
+				'The callers of RunWithDebug make the buttons of the debugger enabled again when there is no program
+				If Parameter = "RunWithDebug" Then CompileResult = 0
+			ElseIf Parameter = "Run" Then
 				If Project <> 0 Then
 					RunPr , *Project->FileName, *Project->CommandLineArguments, *MainFile, CompileLine, *FirstLine
 				Else
