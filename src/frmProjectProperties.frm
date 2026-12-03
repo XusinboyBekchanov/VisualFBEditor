@@ -373,6 +373,10 @@ pfProjectProperties = @fProjectProperties
 		cboSubsystem.AddItem ML("(not selected)")
 		cboSubsystem.AddItem ML("Console")
 		cboSubsystem.AddItem ML("GUI")
+		'Windows: the program of the NT native subsystem, without the runtime of FreeBASIC (Compile: fbc -c, then ld of the
+		'compiler): a kernel-mode driver (.sys, ntoskrnl, DriverEntry) or a native application (ntdll, NtProcessStartup)
+		cboSubsystem.AddItem ML("Native (driver)")
+		cboSubsystem.AddItem ML("Native (application)")
 		' cboOptimizationLevel
 		cboOptimizationLevel.Name = "cboOptimizationLevel"
 		cboOptimizationLevel.Text = "ComboBoxEdit1"

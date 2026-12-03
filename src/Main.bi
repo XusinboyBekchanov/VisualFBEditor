@@ -427,6 +427,16 @@ Declare Function GetFileName(ByRef FileName As WString, WithExtension As Boolean
 Declare Function GetExeFileName(ByRef FileName As WString, ByRef sLine As WString) As UString
 Declare Function GetCompileTarget(ByRef CompileWith As WString) As String
 Declare Function IsExeTarget(ByRef TargetName As String) As Boolean
+
+'The programs of the NT native subsystem of Windows (Project Properties > Subsystem): fbc -c, then ld of the compiler
+Enum NativeSubsystems
+	NativeNone
+	NativeDriver      'a kernel-mode driver: .sys, ntoskrnl, DriverEntry
+	NativeApplication 'a native application (like autochk.exe): ntdll, NtProcessStartup
+End Enum
+
+Declare Sub GetOptionValues(ByRef Args As WString, ByRef OptionName As String, Values As WStringList)
+Declare Function GetNativeLinkCommand(ByRef FbcExe As WString, ByRef CompileWith As WString, ByVal Bit32 As Boolean, NativeKind As NativeSubsystems, ByRef ExeName As WString, ByRef ObjectFiles As WString, ByRef ErrorText As UString) As UString
 Declare Function GetExecutableBitness(ByRef FileName As WString) As Integer
 Declare Function GetFbcArchOption(ByRef FbcExe As WString, ByRef Arguments As WString, Bit32 As Boolean) As String
 Declare Function GetBakFileName(ByRef FileName As WString) As UString

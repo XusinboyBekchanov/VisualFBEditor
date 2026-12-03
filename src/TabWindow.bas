@@ -12741,6 +12741,7 @@ Function GetFirstCompileLine(ByRef FileName As WString, ByRef Project As Project
 	End If
 	If Project Then
 		If InStr(Result, " -s ") = 0 Then
+			'3, 4 (the native subsystem): fbc does not link, ld of Compile gets --subsystem native
 			Select Case Project->Subsystem
 			Case 0
 			Case 1: Result += " -s console"
@@ -12866,11 +12867,30 @@ Function GetFirstCompileLine(ByRef FileName As WString, ByRef Project As Project
 			'Use > JNI: the -target of Android is added for each ABI in Compile
 			If InStr(CompileArgs, "__use_jni__") > 0 Then ResourceFileName = ""
 		End If
+		'The native subsystem: ld of Compile links only the object files of the modules (fbc -c makes no resources)
+		If GetNativeSubsystem(Project) <> NativeNone Then ResourceFileName = ""
 		If ResourceFileName <> "" Then 'AndAlso InStr(Result & CompileLine, ResourceFileName) = 0
 			Result += " """ & ResourceFileName & """"
 		End If
+		'A driver is a .sys file: fbc -c does not use -x, it is the name of the output of ld (GetExeFileName)
+		If GetNativeSubsystem(Project) = NativeDriver AndAlso InStr(" " & Result & " " & CompileLine & " ", " -x ") = 0 Then
+			Dim As UString DriverName = GetFileName(FileName)
+			Dim As Integer PosDot = InStrRev(DriverName, ".")
+			If PosDot > 0 Then DriverName = Left(DriverName, PosDot - 1)
+			Result += " -x """ & DriverName & ".sys"""
+		End If
 	End If
 	Return Result
+End Function
+
+'The native subsystem of Windows of the project (Project Properties > Subsystem: 3 Native (driver), 4 Native (application))
+Function GetNativeSubsystem(Project As ProjectElement Ptr) As NativeSubsystems
+	If Project = 0 Then Return NativeNone
+	Select Case Project->Subsystem
+	Case 3: Return NativeDriver
+	Case 4: Return NativeApplication
+	End Select
+	Return NativeNone
 End Function
 
 Sub RunEmulator(Param As Any Ptr)
@@ -14272,6 +14292,13 @@ Sub RunProgram(Param As Any Ptr)
 	Dim As TreeNode Ptr ProjectNode
 	Dim As UString CompileLine, MainFile = GetMainFile(, Project, ProjectNode)
 	Dim As UString FirstLine = GetFirstCompileLine(MainFile, Project, CompileLine)
+	If GetNativeSubsystem(Project) <> NativeNone Then
+		'Windows starts a driver as a service (sc create/start) and a native application at boot (BootExecute)
+		ThreadsEnter()
+		ShowMessages(Str(Time) & ": " & ML("A program of the native subsystem can not be started from the IDE") & ": " & GetExeFileName(MainFile, CompileLine & " " & FirstLine))
+		ThreadsLeave()
+		Exit Sub
+	End If
 	If Project <> 0 Then
 		RunPr , *Project->FileName, *Project->CommandLineArguments, MainFile, CompileLine, FirstLine
 	Else
