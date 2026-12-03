@@ -17,3 +17,7 @@ etc
 VisualFBEditor.wiki
 /VisualFBEditor64
 /VisualFBEditor32
+Tools/*-main/workspace
+Tools/*-main/lib
+Tools/*-main/inc
+Tools/*-main/include

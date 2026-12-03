@@ -8333,7 +8333,8 @@ Sub LoadToolBox(ForLibrary As Library Ptr = 0)
 			Print #Fn, GetTypeLink(tbi->TypeName)
 			CloseFile_(Fn)
 		Next i
-	#else
+	#elseif 0
+		''TODO Will be out of stack if working with all the *EX MFF controls together
 		' Markdown STYLE
 		'This is a component of the MyFbFramework, which is part of the freeBasic framework and belongs to the container control.
 		
@@ -13231,14 +13232,14 @@ Dim Shared As Integer AIImageHoverIndex = -1
 Dim Shared As Boolean AIImageHoverClose
 
 'The small image at x, y (-1: none), OnClose: the point is on its button x
-Function AIImageHitTest(x As Integer, y As Integer, ByRef OnClose As Boolean) As Integer
-	OnClose = False
+Function AIImageHitTest(x As Integer, y As Integer, ByRef bOnClose As Boolean) As Integer
+	bOnClose = False
 	If y < AIImageThumbGap OrElse y > AIImageThumbGap + AIImageThumbSize Then Return -1
 	For i As Integer = 0 To AIImageCount - 1
 		Dim As Integer Left_ = AIImageThumbLeft(i)
 		If x >= Left_ AndAlso x <= Left_ + AIImageThumbSize Then
 			Dim As Integer cx = Left_ + AIImageThumbSize - AIImageCloseSize - 3, cy = AIImageThumbGap + 3
-			OnClose = x >= cx - 2 AndAlso x <= cx + AIImageCloseSize + 2 AndAlso y >= cy - 2 AndAlso y <= cy + AIImageCloseSize + 2
+			bOnClose = x >= cx - 2 AndAlso x <= cx + AIImageCloseSize + 2 AndAlso y >= cy - 2 AndAlso y <= cy + AIImageCloseSize + 2
 			Return i
 		End If
 	Next
@@ -13246,13 +13247,13 @@ Function AIImageHitTest(x As Integer, y As Integer, ByRef OnClose As Boolean) As
 End Function
 
 'The small image under the mouse is lighter, the button x under the mouse is inverted, the hint says what a click does
-Sub AIImageSetHover(Index As Integer, OnClose As Boolean)
-	If Index = AIImageHoverIndex AndAlso OnClose = AIImageHoverClose Then Exit Sub
+Sub AIImageSetHover(Index As Integer, bOnClose As Boolean)
+	If Index = AIImageHoverIndex AndAlso bOnClose = AIImageHoverClose Then Exit Sub
 	AIImageHoverIndex = Index
-	AIImageHoverClose = OnClose
+	AIImageHoverClose = bOnClose
 	If Index < 0 OrElse Index >= AIImageCount Then
 		pnlAIImages.Hint = ""
-	ElseIf OnClose Then
+	ElseIf bOnClose Then
 		pnlAIImages.Hint = ML("Remove the picture")
 	Else
 		pnlAIImages.Hint = Mid(AIImageFiles(Index), InStrRev(AIImageFiles(Index), Any "\/") + 1) & " - " & ML("Click to open")
@@ -13706,15 +13707,15 @@ End Sub
 'The button x on a small image removes its picture, a click on the small image shows the picture in its size
 Sub pnlAIImages_MouseDown(ByRef Designer As My.Sys.Object, ByRef Sender As Control, MouseButton As Integer, x As Integer, y As Integer, Shift As Integer)
 	If MouseButton <> 0 Then Exit Sub
-	Dim As Boolean OnClose
-	Dim As Integer Index = AIImageHitTest(x, y, OnClose)
+	Dim As Boolean bOnClose
+	Dim As Integer Index = AIImageHitTest(x, y, bOnClose)
 	If Index < 0 Then Exit Sub
-	If OnClose Then
+	If bOnClose Then
 		AIImageRemove Index
 		'The small image that came to the place of the removed one is under the mouse now
 		AIImageHoverIndex = -2
-		Index = AIImageHitTest(x, y, OnClose)
-		AIImageSetHover Index, OnClose
+		Index = AIImageHitTest(x, y, bOnClose)
+		AIImageSetHover Index, bOnClose
 	Else
 		AIImageSetHover -1, False
 		AIImagePreviewShow Index
@@ -13723,9 +13724,9 @@ Sub pnlAIImages_MouseDown(ByRef Designer As My.Sys.Object, ByRef Sender As Contr
 End Sub
 
 Sub pnlAIImages_MouseMove(ByRef Designer As My.Sys.Object, ByRef Sender As Control, MouseButton As Integer, x As Integer, y As Integer, Shift As Integer)
-	Dim As Boolean OnClose
-	Dim As Integer Index = AIImageHitTest(x, y, OnClose)
-	AIImageSetHover Index, OnClose
+	Dim As Boolean bOnClose
+	Dim As Integer Index = AIImageHitTest(x, y, bOnClose)
+	AIImageSetHover Index, bOnClose
 End Sub
 
 Sub pnlAIImages_MouseLeave(ByRef Designer As My.Sys.Object, ByRef Sender As Control)

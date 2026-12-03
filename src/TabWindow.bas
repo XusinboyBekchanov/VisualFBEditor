@@ -1621,7 +1621,7 @@ Function TabWindow.GetFormattedPropertyValue(ByRef Obj As Any Ptr, ByRef Propert
 				ElseIf IsBase(.TypeName, "Component") Then
 					Dim As String pTempName = WGet(st->ReadPropertyFunc(pTemp, "Name"))
 					If pTempName <> "" Then
-						iIndex = cboClass.Items.IndexOf(pTempName)
+						iIndex = FindClassItemIndex(pTempName)
 						If iIndex <> -1 OrElse PropertyName = "ParentMenu" Then
 							WLet(FLine, "@" & pTempName)
 							If iIndex = 1 Then
@@ -1810,7 +1810,7 @@ Function TabWindow.WriteObjProperty(ByRef Obj As Any Ptr, ByRef PropertyName As 
 						End If
 					End If
 					If *FLine3 <> "" Then
-						iIndex = cboClass.Items.IndexOf(Trim(*FLine3))
+						iIndex = FindClassItemIndex(Trim(*FLine3))
 						If iIndex <> -1 Then
 							PropertyCtrl = Cast(Any Ptr, cboClass.Items.Item(iIndex)->Object)
 							If Des <> 0 AndAlso PropertyCtrl <> 0 AndAlso st->WritePropertyFunc <> 0 Then
@@ -1836,7 +1836,7 @@ Function TabWindow.WriteObjProperty(ByRef Obj As Any Ptr, ByRef PropertyName As 
 						Else
 							Dim Pos1 As Integer = InStr(*FLine3, ".")
 							If Pos1 > 0 Then
-								iIndex = cboClass.Items.IndexOf(Trim(..Left(*FLine3, Pos1 - 1)))
+								iIndex = FindClassItemIndex(Trim(..Left(*FLine3, Pos1 - 1)))
 								If iIndex > -1 Then
 									PropertyCtrl = Cast(Any Ptr, cboClass.Items.Item(iIndex)->Object)
 									Dim As Any Ptr Ctrl2 = st->ReadPropertyFunc(PropertyCtrl, Trim(Mid(*FLine3, Pos1 + 1)))
@@ -2002,7 +2002,7 @@ Sub DesignerChangeSelection(ByRef Sender As Designer, Ctrl As Any Ptr, iLeft As 
 	If tb->Des->Symbols(Ctrl) AndAlso tb->Des->Symbols(Ctrl)->ReadPropertyFunc <> 0 Then
 		Dim As String SelControlName = WGet(tb->Des->Symbols(Ctrl)->ReadPropertyFunc(Ctrl, "Name"))
 		Dim As String SelControlNames = SelControlName
-		tb->cboClass.ItemIndex = tb->cboClass.Items.IndexOf(SelControlName)
+		tb->cboClass.ItemIndex = tb->FindClassItemIndex(SelControlName)
 		For i As Integer = 0 To SelectedCount - 1
 			If Sender.SelectedControls.Item(i) = Sender.SelectedControl Then Continue For
 			Dim As SymbolsType Ptr st = tb->Des->Symbols(Sender.SelectedControls.Item(i))
@@ -2198,7 +2198,10 @@ Sub DesignerDeleteControl(ByRef Sender As Designer, Ctrl As Any Ptr)
 							End If
 						End If
 					End If
-					If CtrlName <> frmName Then tb->cboClass.Items.Remove tb->cboClass.Items.IndexOf(CtrlName)
+					If CtrlName <> frmName Then
+						Dim As Integer CtrlIndex = tb->FindClassItemIndex(CtrlName)
+						If CtrlIndex > -1 Then tb->cboClass.Items.Remove CtrlIndex
+					End If
 				End If
 			End If
 			k = k + 1
@@ -2663,7 +2666,7 @@ Sub TabWindow.CheckExtension(ByRef sFileName As WString)
 End Sub
 
 Sub TabWindow.ChangeName(ByRef OldName As WString, ByRef NewName As WString)
-	Dim iIndex As Integer = cboClass.Items.IndexOf(OldName)
+	Dim iIndex As Integer = FindClassItemIndex(OldName)
 	If Des = 0 Then Exit Sub
 	If Des->DesignControl = 0 Then Exit Sub
 	Dim As SymbolsType Ptr stDesignControl = Des->Symbols(Des->DesignControl)
@@ -2673,7 +2676,7 @@ Sub TabWindow.ChangeName(ByRef OldName As WString, ByRef NewName As WString)
 	End If
 	If iIndex = 1 AndAlso stDesignControl AndAlso stDesignControl->WritePropertyFunc <> 0 Then stDesignControl->WritePropertyFunc(Des->DesignControl, "Name", @NewName)
 	Dim As Boolean b, c
-	If iIndex > -1 Then cboClass.Items.Item(iIndex)->Text = NewName
+	If iIndex > -1 Then SetClassItemText iIndex, NewName, GetClassItemComment(iIndex)
 	Dim As TabWindow Ptr tb = @This
 	Dim As EditControl txtCodeBi
 	Dim As EditControl Ptr ptxtCode, ptxtCodeBi
@@ -2834,7 +2837,7 @@ Sub PropertyChanged(ByRef Sender As Control, ByRef Sender_Text As WString, IsCom
 			Next i
 		End If
 		If SenderText <> OldText OrElse Different Then
-			If CInt(PropertyName = "Name") AndAlso CInt(tb->cboClass.Items.Contains(SenderText)) Then
+			If CInt(PropertyName = "Name") AndAlso CInt(tb->ContainsClassItem(SenderText)) Then
 				MsgBox ML("This name is exists!"), "VisualFBEditor", mtWarning
 				#ifndef __USE_GTK__
 					Sender.Text = OldText
@@ -2986,7 +2989,8 @@ Sub DesignerInsertControl(ByRef Sender As Designer, ByRef ClassName As String, C
 	Dim As UString LibraryPath = Replace(MakeRelativePath(GetFolderName(st->Path, False), ExePath), "\", "/")
 	If tb->Project <> 0 AndAlso Not tb->Project->Components.Contains(LibraryPath) Then tb->Project->Components.Add LibraryPath
 	Dim NewName As String = WGet(st->ReadPropertyFunc(Ctrl, "Name"))
-	tb->cboClass.Items.Add NewName, Ctrl, ClassName, ClassName, , 1, tb->FindControlIndex(NewName)
+	Dim NewCboItem As ComboBoxItem Ptr = tb->cboClass.Items.Add(tb->FormatClassItemText(NewName), Ctrl, ClassName, ClassName, , 1, tb->FindControlIndex(NewName))
+	If NewCboItem <> 0 Then NewCboItem->Hint = NewName
 	'tb->txtCode.SaveToFile(GetBakFileName(tb->FileName), tb->FileEncoding, tb->NewLineType)
 	'tb->AutoSaveCharCount = 0
 	Dim As EditControl txtCodeBi
@@ -3078,12 +3082,12 @@ Sub DesignerInsertingControl(ByRef Sender As Designer, ByRef ClassName As String
 	If tb = 0 Then Exit Sub
 	Dim PrevName As String = AName
 	Dim NewName As String
-	If CInt(PrevName <> ClassName) AndAlso CInt(PrevName <> "") AndAlso CInt(Not tb->cboClass.Items.Contains(PrevName)) Then
+	If CInt(PrevName <> ClassName) AndAlso CInt(PrevName <> "") AndAlso CInt(Not tb->ContainsClassItem(PrevName)) Then
 		NewName = PrevName
 	Else
 		'  for Control Array
 		Dim As Integer CtrlArrayNum = -1
-		Dim As Integer CtrlIndex = tb->cboClass.Items.IndexOf(PrevName)
+		Dim As Integer CtrlIndex = tb->FindClassItemIndex(PrevName)
 		If Sender.IsPasting AndAlso CtrlIndex > 1 AndAlso InStr(PrevName, "(") < 1 Then
 			If MsgBox(ML("You already have a control named") & " """ & PrevName & """." & !"\r" & ML("Do you want to create a control array?"), , mtQuestion, btYesNo) = mrYes Then
 				' The original control becomes the first element of the array
@@ -3104,14 +3108,14 @@ Sub DesignerInsertingControl(ByRef Sender As Designer, ByRef ClassName As String
 			Do
 				n = n + 1
 				NewName = AName & Str(n)
-			Loop While (tb->cboClass.Items.Contains(NewName) OrElse tb->cboClass.Items.Contains(NewName & "(0)")) ' Ctrl Array
+			Loop While (tb->ContainsClassItem(NewName) OrElse tb->ContainsClassItem(NewName & "(0)")) ' Ctrl Array
 		Else
 			Var n = 0
 			AName = StringExtract(PrevName, "(")
 			Do
 				n = n + 1
 				NewName = AName & "(" & Str(n) & ")"
-			Loop While tb->cboClass.Items.Contains(NewName)
+			Loop While tb->ContainsClassItem(NewName)
 		End If
 	End If
 	AName = NewName
@@ -3164,9 +3168,11 @@ Sub cboClass_Change(ByRef Designer As My.Sys.Object, ByRef Sender As ComboBoxEdi
 			DesignerChangeSelection *tb->Des, Ctrl
 			'#endif
 		End If
+		Dim As UString ClassName = tb->GetClassItemName(ii)
+		If ClassName = "" Then Exit Sub
 		With tb->txtCode
 			For i As Integer = 0 To .LinesCount - 1
-				If StartsWith(Trim(LCase(.Lines(i)), Any !"\t ") & " ", "with " & LCase(Sender.Text) & " ") OrElse InStr(Trim(LCase(.Lines(i))), LCase(Sender.Text) & ".") > 0 Then
+				If StartsWith(Trim(LCase(.Lines(i)), Any !"\t ") & " ", "with " & LCase(ClassName) & " ") OrElse InStr(Trim(LCase(.Lines(i))), LCase(ClassName) & ".") > 0 Then
 					Var n = Len(.Lines(i)) - Len(LTrim(.Lines(i)))
 					.SetSelection i, i, n + 4, n + 4
 					If Not bFromDesigner Then .SetFocus
@@ -6421,10 +6427,71 @@ End Sub
 	#endif
 #endif
 
+Function TabWindow.GetClassItemName(Item As ComboBoxItem Ptr) As UString
+	If Item = 0 Then Return ""
+	If Item->Hint <> "" Then Return Item->Hint
+	Return Item->Text
+End Function
+
+Function TabWindow.GetClassItemName(Index As Integer) As UString
+	Return GetClassItemName(cboClass.Items.Item(Index))
+End Function
+
+Function TabWindow.GetClassItemComment(Item As ComboBoxItem Ptr) As UString
+	If Item = 0 Then Return ""
+	Dim As UString ItemName = GetClassItemName(Item)
+	If ItemName = "" Then Return ""
+	Dim As UString ItemText = Item->Text
+	If Not StartsWith(ItemText, ItemName) Then Return ""
+	Dim As UString CommentText = Trim(Mid(ItemText, Len(ItemName) + 1))
+	If StartsWith(CommentText, "'") Then CommentText = Trim(Mid(CommentText, 2))
+	Return CommentText
+End Function
+
+Function TabWindow.GetClassItemComment(Index As Integer) As UString
+	Return GetClassItemComment(cboClass.Items.Item(Index))
+End Function
+
+Function TabWindow.GetClassSourceComment(ByRef SourceLine As WString) As UString
+	Dim As UString ExtractedComment
+	GetLineWithoutComments SourceLine, ExtractedComment
+	Return ExtractedComment
+End Function
+
+Function TabWindow.FormatClassItemText(ByRef ItemName As WString, ByRef ItemComment As WString = "") As UString
+	Dim As UString CommentText = Trim(ItemComment)
+	If CommentText = "" Then Return ItemName
+	If StartsWith(CommentText, "'") Then CommentText = Trim(Mid(CommentText, 2))
+	CommentText = Replace(Replace(CommentText, Chr(13), " "), Chr(10), " ")
+	If CommentText = "" Then Return ItemName
+	Dim As Integer Spaces = 16 - Len(ItemName)
+	If Spaces < 1 Then Spaces = 1
+	Return ItemName & Space(Spaces) & "' " & CommentText
+End Function
+
+Function TabWindow.FindClassItemIndex(ByRef ItemName As WString) As Integer
+	If ItemName = "" Then Return -1
+	For i As Integer = 0 To cboClass.Items.Count - 1
+		If GetClassItemName(i) = ItemName Then Return i
+	Next
+	Return -1
+End Function
+
+Function TabWindow.ContainsClassItem(ByRef ItemName As WString) As Boolean
+	Return FindClassItemIndex(ItemName) <> -1
+End Function
+
+Sub TabWindow.SetClassItemText(Index As Integer, ByRef ItemName As WString, ByRef ItemComment As WString = "")
+	Dim Item As ComboBoxItem Ptr = cboClass.Items.Item(Index)
+	If Item = 0 Then Exit Sub
+	Item->Hint = ItemName
+	Item->Text = FormatClassItemText(ItemName, ItemComment)
+End Sub
+
 Function TabWindow.FindControlIndex(ArgName As String) As Integer
 	Dim i As Integer = 2
 	For i = 2 To cboClass.Items.Count - 1
-		If LCase(cboClass.Items.Item(i)->Text) > LCase(ArgName) Then Return i
+		If LCase(GetClassItemName(i)) > LCase(ArgName) Then Return i
 	Next
 	Return i
 End Function
@@ -10346,14 +10413,17 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 							RequestAlign
 						End With
 					End If
-					cboClass.Items.Add(frmName, Des->DesignControl, "Form", "Form")
+					Dim FormCboItem As ComboBoxItem Ptr = cboClass.Items.Add(FormatClassItemText(frmName, GetClassSourceComment(*FLine)), Des->DesignControl, "Form", "Form")
+					If FormCboItem <> 0 Then FormCboItem->Hint = frmName
 					bT = True
 				ElseIf bT Then
 					If Trim(LCase(*FLine), Any !"\t ") = "end type" OrElse Trim(LCase(*FLine), Any !"\t ") = "end class" OrElse Trim(LCase(*FLine), Any !"\t ") = "__startofclassbody__" Then
 						t = True
 					ElseIf Not t Then
-						If StartsWith(Trim(LCase(*FLine), Any !"\t "), "dim as ") Then
-							sText = Trim(Mid(Trim(*FLine, Any !"\t "), 8), Any !"\t ")
+						If StartsWith(Trim(LCase(b1), Any !"\t "), "dim as ") Then
+							sText = Trim(Mid(Trim(b1, Any !"\t "), 8), Any !"\t ")
+							Dim As UString sCboClassComment = GetClassSourceComment(*FLine)
+							Dim As ComboBoxItem Ptr AddedCboItem
 							If Trim(sText) = "" Then Continue For
 							p = InStr(sText, " ")
 							If p Then
@@ -10384,7 +10454,8 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 											If Ctrl = 0 Then
 												Ctrl = Des->CreateObject(TypeName)
 											End If
-											cboClass.Items.Add ArgName, Ctrl, TypeName, TypeName, , 1, FindControlIndex(ArgName)
+											AddedCboItem = cboClass.Items.Add(FormatClassItemText(ArgName, sCboClassComment), Ctrl, TypeName, TypeName, , 1, FindControlIndex(ArgName))
+											If AddedCboItem <> 0 Then AddedCboItem->Hint = ArgName
 										Next
 									Else
 										Ctrl = Des->CreateControl(TypeName, ArgName, ArgName, 0, 0, 0, 0, 0)
@@ -10397,7 +10468,8 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 										If Ctrl = 0 Then
 											Ctrl = Des->CreateObject(TypeName)
 										End If
-										cboClass.Items.Add ArgName, Ctrl, TypeName, TypeName, , 1, FindControlIndex(ArgName)
+										AddedCboItem = cboClass.Items.Add(FormatClassItemText(ArgName, sCboClassComment), Ctrl, TypeName, TypeName, , 1, FindControlIndex(ArgName))
+										If AddedCboItem <> 0 Then AddedCboItem->Hint = ArgName
 									End If
 									sText = Trim(Mid(sText, p + 1), Any !"\t ")
 									p = InStr(sText, ",")
@@ -10417,7 +10489,9 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 										If Ctrl = 0 Then
 											Ctrl = Des->CreateObject(TypeName)
 										End If
-										cboClass.Items.Add tCtrlName & "(" & Str(i) & ")", Ctrl, TypeName, TypeName, , 1, FindControlIndex(tCtrlName & "(" & Str(i) & ")")
+										Dim ArrayCboName As String = tCtrlName & "(" & Str(i) & ")"
+										AddedCboItem = cboClass.Items.Add(FormatClassItemText(ArrayCboName, sCboClassComment), Ctrl, TypeName, TypeName, , 1, FindControlIndex(ArrayCboName))
+										If AddedCboItem <> 0 Then AddedCboItem->Hint = ArrayCboName
 									Next
 								Else
 									Ctrl = Des->CreateControl(TypeName, sText, sText, 0, 0, 0, 0, 0)
@@ -10430,7 +10504,8 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 									If Ctrl = 0 Then
 										Ctrl = Des->CreateObject(TypeName)
 									End If
-									cboClass.Items.Add sText, Ctrl, TypeName, TypeName, , 1, FindControlIndex(sText)
+									AddedCboItem = cboClass.Items.Add(FormatClassItemText(sText, sCboClassComment), Ctrl, TypeName, TypeName, , 1, FindControlIndex(sText))
+									If AddedCboItem <> 0 Then AddedCboItem->Hint = sText
 								End If
 							End If
 						End If
@@ -10459,8 +10534,9 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 								ArgName = frmName
 							End If
 							Ctrl = 0
-							If cboClass.Items.Contains(ArgName) Then
-								CBItem = cboClass.Items.Item(cboClass.Items.IndexOf(ArgName))
+							Dim ArgIndex As Integer = FindClassItemIndex(ArgName)
+							If ArgIndex > -1 Then
+								CBItem = cboClass.Items.Item(ArgIndex)
 								If CBItem <> 0 Then Ctrl = Cast(Any Ptr, CBItem->Object)
 							End If
 							If Ctrl Then
