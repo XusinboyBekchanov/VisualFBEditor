@@ -6458,7 +6458,7 @@ Function TabWindow.GetClassSourceComment(ByRef SourceLine As WString) As UString
 	Return ExtractedComment
 End Function
 
-Function TabWindow.FormatClassItemText(ByVal ItemName As WString, ByVal ItemComment As WString = "") As UString
+Function TabWindow.FormatClassItemText(ByRef ItemName As WString, ByRef ItemComment As WString = "") As UString
 	Dim As UString CommentText = Trim(ItemComment)
 	If CommentText = "" Then Return ItemName
 	If StartsWith(CommentText, "'") Then CommentText = Trim(Mid(CommentText, 2))
@@ -6469,7 +6469,7 @@ Function TabWindow.FormatClassItemText(ByVal ItemName As WString, ByVal ItemComm
 	Return ItemName & Space(Spaces) & "' " & CommentText
 End Function
 
-Function TabWindow.FindClassItemIndex(ByVal ItemName As WString) As Integer
+Function TabWindow.FindClassItemIndex(ByRef ItemName As WString) As Integer
 	If ItemName = "" Then Return -1
 	For i As Integer = 0 To cboClass.Items.Count - 1
 		If GetClassItemName(i) = ItemName Then Return i
@@ -6477,11 +6477,11 @@ Function TabWindow.FindClassItemIndex(ByVal ItemName As WString) As Integer
 	Return -1
 End Function
 
-Function TabWindow.ContainsClassItem(ByVal ItemName As WString) As Boolean
+Function TabWindow.ContainsClassItem(ByRef ItemName As WString) As Boolean
 	Return FindClassItemIndex(ItemName) <> -1
 End Function
 
-Sub TabWindow.SetClassItemText(Index As Integer, ByVal ItemName As WString, ByVal ItemComment As WString = "")
+Sub TabWindow.SetClassItemText(Index As Integer, ByRef ItemName As WString, ByRef ItemComment As WString = "")
 	Dim Item As ComboBoxItem Ptr = cboClass.Items.Item(Index)
 	If Item = 0 Then Exit Sub
 	Item->Hint = ItemName
