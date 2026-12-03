@@ -10420,7 +10420,7 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 					If Trim(LCase(*FLine), Any !"\t ") = "end type" OrElse Trim(LCase(*FLine), Any !"\t ") = "end class" OrElse Trim(LCase(*FLine), Any !"\t ") = "__startofclassbody__" Then
 						t = True
 					ElseIf Not t Then
-						If StartsWith(Trim(LCase(b1), Any !"\t "), "dim as ") AndAlso StartsWith(Trim(LCase(b1), Any !"\t "), "dim as wstring ")= False AndAlso StartsWith(Trim(LCase(b1), Any !"\t "), "dim as string ")= False Then
+						If StartsWith(Trim(LCase(b1), Any !"\t "), "dim as ") Then
 							sText = Trim(Mid(Trim(b1, Any !"\t "), 8), Any !"\t ")
 							Dim As UString sCboClassComment = GetClassSourceComment(*FLine)
 							Dim As ComboBoxItem Ptr AddedCboItem

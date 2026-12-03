@@ -6,7 +6,8 @@ set "TOOL_DIR=%~dp0"
 set "IDE_DIR=%TOOL_DIR%..\..\"
 set "REPO_URL=https://github.com/fbxl-sj0/c2fb"
 if defined C2FB_REPO_URL set "REPO_URL=%C2FB_REPO_URL%"
-set "BRANCH=main"
+rem The version of c2fb is pinned (a commit); -ref takes another tag, commit or branch
+set "BRANCH=aa3274ecd3c2019f414527df18deac230895a9e3"
 if defined C2FB_BRANCH set "BRANCH=%C2FB_BRANCH%"
 set "FBC_EXE="
 if defined FBC set "FBC_EXE=%FBC%"
@@ -20,6 +21,7 @@ if "%~1"=="" goto parse_done
 if /I "%~1"=="-compiler" goto arg_compiler
 if /I "%~1"=="-url" goto arg_url
 if /I "%~1"=="-branch" goto arg_branch
+if /I "%~1"=="-ref" goto arg_branch
 if /I "%~1"=="-64" (set "BITS=64" & shift & goto parse_args)
 if /I "%~1"=="-32" (set "BITS=32" & shift & goto parse_args)
 if /I "%~1"=="-all" (set "BUILD_ALL=1" & shift & goto parse_args)
@@ -53,7 +55,7 @@ goto parse_args
 :parse_done
 set "REPO_BASE=%REPO_URL%"
 if "%REPO_BASE:~-4%"==".git" set "REPO_BASE=%REPO_BASE:~0,-4%"
-set "ARCHIVE_URL=%REPO_BASE%/archive/refs/heads/%BRANCH%.zip"
+set "ARCHIVE_URL=%REPO_BASE%/archive/%BRANCH%.zip"
 for %%I in ("%REPO_BASE%") do set "REPO_NAME=%%~nxI"
 set "BRANCH_DIR=%BRANCH:/=-%"
 set "WORK_DIR=%TOOL_DIR%workspace"
@@ -182,7 +184,7 @@ for /f "delims=" %%P in ('where %~nx1 2^>nul') do set "FBC_EXE=%%P"
 exit /B 0
 
 :usage
-echo Usage: DownloadAndBuild.bat [-compiler path] [-url repo_url] [-branch name] [-32 ^| -64] [-all] [-keep] [-no-compat]
+echo Usage: DownloadAndBuild.bat [-compiler path] [-url repo_url] [-ref tag^|commit^|branch] [-32 ^| -64] [-all] [-keep] [-no-compat]
 echo.
 echo Environment variables: FBC, C2FB_REPO_URL, C2FB_BRANCH
 endlocal

@@ -10,6 +10,7 @@ set "IDE_DIR=%COMMON_DIR%..\..\"
 set "BITS=auto"
 set "KEEP=0"
 set "NOCOPY=0"
+set "INSTALL=0"
 set "FBC_EXE="
 set "CC_EXE="
 set "CXX_EXE="
@@ -27,17 +28,17 @@ goto fail
 :mode_ok
 if /I "%MODE%"=="thorvg" (
 	set "REPO_URL=https://github.com/thorvg/thorvg"
-	set "BRANCH=main"
+	set "BRANCH=v1.1.4"
 	set "MARKER=meson.build"
 )
 if /I "%MODE%"=="md4c" (
 	set "REPO_URL=https://github.com/mity/md4c"
-	set "BRANCH=master"
+	set "BRANCH=v0.6.0"
 	set "MARKER=src\md4c.c"
 )
 if /I "%MODE%"=="nanosvg" (
-	set "REPO_URL=https://codeload.github.com/memononen/nanosvg"
-	set "BRANCH=master"
+	set "REPO_URL=https://github.com/memononen/nanosvg"
+	set "BRANCH=239e102ec2c691f2902e20ace2ed36ee4a35cfe6"
 	set "MARKER=src\nanosvg.h"
 )
 
@@ -48,10 +49,12 @@ if /I "%~1"=="-cc" goto arg_cc
 if /I "%~1"=="-cxx" goto arg_cxx
 if /I "%~1"=="-url" goto arg_url
 if /I "%~1"=="-branch" goto arg_branch
+if /I "%~1"=="-ref" goto arg_branch
 if /I "%~1"=="-64" (set "BITS=64" & shift & goto parse_args)
 if /I "%~1"=="-32" (set "BITS=32" & shift & goto parse_args)
 if /I "%~1"=="-keep" (set "KEEP=1" & shift & goto parse_args)
 if /I "%~1"=="-no-copy" (set "NOCOPY=1" & shift & goto parse_args)
+if /I "%~1"=="-install" (set "INSTALL=1" & shift & goto parse_args)
 if /I "%~1"=="-h" goto usage
 echo Unknown option: %~1
 goto fail
@@ -103,12 +106,8 @@ for /f "tokens=2,3 delims=/" %%A in ("%URL_PATH%") do set "REPO_NAME=%%B"
 if not defined REPO_NAME set "REPO_NAME=%MODE%"
 set "BRANCH_DIR=%BRANCH:/=-%"
 
-set "ARCHIVE_URL=%REPO_BASE%"
-if "%REPO_BASE:codeload.github.com/=%"=="%REPO_BASE%" (
-	set "ARCHIVE_URL=%REPO_BASE%/archive/refs/heads/%BRANCH%.zip"
-) else (
-	if "%ARCHIVE_URL:/zip/=%"=="%ARCHIVE_URL%" set "ARCHIVE_URL=%ARCHIVE_URL%/zip/refs/heads/%BRANCH%"
-)
+rem The version is pinned (a tag or a commit); -ref takes another tag, commit or branch
+set "ARCHIVE_URL=%REPO_BASE%/archive/%BRANCH%.zip"
 
 if defined GITHUB_LIB_TOOL_DIR (
 	for %%I in ("%GITHUB_LIB_TOOL_DIR%.") do set "TOOL_DIR=%%~fI"
@@ -159,6 +158,12 @@ if not defined LIB_DIR (
 	goto fail
 )
 for %%I in ("!LIB_DIR!\..\..\inc") do set "INC_DIR=%%~fI"
+rem The outputs go to the folder of the tool (lib\<target> and inc); -install puts them into the compiler folders
+for %%I in ("!LIB_DIR!") do set "LIB_TARGET=%%~nxI"
+if "%INSTALL%"=="0" (
+	set "LIB_DIR=%TOOL_DIR%\lib\!LIB_TARGET!"
+	set "INC_DIR=%TOOL_DIR%\inc"
+)
 echo Lib dir:   !LIB_DIR!
 echo Inc dir:   !INC_DIR!
 
@@ -173,7 +178,6 @@ set "CC_EXE="
 
 if "%BITS%"=="32" goto find_cc_32
 if defined W64DEVKIT64 call :try_cc "%W64DEVKIT64%\bin\gcc.exe"
-call :try_cc "C:\GitHub\w64devkit64\bin\gcc.exe"
 call :try_cc "%ProgramFiles%\w64devkit64\bin\gcc.exe"
 call :try_cc x86_64-w64-mingw32-gcc.exe
 call :try_cc gcc.exe
@@ -181,7 +185,6 @@ goto cc_found
 
 :find_cc_32
 if defined W64DEVKIT32 call :try_cc "%W64DEVKIT32%\bin\gcc.exe"
-call :try_cc "C:\GitHub\w64devkit32\bin\gcc.exe"
 call :try_cc "%ProgramFiles%\w64devkit32\bin\gcc.exe"
 call :try_cc i686-w64-mingw32-gcc.exe
 call :try_cc gcc.exe
@@ -213,7 +216,6 @@ set "CXX_EXE="
 
 if "%BITS%"=="32" goto find_cxx_32
 if defined W64DEVKIT64 call :try_cxx "%W64DEVKIT64%\bin\g++.exe"
-call :try_cxx "C:\GitHub\w64devkit64\bin\g++.exe"
 call :try_cxx "%ProgramFiles%\w64devkit64\bin\g++.exe"
 call :try_cxx x86_64-w64-mingw32-g++.exe
 call :try_cxx g++.exe
@@ -221,7 +223,6 @@ goto cxx_found
 
 :find_cxx_32
 if defined W64DEVKIT32 call :try_cxx "%W64DEVKIT32%\bin\g++.exe"
-call :try_cxx "C:\GitHub\w64devkit32\bin\g++.exe"
 call :try_cxx "%ProgramFiles%\w64devkit32\bin\g++.exe"
 call :try_cxx i686-w64-mingw32-g++.exe
 call :try_cxx g++.exe
@@ -338,7 +339,7 @@ exit /B 0
 
 :copy_md4c
 if "%NOCOPY%"=="1" goto done_ok
-echo Copying md4c outputs to FreeBASIC compiler...
+echo Copying md4c outputs to !LIB_DIR! and !INC_DIR!...
 if not exist "!LIB_DIR!" mkdir "!LIB_DIR!" 2>nul
 if not exist "!INC_DIR!" mkdir "!INC_DIR!" 2>nul
 copy /Y "!BUILD_DIR!\libmd4c.a" "!LIB_DIR!" >nul
@@ -350,7 +351,7 @@ goto done_ok
 
 :copy_thorvg
 if "%NOCOPY%"=="1" goto done_ok
-echo Copying thorvg outputs to FreeBASIC compiler...
+echo Copying thorvg outputs to !LIB_DIR! and !INC_DIR!...
 if not exist "!LIB_DIR!" mkdir "!LIB_DIR!" 2>nul
 if not exist "!INC_DIR!" mkdir "!INC_DIR!" 2>nul
 for /f "tokens=1 delims=." %%M in ("!TVG_VERSION!") do set "TVG_MAJOR=%%M"
@@ -358,6 +359,7 @@ if not exist "!INC_DIR!\thorvg-!TVG_MAJOR!" mkdir "!INC_DIR!\thorvg-!TVG_MAJOR!"
 copy /Y "!BUILD_DIR!\libthorvg.a" "!LIB_DIR!" >nul
 copy /Y "!SOURCE_DIR!\inc\thorvg.h" "!INC_DIR!" >nul
 copy /Y "!SOURCE_DIR!\inc\thorvg.h" "!INC_DIR!\thorvg-!TVG_MAJOR!" >nul
+if exist "!SOURCE_DIR!\src\bindings\capi\thorvg_capi.h" copy /Y "!SOURCE_DIR!\src\bindings\capi\thorvg_capi.h" "!INC_DIR!" >nul
 if exist "!SOURCE_DIR!\src\modules\lottie\thorvg_lottie.h" (
 	copy /Y "!SOURCE_DIR!\src\modules\lottie\thorvg_lottie.h" "!INC_DIR!" >nul
 	copy /Y "!SOURCE_DIR!\src\modules\lottie\thorvg_lottie.h" "!INC_DIR!\thorvg-!TVG_MAJOR!" >nul
@@ -366,7 +368,7 @@ goto done_ok
 
 :copy_nanosvg
 if "%NOCOPY%"=="1" goto done_ok
-echo Copying nanosvg headers to FreeBASIC compiler...
+echo Copying nanosvg headers to !INC_DIR!...
 if not exist "!INC_DIR!" mkdir "!INC_DIR!" 2>nul
 copy /Y "!SOURCE_DIR!\src\nanosvg.h" "!INC_DIR!" >nul
 copy /Y "!SOURCE_DIR!\src\nanosvgrast.h" "!INC_DIR!" >nul
@@ -377,6 +379,11 @@ goto done_ok
 type "!LOG_FILE!"
 echo.
 echo Finished %MODE%: !SOURCE_DIR!
+if "%NOCOPY%"=="0" if "%INSTALL%"=="0" (
+	echo Library folder: !LIB_DIR!
+	echo Include folder: !INC_DIR!
+	echo Use them with fbc -p "!LIB_DIR!" -i "!INC_DIR!", or run again with -install to put them into the compiler folders.
+)
 endlocal
 exit /B 0
 
@@ -441,9 +448,10 @@ set "CXX_EXE=!FOUND_CXX!"
 exit /B 0
 
 :usage
-echo Usage: GitHubLib.bat thorvg^|md4c^|nanosvg [-compiler path] [-cc path] [-cxx path] [-url url] [-branch name] [-32 ^| -64] [-keep] [-no-copy]
+echo Usage: GitHubLib.bat thorvg^|md4c^|nanosvg [-compiler path] [-cc path] [-cxx path] [-url url] [-ref tag^|commit^|branch] [-32 ^| -64] [-keep] [-no-copy] [-install]
 echo.
-echo Builds the library and copies outputs into the FreeBASIC compiler library/include directories.
+echo Builds a pinned version of the library into the lib\^<target^> and inc folders of the tool.
+echo -install puts the outputs into the library/include folders of the FreeBASIC compiler instead.
 endlocal
 exit /B 0
 

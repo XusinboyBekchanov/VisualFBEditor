@@ -5,7 +5,8 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 IDE_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
 
 REPO_URL=${C2FB_REPO_URL:-https://github.com/fbxl-sj0/c2fb}
-BRANCH=${C2FB_BRANCH:-main}
+# The version of c2fb is pinned (a commit); -ref takes another tag, commit or branch
+BRANCH=${C2FB_BRANCH:-aa3274ecd3c2019f414527df18deac230895a9e3}
 FBC=${FBC:-}
 BITS=auto
 BUILD_ALL=0
@@ -14,7 +15,7 @@ COMPAT=1
 
 usage() {
 	cat <<'EOF'
-Usage: DownloadAndBuild.sh [-compiler path] [-url repo_url] [-branch name] [-32|-64] [-all] [-keep] [-no-compat]
+Usage: DownloadAndBuild.sh [-compiler path] [-url repo_url] [-ref tag|commit|branch] [-32|-64] [-all] [-keep] [-no-compat]
 
 Environment variables: FBC, C2FB_REPO_URL, C2FB_BRANCH
 EOF
@@ -37,8 +38,8 @@ while [ $# -gt 0 ]; do
 			REPO_URL=$2
 			shift 2
 			;;
-		-branch)
-			[ $# -ge 2 ] || die "-branch requires a name"
+		-branch|-ref)
+			[ $# -ge 2 ] || die "$1 requires a name"
 			BRANCH=$2
 			shift 2
 			;;
@@ -80,7 +81,7 @@ fi
 REPO_BASE=${REPO_URL%.git}
 REPO_NAME=${REPO_BASE##*/}
 BRANCH_DIR=$(printf '%s' "$BRANCH" | tr '/' '-')
-ARCHIVE_URL="$REPO_BASE/archive/refs/heads/$BRANCH.zip"
+ARCHIVE_URL="$REPO_BASE/archive/$BRANCH.zip"
 WORK_DIR="$SCRIPT_DIR/workspace"
 SOURCE_DIR="$WORK_DIR/c2fb"
 EXTRACTED_DIR="$WORK_DIR/$REPO_NAME-$BRANCH_DIR"

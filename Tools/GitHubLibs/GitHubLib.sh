@@ -12,6 +12,7 @@ TOOL_DIR=$(CDPATH= cd -- "$COMMON_DIR/../$MODE-main" && pwd)
 BITS=auto
 KEEP=0
 NOCOPY=0
+INSTALL=0
 FBC=${FBC:-}
 CC=${CC:-}
 CXX=${CXX:-}
@@ -22,17 +23,17 @@ BRANCH=
 case "$MODE" in
 	thorvg)
 		REPO_URL=https://github.com/thorvg/thorvg
-		BRANCH=main
+		BRANCH=v1.1.4
 		MARKER=meson.build
 		;;
 	md4c)
 		REPO_URL=https://github.com/mity/md4c
-		BRANCH=master
+		BRANCH=v0.6.0
 		MARKER=src/md4c.c
 		;;
 	nanosvg)
-		REPO_URL=https://codeload.github.com/memononen/nanosvg
-		BRANCH=master
+		REPO_URL=https://github.com/memononen/nanosvg
+		BRANCH=239e102ec2c691f2902e20ace2ed36ee4a35cfe6
 		MARKER=src/nanosvg.h
 		;;
 	*)
@@ -43,7 +44,10 @@ esac
 
 usage() {
 	cat <<'EOF'
-Usage: GitHubLib.sh thorvg|md4c|nanosvg [-compiler path] [-cc path] [-cxx path] [-url url] [-branch name] [-32|-64] [-keep] [-no-copy]
+Usage: GitHubLib.sh thorvg|md4c|nanosvg [-compiler path] [-cc path] [-cxx path] [-url url] [-ref tag|commit|branch] [-32|-64] [-keep] [-no-copy] [-install]
+
+Builds a pinned version of the library into the lib/<target> and include folders of the tool.
+-install puts the outputs into the library/include folders of the FreeBASIC compiler instead.
 EOF
 }
 
@@ -58,11 +62,12 @@ while [ $# -gt 0 ]; do
 		-cc) [ $# -ge 2 ] || die "-cc requires a path"; CC=$2; shift 2 ;;
 		-cxx) [ $# -ge 2 ] || die "-cxx requires a path"; CXX=$2; shift 2 ;;
 		-url) [ $# -ge 2 ] || die "-url requires a URL"; REPO_URL=$2; shift 2 ;;
-		-branch) [ $# -ge 2 ] || die "-branch requires a name"; BRANCH=$2; shift 2 ;;
+		-branch|-ref) [ $# -ge 2 ] || die "$1 requires a name"; BRANCH=$2; shift 2 ;;
 		-64) BITS=64; shift ;;
 		-32) BITS=32; shift ;;
 		-keep) KEEP=1; shift ;;
 		-no-copy) NOCOPY=1; shift ;;
+		-install) INSTALL=1; shift ;;
 		-h|-help|--help) usage; exit 0 ;;
 		*) die "unknown option: $1" ;;
 	esac
@@ -100,6 +105,12 @@ if [ -z "$INC_DIR" ]; then
 	echo "Warning: compiler include directory not found; using $INC_DIR" >&2
 fi
 
+# The outputs go to the folder of the tool (lib/<target> and include); -install puts them into the compiler folders
+if [ "$INSTALL" -eq 0 ]; then
+	LIB_DIR="$TOOL_DIR/lib/$(basename "$LIB_DIR")"
+	INC_DIR="$TOOL_DIR/include"
+fi
+
 echo "Library:   $MODE ($BITS)"
 echo "Compiler:  $FBC"
 echo "Lib dir:   $LIB_DIR"
@@ -129,16 +140,8 @@ if [ "$MODE" = "thorvg" ]; then
 fi
 
 REPO_BASE=${REPO_URL%.git}
-ARCHIVE_URL=$REPO_BASE
-case "$REPO_BASE" in
-	*codeload.github.com/*)
-		case "$ARCHIVE_URL" in
-			*/zip/*) ;;
-			*) ARCHIVE_URL="$ARCHIVE_URL/zip/refs/heads/$BRANCH" ;;
-		esac
-		;;
-	*) ARCHIVE_URL="$REPO_BASE/archive/refs/heads/$BRANCH.zip" ;;
-esac
+# The version is pinned (a tag or a commit); -ref takes another tag, commit or branch
+ARCHIVE_URL="$REPO_BASE/archive/$BRANCH.zip"
 REPO_NAME=$(printf '%s' "$REPO_BASE" | sed 's#.*/##')
 BRANCH_DIR=$(printf '%s' "$BRANCH" | tr '/' '-')
 WORK_DIR="$TOOL_DIR/workspace"
@@ -247,26 +250,29 @@ if [ "$NOCOPY" -eq 0 ]; then
 	mkdir -p "$INC_DIR"
 	case "$MODE" in
 		md4c)
-			echo "Copying md4c outputs to FreeBASIC compiler..."
+			echo "Copying md4c outputs to $LIB_DIR and $INC_DIR..."
 			mkdir -p "$LIB_DIR"
 			cp -f "$BUILD_DIR/libmd4c.a" "$BUILD_DIR/libmd4c-html.a" "$LIB_DIR/"
 			cp -f "$SOURCE_DIR/src/md4c.h" "$SOURCE_DIR/src/md4c-html.h" "$SOURCE_DIR/src/entity.h" "$INC_DIR/"
 			;;
 		thorvg)
-			echo "Copying thorvg outputs to FreeBASIC compiler..."
+			echo "Copying thorvg outputs to $LIB_DIR and $INC_DIR..."
 			mkdir -p "$LIB_DIR"
 			MAJOR=$(printf '%s' "$TVG_VERSION" | cut -d. -f1)
 			mkdir -p "$INC_DIR/thorvg-$MAJOR"
 			cp -f "$BUILD_DIR/libthorvg.a" "$LIB_DIR/"
 			cp -f "$SOURCE_DIR/inc/thorvg.h" "$INC_DIR/"
 			cp -f "$SOURCE_DIR/inc/thorvg.h" "$INC_DIR/thorvg-$MAJOR/"
+			if [ -f "$SOURCE_DIR/src/bindings/capi/thorvg_capi.h" ]; then
+				cp -f "$SOURCE_DIR/src/bindings/capi/thorvg_capi.h" "$INC_DIR/"
+			fi
 			if [ -f "$SOURCE_DIR/src/modules/lottie/thorvg_lottie.h" ]; then
 				cp -f "$SOURCE_DIR/src/modules/lottie/thorvg_lottie.h" "$INC_DIR/"
 				cp -f "$SOURCE_DIR/src/modules/lottie/thorvg_lottie.h" "$INC_DIR/thorvg-$MAJOR/"
 			fi
 			;;
 		nanosvg)
-			echo "Copying nanosvg headers to FreeBASIC compiler..."
+			echo "Copying nanosvg headers to $INC_DIR..."
 			cp -f "$SOURCE_DIR/src/nanosvg.h" "$SOURCE_DIR/src/nanosvgrast.h" "$INC_DIR/"
 			[ -f "$SOURCE_DIR/LICENSE.txt" ] && cp -f "$SOURCE_DIR/LICENSE.txt" "$INC_DIR/nanosvg-LICENSE.txt"
 			;;
@@ -275,3 +281,8 @@ fi
 
 echo
 echo "Finished $MODE: $SOURCE_DIR"
+if [ "$NOCOPY" -eq 0 ] && [ "$INSTALL" -eq 0 ]; then
+	echo "Library folder: $LIB_DIR"
+	echo "Include folder: $INC_DIR"
+	echo "Use them with fbc -p \"$LIB_DIR\" -i \"$INC_DIR\", or run again with -install to put them into the compiler folders."
+fi
