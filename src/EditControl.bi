@@ -816,6 +816,7 @@ Namespace My.Sys.Forms
 		Declare Sub CommentSingle
 		Declare Sub CommentBlock
 		Declare Sub UnComment
+		Declare Sub UpdateCommentIndexes(FromLine As Integer, ToLine As Integer)
 		Declare Constructor
 		Declare Destructor
 		OnChange                  As Sub(ByRef Designer As My.Sys.Object, ByRef Sender As EditControl)

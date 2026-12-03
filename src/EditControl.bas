@@ -1696,7 +1696,7 @@ Namespace My.Sys.Forms
 		WLetEx(FLine, Mid(*ecEndLine->Text, iSelEndChar + 1))
 		WLetEx(FECLine->Text, Mid(*ecStartLine->Text, 1, iSelStartChar))
 		Var iC = 0, OldiC = ecEndLine->CommentIndex, OldPreviC = 0, PreviC = 0, InAsm = False, OldInAsm = ecEndLine->InAsm, Pos1 = 0, p = 1, LineIdx = 0, LineLen  = 0
-		If iSelEndLine > 0 Then ecOldLine = Content.Lines.Item(iSelEndLine - 1): PreviC = ecOldLine->CommentIndex: OldPreviC = PreviC: InAsm = ecOldLine->InAsm
+		If iSelStartLine > 0 Then ecOldLine = Content.Lines.Item(iSelStartLine - 1): PreviC = ecOldLine->CommentIndex: OldPreviC = PreviC: InAsm = ecOldLine->InAsm
 		For i As Integer = iSelEndLine To iSelStartLine + 1 Step -1
 			ecRemovingLine = Content.Lines.Items[i]
 			If OnLineRemoving Then OnLineRemoving(*Designer, This, i)
@@ -1755,6 +1755,8 @@ Namespace My.Sys.Forms
 		FSelStartLine = iSelStartLine + LineIdx - 1
 		FSelStartChar = Len(*FECLine->Text)
 		WLet(Cast(EditControlLine Ptr, Content.Lines.Item(FSelStartLine))->Text, *FECLine->Text & *FLine)
+		iC = FindCommentIndex(*FECLine->Text, PreviC)
+		FECLine->CommentIndex = iC
 		ChangeCollapsibility FSelStartLine
 		'item->Length = Len(*item->Text)
 		'p = item->CharIndex + item->Length + 1
@@ -3086,18 +3088,15 @@ Namespace My.Sys.Forms
 					n = Len(*FECLine->Text) - Len(LTrim(*FECLine->Text, Any !"\t "))
 					WLetEx(FECLine->Text, Mid(*FECLine->Text, 1, n) & "/'" & Mid(*FECLine->Text, n + 1))
 					Capacity = 0
-					FECLine->CommentIndex += 1
 					If i = FSelEndLine And FSelEndChar <> 0 Then FSelEndChar += 2
 					If i = FSelStartLine And FSelStartChar <> 0 Then FSelStartChar += 2
 					If i = iSelEndLine Then WAdd(FECLine->Text, " '/", , Capacity) 'Support working with one line
 				ElseIf i = iSelEndLine Then
 					WAdd(FECLine->Text, "'/", , Capacity)
 				End If
-			Else
-				FECLine->CommentIndex += 1
 			End If
-			ChangeCollapsibility i
 		Next i
+		UpdateCommentIndexes iSelStartLine, iSelEndLine
 		Changed("Blokli izoh qilish")
 		UpdateUnLock
 		ShowCaretPos True
@@ -3109,7 +3108,8 @@ Namespace My.Sys.Forms
 		Dim As Integer iSelStartLine, iSelEndLine, iSelStartChar, iSelEndChar
 		GetSelection iSelStartLine, iSelEndLine, iSelStartChar, iSelEndChar
 		Changing("Izohni olish")
-		For i As Integer = iSelStartLine To iSelEndLine - IIf(iSelEndChar = 0, 1, 0)
+		iSelEndLine = iSelEndLine - IIf(iSelEndChar = 0, 1, 0)
+		For i As Integer = iSelStartLine To iSelEndLine
 			FECLine = Content.Lines.Items[i]
 			If .Left(Trim(*FECLine->Text, Any !"\t "), 2) = "/'" Then
 				CommentFlag = 2
@@ -3119,12 +3119,15 @@ Namespace My.Sys.Forms
 				If i = FSelEndLine And FSelEndChar > n Then FSelEndChar -= 2
 				If i = FSelStartLine And FSelStartChar > n Then FSelStartChar -= 2
 				If Right(RTrim(*FECLine->Text, Any !"\t "), 2) = "'/" Then
-					WLetEx(FECLine->Text, Mid(*FECLine->Text, 1, Len(*FECLine->Text) - 2))
+					'Single line block comment: remove the end with the space added by CommentBlock
+					n = Len(RTrim(*FECLine->Text, Any !"\t ")) - 2
+					If n > 0 AndAlso Mid(*FECLine->Text, n, 1) = " " Then n -= 1
+					WLetEx(FECLine->Text, Mid(*FECLine->Text, 1, n))
 					CommentFlag = 0
 				End If
 			ElseIf Right(RTrim(*FECLine->Text, Any !"\t "), 2) = "'/" Then
 				CommentFlag = 0
-				WLetEx(FECLine->Text, Mid(*FECLine->Text, 1, Len(*FECLine->Text) - 2))
+				WLetEx(FECLine->Text, Mid(*FECLine->Text, 1, Len(RTrim(*FECLine->Text, Any !"\t ")) - 2))
 			ElseIf .Left(Trim(*FECLine->Text, Any !"\t "), 1) = "'" AndAlso CommentFlag <> 2 Then
 				CommentFlag = 1
 				n = Len(*FECLine->Text) - Len(LTrim(*FECLine->Text, Any !"\t "))
@@ -3133,14 +3136,29 @@ Namespace My.Sys.Forms
 				If i = FSelEndLine And FSelEndChar > n Then FSelEndChar -= 1
 				If i = FSelStartLine And FSelStartChar > n Then FSelStartChar -= 1
 			End If
-			If CommentFlag = 2 Then FECLine->CommentIndex -= 1
-			ChangeCollapsibility i
+			If i = FSelEndLine AndAlso FSelEndChar > Len(*FECLine->Text) Then FSelEndChar = Len(*FECLine->Text)
+			If i = FSelStartLine AndAlso FSelStartChar > Len(*FECLine->Text) Then FSelStartChar = Len(*FECLine->Text)
 		Next i
+		UpdateCommentIndexes iSelStartLine, iSelEndLine
 		Changed("Izohni olish")
 		UpdateUnLock
 		ShowCaretPos True
 	End Sub
 	
+	Sub EditControl.UpdateCommentIndexes(FromLine As Integer, ToLine As Integer)
+		Dim As Integer iC, OldiC
+		If FromLine < 0 Then FromLine = 0
+		If FromLine > 0 AndAlso FromLine <= Content.Lines.Count Then iC = Cast(EditControlLine Ptr, Content.Lines.Items[FromLine - 1])->CommentIndex
+		For i As Integer = FromLine To Content.Lines.Count - 1
+			FECLine = Content.Lines.Items[i]
+			OldiC = FECLine->CommentIndex
+			iC = FindCommentIndex(*FECLine->Text, iC)
+			FECLine->CommentIndex = iC
+			ChangeCollapsibility i
+			If i > ToLine AndAlso OldiC = iC Then Exit For
+		Next i
+	End Sub
+
 	Sub EditControl.ScrollToCaret
 		ShowCaretPos True
 	End Sub
