@@ -9216,6 +9216,9 @@ Namespace My.Sys.Forms
 				End If
 				GetCursorPos @m_tP
 				SetTimer Handle, 1, 25, @EC_TimerProc
+			Case WM_RBUTTONDOWN, WM_CONTEXTMENU
+				'The tooltip of the mouse hover is topmost: it covered the items of the context menu and took their clicks (#790)
+				If MouseHoverToolTipShowed Then CloseMouseHoverToolTip
 			#endif
 			#ifdef __USE_GTK__
 			Case GDK_MOTION_NOTIFY
