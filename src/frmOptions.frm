@@ -447,6 +447,8 @@ pfOptions = @fOptions
 			.Text = "cboCompiler321"
 			.TabIndex = 90
 			.SetBounds 85, 35, 155, 21
+			.Anchor.Left = AnchorStyle.asAnchor
+			.Anchor.Right = AnchorStyle.asAnchorProportional
 			.Parent = @grbDefaultDebuggers
 		End With
 		' grbDefaultTerminal
@@ -464,6 +466,8 @@ pfOptions = @fOptions
 			.Text = "cboTerminal"
 			.TabIndex = 92
 			.SetBounds 18, 24, 384, 21
+			.Anchor.Left = AnchorStyle.asAnchor
+			.Anchor.Right = AnchorStyle.asAnchor
 			.Parent = @grbDefaultTerminal
 		End With
 		' grbTerminalPaths
@@ -2076,6 +2080,8 @@ pfOptions = @fOptions
 			.Name = "cboDebugger64"
 			.TabIndex = 164
 			.SetBounds 250, 35, 155, 21
+			.Anchor.Left = AnchorStyle.asAnchorProportional
+			.Anchor.Right = AnchorStyle.asAnchor
 			.Parent = @grbDefaultDebuggers
 		End With
 		' lblDebugger64
@@ -2084,6 +2090,7 @@ pfOptions = @fOptions
 			.Text = ML("64-bit")
 			.TabIndex = 165
 			.SetBounds 250, 16, 150, 18
+			.Anchor.Left = AnchorStyle.asAnchorProportional
 			.Parent = @grbDefaultDebuggers
 		End With
 		' grbOtherEditors
@@ -2278,6 +2285,8 @@ pfOptions = @fOptions
 			.Text = "ComboBoxEdit1"
 			.TabIndex = 175
 			.SetBounds 222, 41, 175, 21
+			.Anchor.Left = AnchorStyle.asAnchor
+			.Anchor.Right = AnchorStyle.asAnchor
 			.Parent = @grbWhenVFBEStarts
 		End With
 		' lblDefaultFileFormat
@@ -2366,6 +2375,8 @@ pfOptions = @fOptions
 			.Text = "ComboBoxEdit1"
 			.TabIndex = 179
 			.SetBounds 222, 65, 175, 21
+			.Anchor.Left = AnchorStyle.asAnchor
+			.Anchor.Right = AnchorStyle.asAnchor
 			.Parent = @grbWhenVFBEStarts
 		End With
 		' chkCreateFormTypesWithoutTypeWord
@@ -2500,6 +2511,8 @@ pfOptions = @fOptions
 			.Text = "cboCompiler321"
 			.TabIndex = 192
 			.SetBounds 85, 60, 155, 21
+			.Anchor.Left = AnchorStyle.asAnchor
+			.Anchor.Right = AnchorStyle.asAnchorProportional
 			.Parent = @grbDefaultDebuggers
 		End With
 		' lblDebugger641
@@ -2516,6 +2529,8 @@ pfOptions = @fOptions
 			.Text = "cboDebugger64"
 			.TabIndex = 194
 			.SetBounds 250, 60, 155, 21
+			.Anchor.Left = AnchorStyle.asAnchorProportional
+			.Anchor.Right = AnchorStyle.asAnchor
 			.Parent = @grbDefaultDebuggers
 		End With
 		' lblLLDBDebugger32
@@ -2532,6 +2547,8 @@ pfOptions = @fOptions
 			.Text = "cboLLDBDebugger32"
 			.TabIndex = 300
 			.SetBounds 85, 85, 155, 21
+			.Anchor.Left = AnchorStyle.asAnchor
+			.Anchor.Right = AnchorStyle.asAnchorProportional
 			.Parent = @grbDefaultDebuggers
 		End With
 		' lblLLDBDebugger64
@@ -2548,6 +2565,8 @@ pfOptions = @fOptions
 			.Text = "cboLLDBDebugger64"
 			.TabIndex = 302
 			.SetBounds 250, 85, 155, 21
+			.Anchor.Left = AnchorStyle.asAnchorProportional
+			.Anchor.Right = AnchorStyle.asAnchor
 			.Parent = @grbDefaultDebuggers
 		End With
 		' lblGDBInterface
@@ -2564,6 +2583,8 @@ pfOptions = @fOptions
 			.Text = "cboGDBInterface"
 			.TabIndex = 304
 			.SetBounds 120, 110, 120, 21
+			.Anchor.Left = AnchorStyle.asAnchor
+			.Anchor.Right = AnchorStyle.asAnchorProportional
 			.Parent = @grbDefaultDebuggers
 		End With
 		' lblLLDBInterface
@@ -2572,6 +2593,7 @@ pfOptions = @fOptions
 			.Text = ML("LLDB")
 			.TabIndex = 305
 			.SetBounds 250, 114, 38, 18
+			.Anchor.Left = AnchorStyle.asAnchorProportional
 			.Parent = @grbDefaultDebuggers
 		End With
 		' cboLLDBInterface
@@ -2580,6 +2602,8 @@ pfOptions = @fOptions
 			.Text = "cboLLDBInterface"
 			.TabIndex = 306
 			.SetBounds 290, 110, 115, 21
+			.Anchor.Left = AnchorStyle.asAnchorProportional
+			.Anchor.Right = AnchorStyle.asAnchor
 			.Parent = @grbDefaultDebuggers
 		End With
 		' chkDarkMode
@@ -2637,7 +2661,11 @@ pfOptions = @fOptions
 				.ExtraMargins.Top = -1
 				.ExtraMargins.Bottom = -1
 			#endif
-			.ExtraMargins.Left = 0
+			#ifdef __USE_GTK__
+				.ExtraMargins.Left = 4
+			#else
+				.ExtraMargins.Left = 0
+			#endif
 			.Align = DockStyle.alRight
 			.ExtraMargins.Right = 0
 			.SetBounds 257, -1, 130, 23
@@ -4004,8 +4032,164 @@ Sub AddShortcuts(item As MenuItem Ptr, ByRef Prefix As WString = "")
 	End With
 End Sub
 
+#ifdef __USE_GTK__
+	' The column of the colors of a theme (a VerticalBox in a ScrollControl) is made as wide as its rows of
+	' buttons and check boxes need with the font of GTK: with the widths of Windows they were cut (#896).
+	' Returns how much wider it became
+	Private Function FitColorsColumn(ByRef scc As ScrollControl, ByRef vbx As VerticalBox) As Integer
+		Dim As Integer iWidth = vbx.Width, iMinWidth, iMinHeight
+		For i As Integer = 0 To vbx.ControlCount - 1
+			Dim As Control Ptr Row = vbx.Controls[i]
+			If Row->ClassName <> "HorizontalBox" Then Continue For
+			Dim As Integer iRowWidth = Row->ExtraMargins.Left + Row->ExtraMargins.Right
+			For j As Integer = 0 To Row->ControlCount - 1
+				With *Row->Controls[j]
+					.GetMinimumSize iMinWidth, iMinHeight
+					If .Width < iMinWidth Then .Width = iMinWidth
+					iRowWidth += .ExtraMargins.Left + .Width + .ExtraMargins.Right
+				End With
+			Next
+			If iRowWidth > iWidth Then iWidth = iRowWidth
+		Next
+		If iWidth <= vbx.Width Then Return 0
+		Function = iWidth - vbx.Width
+		scc.Width = scc.Width + iWidth - vbx.Width
+		vbx.Width = iWidth
+	End Function
+#endif
+
+#ifdef __USE_GTK__
+	' The width of the control with its whole text in one line (GetMinimumSize gives less for a text which can be
+	'cut or wrapped)
+	Private Function NaturalWidth(ByRef Ctrl As Control) As Integer
+		Dim As gint iMin, iNatural
+		#ifdef __USE_GTK4__
+			gtk_widget_measure(Ctrl.Handle, GTK_ORIENTATION_HORIZONTAL, -1, @iMin, @iNatural, NULL, NULL)
+		#elseif defined(__USE_GTK2__)
+			Dim As GtkRequisition Requisition
+			gtk_widget_size_request(Ctrl.Handle, @Requisition)
+			iNatural = Requisition.width
+		#else
+			gtk_widget_get_preferred_width(Ctrl.Handle, @iMin, @iNatural)
+		#endif
+		Return Ctrl.UnScaleX(iNatural)
+	End Function
+	
+	' The controls of a container which are placed without Align (like a grid of Windows) are put in rows: a control
+	' which begins above the middle of a row is in the row. A row becomes as high as its highest control needs with
+	' GTK, it grows around its middle and its controls are centered in it. The next rows are moved down only as far as
+	' they would overlap it. Returns how much lower the bottom of the last row became
+	Private Function FitRows(ByRef Container As Control) As Integer
+		Dim As Integer Count, iMinWidth, iMinHeight
+		Dim As Control Ptr Ctrls(Container.ControlCount - 1)
+		For i As Integer = 0 To Container.ControlCount - 1
+			With *Container.Controls[i]
+				If .Align <> DockStyle.alNone OrElse Not .Visible Then Continue For
+				' Sorted by top
+				Dim As Integer j = Count
+				Do While j > 0 AndAlso Ctrls(j - 1)->Top > .Top
+					Ctrls(j) = Ctrls(j - 1)
+					j -= 1
+				Loop
+				Ctrls(j) = Container.Controls[i]
+				Count += 1
+			End With
+		Next
+		Dim As Integer iShift, iFirst, iPrevBottom, iPrevNewBottom, iNewTop
+		Do While iFirst < Count
+			' The row: the controls which begin above the middle of the row (the controls of Windows can overlap a little)
+			Dim As Integer iTop = Ctrls(iFirst)->Top, iBottom = iTop + Ctrls(iFirst)->Height, iLast = iFirst
+			Do While iLast + 1 < Count AndAlso Ctrls(iLast + 1)->Top < iTop + (iBottom - iTop) \ 2
+				iLast += 1
+				If Ctrls(iLast)->Top + Ctrls(iLast)->Height > iBottom Then iBottom = Ctrls(iLast)->Top + Ctrls(iLast)->Height
+			Loop
+			Dim As Integer iHeight = iBottom - iTop
+			For i As Integer = iFirst To iLast
+				Ctrls(i)->GetMinimumSize iMinWidth, iMinHeight
+				If iMinHeight > iHeight Then iHeight = iMinHeight
+			Next
+			Dim As Integer iGrowth = iHeight - (iBottom - iTop)
+			iNewTop = iTop + iShift - iGrowth \ 2
+			If iFirst = 0 Then
+				' The first row does not go up much (under the caption of a group)
+				If iNewTop < iTop + iShift - 8 Then iNewTop = iTop + iShift - 8
+			Else
+				' At most 4 pixels between the rows, like on Windows (rows which overlap in the design keep overlapping:
+				'their controls are centered in higher bounds)
+				Dim As Integer iGap = iTop - iPrevBottom
+				If iGap > 4 Then iGap = 4
+				If iNewTop < iPrevNewBottom + iGap Then iNewTop = iPrevNewBottom + iGap
+			End If
+			For i As Integer = iFirst To iLast
+				With *Ctrls(i)
+					Dim As Integer iCtrlHeight = .Height
+					.GetMinimumSize iMinWidth, iMinHeight
+					If iMinHeight > iCtrlHeight Then iCtrlHeight = iMinHeight
+					.SetBounds .Left, iNewTop + (iHeight - iCtrlHeight) \ 2, .Width, iCtrlHeight
+				End With
+			Next
+			iShift = iNewTop + iGrowth \ 2 - iTop
+			iPrevBottom = iBottom
+			iPrevNewBottom = iNewTop + iHeight
+			iFirst = iLast + 1
+		Loop
+		If Count = 0 OrElse iPrevNewBottom <= iPrevBottom Then Return 0
+		Return iPrevNewBottom - iPrevBottom
+	End Function
+#endif
+
 Private Sub frmOptions.Form_Create(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
 	With fOptions
+		#ifdef __USE_GTK__
+			' The form becomes wider too: the lists of the themes keep their widths
+			' (Max is a macro: it would call the functions twice)
+			Dim As Integer iWider = FitColorsColumn(.sccColors, .vbxColors), iWiderInterface = FitColorsColumn(.sccInterfaceColors, .vbxInterfaceColors)
+			If iWiderInterface > iWider Then iWider = iWiderInterface
+			If iWider > 0 Then .Width = .Width + iWider
+			' The groups with controls placed like a grid become as high as their rows need
+			' The language list and its button are as high as the higher of them needs: the panel takes its
+			' height from them, and a list higher than the panel lost its bottom border
+			Scope
+				Dim As Integer iMinWidth, iMinHeight, iRowHeight = .pnlLanguage.Height
+				.cboLanguage.GetMinimumSize iMinWidth, iMinHeight
+				If iMinHeight > iRowHeight Then iRowHeight = iMinHeight
+				.cmdUpdateLng.GetMinimumSize iMinWidth, iMinHeight
+				If iMinHeight > iRowHeight Then iRowHeight = iMinHeight
+				.cboLanguage.Height = iRowHeight
+				.cmdUpdateLng.Height = iRowHeight
+				.pnlLanguage.Height = iRowHeight
+			End Scope
+			.grbWhenVFBEStarts.Height = .grbWhenVFBEStarts.Height + FitRows(.grbWhenVFBEStarts)
+			.grbDefaultDebuggers.Height = .grbDefaultDebuggers.Height + FitRows(.grbDefaultDebuggers)
+			.grbCommandPromptOptions.Height = .grbCommandPromptOptions.Height + FitRows(.grbCommandPromptOptions)
+			.pnlGrid.Height = .pnlGrid.Height + FitRows(.pnlGrid)
+			Scope
+				' The check boxes under the grid group move down with its bottom
+				Dim As Integer iGridBottom = .grbGrid.Top + .grbGrid.Height, iHigher = FitRows(.grbGrid)
+				.grbGrid.Height = .grbGrid.Height + iHigher
+				For i As Integer = 0 To .pnlDesigner.ControlCount - 1
+					With *.pnlDesigner.Controls[i]
+						If .Align = DockStyle.alNone AndAlso .Top >= iGridBottom Then .Top = .Top + iHigher
+					End With
+				Next
+			End Scope
+			Scope
+				' The check boxes of the designer show their whole texts (the page scrolls)
+				Dim As Integer iWidth
+				For i As Integer = 0 To .pnlDesigner.ControlCount - 1
+					Dim As Control Ptr Ctrl = .pnlDesigner.Controls[i]
+					With *Ctrl
+						If .ClassName <> "CheckBox" Then Continue For
+						iWidth = NaturalWidth(*Ctrl)
+						If .Width < iWidth Then .Width = iWidth
+					End With
+				Next
+			End Scope
+			' The environment variables are under their check box: next to it they covered its text
+			.chkTurnOnEnvironmentVariables.ExtraMargins.Right = 0
+			.txtEnvironmentVariables.ExtraMargins.Top = 2
+			.txtEnvironmentVariables.ExtraMargins.Left = .chkTurnOnEnvironmentVariables.ExtraMargins.Left + 20
+		#endif
 		.tvOptions.Nodes.Clear
 		Var tnGeneral = .tvOptions.Nodes.Add(ML("General"), "General")
 		Var tnEditor = .tvOptions.Nodes.Add(ML("Code Editor"), "CodeEditor")

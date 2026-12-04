@@ -617,6 +617,71 @@ Private Sub frmAIAgentType.cboAIAgentModelName_Change(ByRef Sender As ComboBoxEd
 End Sub
 
 Private Sub frmAIAgentType.Form_Create(ByRef Sender As Control)
+	#ifdef __USE_GTK__
+		' The controls of GTK are larger than the ones of Windows: the labels get the width of the widest one, the
+		' rows of the controls the widths and heights which they need, and the form becomes as large as the rows
+		Dim As Integer iMinWidth, iMinHeight, iLabelWidth
+		' The labels get the width of their text in one line (the minimum width of a wrapping label is the one of its longest word)
+		Dim As Label Ptr Labels(6) = {@lblAIAgentName, @lblAIAgentprovider, @lblAIAgentModelName, @lblAIAgentHost, @lblAIAgentPort, @lblAIAgentAPIKey, @lblAIAgentContentSize}
+		For i As Integer = 0 To UBound(Labels)
+			Dim As gint iMin, iNatural
+			#ifdef __USE_GTK4__
+				gtk_widget_measure(Labels(i)->Handle, GTK_ORIENTATION_HORIZONTAL, -1, @iMin, @iNatural, NULL, NULL)
+			#elseif defined(__USE_GTK2__)
+				Dim As GtkRequisition Requisition
+				gtk_widget_size_request(Labels(i)->Handle, @Requisition)
+				iNatural = Requisition.width
+			#else
+				gtk_widget_get_preferred_width(Labels(i)->Handle, @iMin, @iNatural)
+			#endif
+			iNatural = Labels(i)->UnScaleX(iNatural)
+			If i = UBound(Labels) Then
+				' Content (Kb) is in the row of the port, not in the column of the labels
+				If Labels(i)->Width < iNatural Then Labels(i)->Width = iNatural
+			ElseIf iNatural > iLabelWidth Then
+				iLabelWidth = iNatural
+			End If
+		Next
+		For i As Integer = 0 To UBound(Labels) - 1
+			If Labels(i)->Width < iLabelWidth Then Labels(i)->Width = iLabelWidth
+		Next
+		' The button of a combo box of GTK is wider than the one of Windows: the narrow combo boxes of numbers
+		'show four digits next to it
+		Dim As ComboBoxEdit Ptr Numbers(1) = {@cboAIAgentPort, @cboAIAgentContentSize}
+		For i As Integer = 0 To UBound(Numbers)
+			Dim As gint iTextWidth, iTextHeight
+			Dim As PangoLayout Ptr Layout = gtk_widget_create_pango_layout(Numbers(i)->Handle, "0000")
+			pango_layout_get_pixel_size(Layout, @iTextWidth, @iTextHeight)
+			g_object_unref(Layout)
+			Numbers(i)->GetMinimumSize iMinWidth, iMinHeight
+			iMinWidth += Numbers(i)->UnScaleX(iTextWidth)
+			If Numbers(i)->Width < iMinWidth Then Numbers(i)->Width = iMinWidth
+		Next
+		' The last control of a row ends at the right edge, like on Windows
+		Dim As HorizontalBox Ptr Rows(6) = {@HorizontalBox1, @HorizontalBox2, @HorizontalBox3, @HorizontalBox4, @HorizontalBox5, @HorizontalBox6, @HorizontalBox7}
+		Dim As Control Ptr Stretched(5) = {@txtAIAgentName, @cboAIAgentProvider, @cboAIAgentModelName, @cboAIAgentAddress, @cboAIAgentContentSize, @txtAIAgentAPIKey}
+		Dim As Integer RowWidths(6), iWidth = VerticalBox1.Width - VerticalBox1.Margins.Left - VerticalBox1.Margins.Right, iHeight = VerticalBox1.Margins.Top + VerticalBox1.Margins.Bottom
+		For i As Integer = 0 To UBound(Rows)
+			Dim As Integer iRowHeight = Rows(i)->Height
+			For j As Integer = 0 To Rows(i)->ControlCount - 1
+				With *Rows(i)->Controls[j]
+					.GetMinimumSize iMinWidth, iMinHeight
+					If .Width < iMinWidth Then .Width = iMinWidth
+					RowWidths(i) += .ExtraMargins.Left + .Width + .ExtraMargins.Right + IIf(j = 0, 0, Rows(i)->Spacing)
+					If .ExtraMargins.Top + iMinHeight + .ExtraMargins.Bottom > iRowHeight Then iRowHeight = .ExtraMargins.Top + iMinHeight + .ExtraMargins.Bottom
+				End With
+			Next
+			If RowWidths(i) > iWidth Then iWidth = RowWidths(i)
+			Rows(i)->Height = iRowHeight
+			iHeight += iRowHeight + IIf(i = 0, 0, VerticalBox1.Spacing)
+		Next
+		For i As Integer = 0 To UBound(Stretched)
+			If RowWidths(i) < iWidth Then Stretched(i)->Width = Stretched(i)->Width + iWidth - RowWidths(i)
+		Next
+		iWidth += VerticalBox1.Margins.Left + VerticalBox1.Margins.Right
+		If iWidth > VerticalBox1.Width Then This.Width = This.Width + iWidth - VerticalBox1.Width
+		If iHeight > VerticalBox1.Height Then This.Height = This.Height + iHeight - VerticalBox1.Height
+	#endif
 	txtAIAgentName.Enabled = Not chkAIAgentAuto.Checked
 	LoadLists
 End Sub
