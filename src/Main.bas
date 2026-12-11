@@ -43,6 +43,24 @@ Using My.Sys.Forms
 Using My.Sys.Drawing
 
 Dim Shared As Boolean bQuitting
+
+#ifndef __FB_WIN32__
+	Extern "C"
+		Declare Function ide_setenv Alias "setenv" (ByVal name_ As Const ZString Ptr, ByVal value As Const ZString Ptr, ByVal overwrite As Long) As Long
+	End Extern
+#endif
+
+Sub SetEnv(ByRef NameValue As String)
+	#ifdef __FB_WIN32__
+		'_putenv copies the string
+		SetEnviron NameValue
+	#else
+		Dim As Integer Pos1 = InStr(NameValue, "=")
+		If Pos1 = 0 Then Exit Sub
+		ide_setenv(Left(NameValue, Pos1 - 1), Mid(NameValue, Pos1 + 1), 1)
+	#endif
+End Sub
+
 #ifdef __USE_WINAPI__
 	Function EnumWindowsProc(ByVal hWnd As HWND, ByVal lParam As LPARAM) As BOOL
 		Dim As Any Ptr VisualFBEditorAppPtr = GetProp(hWnd, "VisualFBEditorApp")
@@ -2415,17 +2433,17 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 				#endif
 				If cc < JNIToolPrefixes.Count Then
 					'fbc takes the tools of the target from these variables, the process of fbc gets them
-					SetEnviron "GCC=" & JNIToolPrefixes.Item(cc) & "gcc" & ToolExt
-					SetEnviron "AS=" & JNIToolPrefixes.Item(cc) & "as" & ToolExt
-					SetEnviron "LD=" & JNIToolPrefixes.Item(cc) & "ld" & ToolExt
+					SetEnv "GCC=" & JNIToolPrefixes.Item(cc) & "gcc" & ToolExt
+					SetEnv "AS=" & JNIToolPrefixes.Item(cc) & "as" & ToolExt
+					SetEnv "LD=" & JNIToolPrefixes.Item(cc) & "ld" & ToolExt
 				Else
 					'gradlew runs in the folder of the Android project, with the JDK of org.gradle.java.home
-					SetEnviron "GCC=": SetEnviron "AS=": SetEnviron "LD="
+					SetEnv "GCC=": SetEnv "AS=": SetEnv "LD="
 					ChDir(AndroidFolder)
 					If OldJavaHome = "" Then
 						Dim As UString JavaHome = GetPropertiesValue(AndroidFolder & "/gradle.properties", "org.gradle.java.home")
 						If JavaHome = "" AndAlso Project <> 0 Then JavaHome = *Project->JDKLocation
-						If JavaHome <> "" Then SetEnviron "JAVA_HOME=" & JavaHome
+						If JavaHome <> "" Then SetEnv "JAVA_HOME=" & JavaHome
 					End If
 				End If
 			End If
@@ -2743,8 +2761,8 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 		Next cc
 		If UseJNI Then
 			'The variables are not for the next compilations of other targets
-			SetEnviron "GCC=": SetEnviron "AS=": SetEnviron "LD="
-			If OldJavaHome = "" Then SetEnviron "JAVA_HOME="
+			SetEnv "GCC=": SetEnv "AS=": SetEnv "LD="
+			If OldJavaHome = "" Then SetEnv "JAVA_HOME="
 		End If
 		CompileRunning = False
 		ThreadsEnter()
@@ -16406,7 +16424,7 @@ Sub AIAccountApply()
 			SetEnvironmentVariableW("CLAUDE_CONFIG_DIR", StrPtr(Dir_))
 		End If
 	#endif
-	SetEnviron "CLAUDE_CONFIG_DIR=" & Dir_
+	SetEnv "CLAUDE_CONFIG_DIR=" & Dir_
 End Sub
 
 'The key of the ini of an account: Name_ for the first account, Name_ & "_" & <the letters and the digits of the folder>

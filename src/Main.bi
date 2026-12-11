@@ -129,6 +129,10 @@ Type HelpOptions
 End Type
 Common Shared As HelpOptions HelpOption
 
+'SetEnviron of fbc calls putenv with the string, which is freed after it, on Linux: the environment
+'pointed to freed memory. SetEnv takes "Name=Value" like SetEnviron and copies it
+Declare Sub SetEnv(ByRef NameValue As String)
+
 Declare Function MS cdecl(ByRef V As WString, ...) As UString
 Declare Function HK(Key As String, Default As String = "", WithSpace As Boolean = False) As String
 Declare Function MP(ByRef V As WString) ByRef As WString
