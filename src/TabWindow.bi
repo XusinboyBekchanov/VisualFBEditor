@@ -193,6 +193,7 @@ Public:
 	Declare Function FormatClassItemText(ByRef ItemName As WString, ByRef ItemComment As WString = "") As UString
 	Declare Function FindClassItemIndex(ByRef ItemName As WString) As Integer
 	Declare Function ContainsClassItem(ByRef ItemName As WString) As Boolean
+	Declare Function AddLegacyClassItem(ByRef TypeName As WString, ByRef ArgName As WString, ByRef ItemComment As WString) As Boolean
 	Declare Sub SetClassItemText(Index As Integer, ByRef ItemName As WString, ByRef ItemComment As WString = "")
 	Declare Function FillIntellisense(ByRef ClassName As WString, ByRef FromClassName As WString, pComps As WStringOrStringList Ptr, bLocal As Boolean = False, bAll As Boolean = False, TypesOnly As Boolean = False, tb As TabWindow Ptr = 0) As Boolean
 	Declare Sub SetGraphicProperty(Ctrl As Any Ptr, PropertyName As String, TypeName As String, ByRef ResName As WString)

@@ -4346,7 +4346,8 @@ Namespace My.Sys.Forms
 								End If
 							End With
 						Next i
-						Dim As SymbolsType Ptr st = .Symbols(.Ctrls(CurRect))
+						Dim As SymbolsType Ptr st = 0
+						If CurRect > 0 AndAlso CurRect <= .RectsCount Then st = .Symbols(.Ctrls(CurRect))
 						If CurRect AndAlso .Ctrls(CurRect) AndAlso st AndAlso st->ReadPropertyFunc AndAlso QWString(st->ReadPropertyFunc(.Ctrls(CurRect), "Caption")) = "-" Then
 							CurRect = 0
 						ElseIf .ActiveRect <> 0 Then
@@ -4354,7 +4355,9 @@ Namespace My.Sys.Forms
 							RedrawWindow hDlg, 0, 0, RDW_INVALIDATE
 							UpdateWindow hDlg
 						ElseIf CurRect <> 0 Then
-							If st AndAlso st->ReadPropertyFunc AndAlso QInteger(st->ReadPropertyFunc(.Ctrls(CurRect), "Count")) = 0 Then
+							Dim pCount As Any Ptr = 0
+							If st AndAlso st->ReadPropertyFunc Then pCount = st->ReadPropertyFunc(.Ctrls(CurRect), "Count")
+							If pCount = 0 OrElse QInteger(pCount) = 0 Then
 								If .OnClickMenuItem Then .OnClickMenuItem(*Des, .Ctrls(CurRect))
 							Else
 								.ActiveRect = CurRect
@@ -4400,7 +4403,8 @@ Namespace My.Sys.Forms
 								End If
 							End With
 						Next i
-						Dim As SymbolsType Ptr st = .Symbols(.Ctrls(CurRect))
+						Dim As SymbolsType Ptr st = 0
+						If CurRect > 0 AndAlso CurRect <= .RectsCount Then st = .Symbols(.Ctrls(CurRect))
 						If CurRect AndAlso .Ctrls(CurRect) AndAlso st AndAlso st->ReadPropertyFunc AndAlso QWString(st->ReadPropertyFunc(.Ctrls(CurRect), "Caption")) = "-" Then
 							CurRect = 0
 							.ActiveRect = 0
