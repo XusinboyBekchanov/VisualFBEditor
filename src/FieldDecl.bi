@@ -18,7 +18,6 @@
 '#  nothing else stands on the line. Pointer (Ptr /      #
 '#  Pointer) and string fields give no variables: they   #
 '#  are not controls.                                    #
-'#  Regression test: Tests\FieldDecl_Test.bas            #
 
 #include once "mff/UString.bi"
 
@@ -240,7 +239,7 @@ Function FieldDeclParse(ByRef sLine As WString, Vars() As FieldDeclVar, ByRef bL
 		If Len(sType) > 0 Then
 			If bPointer = False Then
 				If bFixedLen = False Then
-					Dim sTypeLower As WString = LCase(sType)
+					Dim sTypeLower As UString = LCase(sType)
 					bIsControlType = (sTypeLower <> "string") AndAlso (sTypeLower <> "wstring") AndAlso (sTypeLower <> "zstring") AndAlso (sTypeLower <> "ustring")
 				End If
 			End If
@@ -296,8 +295,8 @@ Function FieldDeclRemoveName(ByRef sLine As WString, ByRef sName As WString) As 
 	Dim aVars() As FieldDeclVar
 	Dim bLegacy As Boolean = False
 	Dim nCount As Integer = FieldDeclParse(sLine, aVars(), bLegacy)
-	Dim sBase As WString = sName
-	Dim sIndex As WString = ""
+	Dim sBase As UString = sName
+	Dim sIndex As UString = ""
 	Dim nPosL As Integer = InStr(sName, "(")
 	If nPosL > 0 Then
 		Dim nPosR As Integer = InStr(nPosL, sName, ")")
@@ -305,12 +304,12 @@ Function FieldDeclRemoveName(ByRef sLine As WString, ByRef sName As WString) As 
 		sIndex = Trim(Mid(sName, nPosL + 1, nPosR - nPosL - 1))
 	End If
 	For nIdx As Integer = 0 To nCount - 1
-		Dim sVarBase As WString = Mid(sLine, aVars(nIdx).NamePos, aVars(nIdx).NameLen)
+		Dim sVarBase As UString = Mid(sLine, aVars(nIdx).NamePos, aVars(nIdx).NameLen)
 		If LCase(sVarBase) = LCase(sBase) Then
 			If InStr(aVars(nIdx).Name, "(") > 0 Then
 				Dim nBoundsStart As Integer = aVars(nIdx).NamePos + aVars(nIdx).NameLen + 1
 				Dim nBoundsEnd As Integer = aVars(nIdx).NamePos + Len(aVars(nIdx).Name) - 1
-				Dim sBounds As WString = Mid(sLine, nBoundsStart, nBoundsEnd - nBoundsStart)
+				Dim sBounds As UString = Mid(sLine, nBoundsStart, nBoundsEnd - nBoundsStart)
 				Dim nPosTo As Integer = InStr(LCase(sBounds), " to ")
 				If nPosTo = 0 OrElse Len(sIndex) = 0 Then Return sLine
 				If Val(sIndex) <> Val(Trim(Mid(sBounds, nPosTo + 4))) Then Return sLine
@@ -336,9 +335,9 @@ Function FieldDeclRenameName(ByRef sLine As WString, ByRef sOld As WString, ByRe
 	Dim aVars() As FieldDeclVar
 	Dim bLegacy As Boolean = False
 	Dim nCount As Integer = FieldDeclParse(sLine, aVars(), bLegacy)
-	Dim sRes As WString = sLine
+	Dim sRes As UString = sLine
 	For nIdx As Integer = nCount - 1 To 0 Step -1       'from the end, so the positions in front do not move
-		Dim sVarBase As WString = Mid(sRes, aVars(nIdx).NamePos, aVars(nIdx).NameLen)
+		Dim sVarBase As UString = Mid(sRes, aVars(nIdx).NamePos, aVars(nIdx).NameLen)
 		If LCase(sVarBase) = LCase(sOld) Then
 			sRes = Mid(sRes, 1, aVars(nIdx).NamePos - 1) & sNew & Mid(sRes, aVars(nIdx).NamePos + aVars(nIdx).NameLen)
 		End If
@@ -375,7 +374,7 @@ Function FieldDeclHasType(ByRef sLine As WString, ByRef sType As WString) As Boo
 	Dim bLegacy As Boolean = False
 	Dim nCount As Integer = FieldDeclParse(sLine, aVars(), bLegacy)
 	For nIdx As Integer = 0 To nCount - 1
-		Dim sVarType As WString = aVars(nIdx).TypeName
+		Dim sVarType As UString = aVars(nIdx).TypeName
 		If LCase(sVarType) = LCase(sType) Then Return True
 	Next
 	Return False

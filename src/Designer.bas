@@ -4357,7 +4357,7 @@ Namespace My.Sys.Forms
 						ElseIf CurRect <> 0 Then
 							Dim pCount As Any Ptr = 0
 							If st AndAlso st->ReadPropertyFunc Then pCount = st->ReadPropertyFunc(.Ctrls(CurRect), "Count")
-							If pCount = 0 OrElse QInteger(pCount) = 0 Then
+							If st AndAlso st->ReadPropertyFunc AndAlso (pCount = 0 OrElse QInteger(pCount) = 0) Then
 								If .OnClickMenuItem Then .OnClickMenuItem(*Des, .Ctrls(CurRect))
 							Else
 								.ActiveRect = CurRect

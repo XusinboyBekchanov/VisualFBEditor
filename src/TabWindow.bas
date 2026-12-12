@@ -2110,12 +2110,56 @@ Function CtrlArraySetUpperBound(ByRef Bounds As String, UpperBound As Integer) A
 	If p Then Return ..Left(Bounds, p + 3) & Str(UpperBound) Else Return Str(UpperBound)
 End Function
 
+'Whether the field declaration line declares a control of the designer (a name of the class list). Plain data
+'fields (Count As Integer) do not count, so they do not choose the style of the declaration of a new control
+Function FieldDeclLineHasControl(ByRef tb As TabWindow, ByRef sLine As WString) As Boolean
+	Dim aVars() As FieldDeclVar
+	Dim bLegacy As Boolean = False
+	Dim nCount As Integer = FieldDeclParse(sLine, aVars(), bLegacy)
+	For nIdx As Integer = 0 To nCount - 1
+		Dim sName As UString = aVars(nIdx).Name
+		If InStr(sName, "(") > 0 Then
+			Dim As String sBounds = StringExtract(sName, "(", ")")
+			sName = StringExtract(sName, "(") & "(" & Str(CtrlArrayLowerBound(sBounds)) & ")"
+		End If
+		If tb.FindClassItemIndex(sName) > -1 Then Return True
+	Next
+	Return False
+End Function
+
+'Menu items and tool buttons made from Add(...) calls of the source (see MenuDesign_ParseCodeCreatedMenus) are
+'shown only: the designer does not write them back to the source
+Function MenuDesign_IsCodeCreated(ByRef Des As Designer, Obj As Any Ptr) As Boolean
+	If Obj = 0 Then Return False
+	Dim As SymbolsType Ptr st = Des.Symbols(Obj)
+	If st = 0 OrElse st->ReadPropertyFunc = 0 Then Return False
+	Return st->ReadPropertyFunc(Obj, "Tag") = @MenuDesign_CodeCreatedTag
+End Function
+
+'Removes the class list item and the events of an object the designer deletes
+Sub MenuDesign_ForgetObject(ByRef tb As TabWindow, Obj As Any Ptr)
+	For i As Integer = tb.cboClass.Items.Count - 1 To 0 Step -1
+		Dim As ComboBoxItem Ptr it = tb.cboClass.Items.Item(i)
+		If it <> 0 AndAlso it->Object = Obj Then tb.cboClass.Items.Remove i
+	Next
+	Dim As Integer nEvent = tb.Events.IndexOfObject(Obj)
+	While nEvent > -1
+		tb.Events.Remove nEvent
+		nEvent = tb.Events.IndexOfObject(Obj)
+	Wend
+End Sub
+
 Sub DesignerDeleteControl(ByRef Sender As Designer, Ctrl As Any Ptr)
 	Dim tb As TabWindow Ptr = Sender.Tag
 	If tb = 0 Then Exit Sub
 	If tb->Des = 0 Then Exit Sub
 	If tb->Des->DesignControl = 0 Then Exit Sub
 	If Ctrl = 0 Then Exit Sub
+	If MenuDesign_IsCodeCreated(*tb->Des, Ctrl) Then
+		'made from an Add(...) call: the source is not changed, only the class list and the events forget it
+		MenuDesign_ForgetObject *tb, Ctrl
+		Exit Sub
+	End If
 	Dim FLine As WString Ptr
 	Dim frmName As WString * 255
 	Dim frmTypeName As WString * 255
@@ -2289,6 +2333,7 @@ Function ChangeControl(ByRef Sender As Designer, Cpnt As Any Ptr, ByRef Property
 	If tb->Des = 0 Then Return 0
 	If Cpnt = 0 Then Return 0
 	If tb->Des->DesignControl = 0 Then Return 0
+	If MenuDesign_IsCodeCreated(*tb->Des, Cpnt) Then Return 0     'made from an Add(...) call: nothing is written to the source
 	'Dim As Integer iLeft, iTop, iWidth, iHeight
 	Dim frmName As WString * 255
 	Dim frmTypeName As WString * 255
@@ -2341,7 +2386,18 @@ Function ChangeControl(ByRef Sender As Designer, Cpnt As Any Ptr, ByRef Property
 				b = True
 				frmTypeName = frmName & "Type"
 			ElseIf b Then
-				If StartsWith(*FLine2, "dim as ") Then nDeclStyle = FieldDeclDimAs
+				'Only a line that declares a control chooses the style: a plain data field (Count As Integer) does not
+				If StartsWith(*FLine2, "dim ") OrElse FieldDeclIsBareLine(ptxtCode->Lines(k)) Then
+					If FieldDeclLineHasControl(*tb, ptxtCode->Lines(k)) Then
+						If StartsWith(*FLine2, "dim as ") Then
+							nDeclStyle = FieldDeclDimAs
+						ElseIf StartsWith(*FLine2, "dim ") Then
+							nDeclStyle = FieldDeclDimName
+						Else
+							nDeclStyle = FieldDeclNameOnly
+						End If
+					End If
+				End If
 				If StartsWith(*FLine2 & " ", "end type ") OrElse StartsWith(*FLine2 & " ", "end class ") OrElse StartsWith(*FLine2 & " ", "__startofclassbody__ ") Then
 					j = k
 					sl = Len(ptxtCode->Lines(k)) - Len(LTrim(ptxtCode->Lines(k), Any !"\t "))
@@ -2375,17 +2431,16 @@ Function ChangeControl(ByRef Sender As Designer, Cpnt As Any Ptr, ByRef Property
 				ElseIf (StartsWith(*FLine2, "dim ") AndAlso StartsWith(*FLine2, "dim as ") = False) OrElse FieldDeclIsBareLine(ptxtCode->Lines(k)) Then
 					'Traditional declaration "Dim name As type" and the Dim-less form "name As type": one field per line, so
 					'the new name becomes a line of its own behind the line of its class
-					nDeclStyle = IIf(StartsWith(*FLine2, "dim "), FieldDeclDimName, FieldDeclNameOnly)
-					Dim sDeclClass As WString = WGet(st->ReadPropertyFunc(Cpnt, "ClassName"))
+					Dim sDeclClass As UString = WGet(st->ReadPropertyFunc(Cpnt, "ClassName"))
 					If FieldDeclHasType(ptxtCode->Lines(k), sDeclClass) Then
 						Dim aDeclVars() As FieldDeclVar
 						Dim bDeclLegacy As Boolean = False
 						Dim nDeclCount As Integer = FieldDeclParse(ptxtCode->Lines(k), aDeclVars(), bDeclLegacy)
-						Dim sDeclBase As WString = CtrlName
+						Dim sDeclBase As UString = CtrlName
 						If InStr(sDeclBase, "(") > 0 Then sDeclBase = Mid(sDeclBase, 1, InStr(sDeclBase, "(") - 1)
 						dj = k + 1
 						For nDeclIdx As Integer = 0 To nDeclCount - 1
-							Dim sDeclName As WString = Mid(ptxtCode->Lines(k), aDeclVars(nDeclIdx).NamePos, aDeclVars(nDeclIdx).NameLen)
+							Dim sDeclName As UString = Mid(ptxtCode->Lines(k), aDeclVars(nDeclIdx).NamePos, aDeclVars(nDeclIdx).NameLen)
 							If LCase(sDeclName) = LCase(sDeclBase) Then
 								If InStr(aDeclVars(nDeclIdx).Name, "(") > 0 Then      'a declared control array: a new element only grows its upper bound
 									t = True
@@ -9249,10 +9304,11 @@ End Function
 Function MenuDesign_ResolveMenu(ByRef tb As TabWindow, ByRef sExpr As UString, ByRef WithStack As WStringList) As Any Ptr
 	If tb.Des = 0 Then Return 0
 	Dim sName As UString = MenuDesign_LastIdentifier(sExpr)
+	'The object of With is used only for ".Add(...)" itself: "ListBox1.Items.Add(...)" inside "With mnuFile" is
+	'no item of mnuFile
 	If sName = "" AndAlso WithStack.Count > 0 Then sName = MenuDesign_LastIdentifier(WithStack.Item(WithStack.Count - 1))
 	If sName = "" Then Return 0
 	Dim nIndex As Integer = tb.FindClassItemIndex(sName)
-	If nIndex < 0 AndAlso WithStack.Count > 0 Then nIndex = tb.FindClassItemIndex(MenuDesign_LastIdentifier(WithStack.Item(WithStack.Count - 1)))
 	If nIndex < 0 Then Return 0
 	Dim it As ComboBoxItem Ptr = tb.cboClass.Items.Item(nIndex)
 	If it = 0 OrElse it->Object = 0 Then Return 0
@@ -9314,11 +9370,11 @@ End Function
 Sub MenuDesign_CreateToolButton(ByRef tb As TabWindow, pToolBar As Any Ptr, ByRef sTrim As UString, ByVal nAddPos As Integer, ByRef sVarName As UString, ByRef AliasNames As WStringList, ByRef AliasObjs As List)
 	Dim stTB As SymbolsType Ptr = tb.Des->Symbols(pToolBar)
 	If stTB = 0 OrElse stTB->WritePropertyFunc = 0 Then Exit Sub
-	Dim pOpen As Integer = InStr(nAddPos, sTrim, "(")
-	Dim pClose As Integer = InStrRev(sTrim, ")")
-	If pOpen = 0 OrElse pClose <= pOpen Then Exit Sub
+	Dim nArgOpen As Integer = InStr(nAddPos, sTrim, "(")
+	Dim nArgClose As Integer = InStrRev(sTrim, ")")
+	If nArgOpen = 0 OrElse nArgClose <= nArgOpen Then Exit Sub
 	Dim aArgs() As UString
-	MenuDesign_SplitArgs Mid(sTrim, pOpen + 1, pClose - pOpen - 1), aArgs()
+	MenuDesign_SplitArgs Mid(sTrim, nArgOpen + 1, nArgClose - nArgOpen - 1), aArgs()
 	Dim obj As Any Ptr = tb.Des->CreateObject("ToolButton")
 	If obj = 0 Then Exit Sub
 	Dim st As SymbolsType Ptr = tb.Des->Symbols(obj)
@@ -9377,11 +9433,29 @@ Sub MenuDesign_ParseCodeCreatedMenus(ByRef tb As TabWindow)
 	Dim AliasNames As WStringList
 	Dim AliasObjs As List
 	Dim nGenerated As Integer = 0
+	Dim As SymbolsType Ptr stForm = tb.Des->Symbols(tb.Des->DesignControl)
+	If stForm = 0 OrElse stForm->ReadPropertyFunc = 0 Then Exit Sub
+	Dim sForm As UString = LCase(WGet(stForm->ReadPropertyFunc(tb.Des->DesignControl, "Name")))
+	If sForm = "" Then Exit Sub
+	'Only the Add calls of the constructor of the form build the design: those of event handlers and other
+	'procedures run later (a list of recent files) and are not part of it
+	Dim bInConstructor As Boolean = False
 	For i As Integer = 0 To tb.txtCode.LinesCount - 1
 		Dim sComment As UString
 		Dim sLine As UString = GetLineWithoutComments(tb.txtCode.Lines(i), sComment)
 		Dim sTrim As UString = Trim(sLine, Any !"\t ")
 		Dim sLow As UString = LCase(sTrim)
+		If Not bInConstructor Then
+			If StartsWith(sLow & " ", "constructor " & sForm & " ") OrElse StartsWith(sLow, "constructor " & sForm & "(") OrElse _
+				StartsWith(sLow & " ", "constructor " & sForm & "type ") OrElse StartsWith(sLow, "constructor " & sForm & "type(") Then
+				bInConstructor = True
+				WithStack.Clear
+			End If
+			Continue For
+		ElseIf sLow = "end constructor" OrElse StartsWith(sLow, "end constructor ") Then
+			bInConstructor = False
+			Continue For
+		End If
 		If StartsWith(sLow, "with ") Then
 			WithStack.Add Trim(Mid(sTrim, 5))
 			Continue For
@@ -9410,11 +9484,11 @@ Sub MenuDesign_ParseCodeCreatedMenus(ByRef tb As TabWindow)
 				If pToolBar <> 0 Then MenuDesign_CreateToolButton tb, pToolBar, sTrim, nAddPos, sVarName, AliasNames, AliasObjs
 			End If
 			If pParent <> 0 Then
-				Dim pOpen As Integer = InStr(nAddPos, sTrim, "(")
-				Dim pClose As Integer = InStrRev(sTrim, ")")
-				If pOpen > 0 AndAlso pClose > pOpen Then
+				Dim nArgOpen As Integer = InStr(nAddPos, sTrim, "(")
+				Dim nArgClose As Integer = InStrRev(sTrim, ")")
+				If nArgOpen > 0 AndAlso nArgClose > nArgOpen Then
 					Dim aArgs() As UString
-					MenuDesign_SplitArgs Mid(sTrim, pOpen + 1, pClose - pOpen - 1), aArgs()
+					MenuDesign_SplitArgs Mid(sTrim, nArgOpen + 1, nArgClose - nArgOpen - 1), aArgs()
 					Dim stParent As SymbolsType Ptr = tb.Des->Symbols(pParent)
 					If UBound(aArgs) >= 0 AndAlso stParent <> 0 AndAlso stParent->WritePropertyFunc <> 0 Then
 						Dim mi As Any Ptr = tb.Des->CreateObject("MenuItem")
