@@ -47,6 +47,7 @@ Dim Shared As Boolean bQuitting
 #ifndef __FB_WIN32__
 	Extern "C"
 		Declare Function ide_setenv Alias "setenv" (ByVal name_ As Const ZString Ptr, ByVal value As Const ZString Ptr, ByVal overwrite As Long) As Long
+		Declare Function ide_unsetenv Alias "unsetenv" (ByVal name_ As Const ZString Ptr) As Long
 	End Extern
 #endif
 
@@ -57,8 +58,84 @@ Sub SetEnv(ByRef NameValue As String)
 	#else
 		Dim As Integer Pos1 = InStr(NameValue, "=")
 		If Pos1 = 0 Then Exit Sub
-		ide_setenv(Left(NameValue, Pos1 - 1), Mid(NameValue, Pos1 + 1), 1)
+		'An empty string is a null pointer for setenv, it crashed (CLAUDE_CONFIG_DIR of the AI accounts): an empty
+		'value removes the variable like _putenv on Windows
+		If Pos1 = Len(NameValue) Then
+			ide_unsetenv(Left(NameValue, Pos1 - 1))
+		Else
+			ide_setenv(Left(NameValue, Pos1 - 1), Mid(NameValue, Pos1 + 1), 1)
+		End If
 	#endif
+End Sub
+
+'The folder the IDE was started in: the relative names of the command line are in it
+Dim Shared As UString CommandLineFolder
+CommandLineFolder = CurDir
+
+Private Function CommandLineFullPath(ByRef FileName As WString) As UString
+	If FileName = "" Then Return ""
+	If InStr(FileName, ":") = 0 Then
+		If Not (StartsWith(FileName, "/") OrElse StartsWith(FileName, "\") OrElse StartsWith(FileName, "%")) Then
+			Dim As UString InFolder = CommandLineFolder & Slash & FileName
+			If FileExists(InFolder) OrElse FolderExists(InFolder) Then Return InFolder
+		End If
+	End If
+	Return GetFullPath(FileName)
+End Function
+
+Private Sub CommandLineAdd(ByRef Files As UString, ByRef FileName As WString)
+	If Files <> "" Then Files &= Chr(10)
+	Files &= FileName
+End Sub
+
+'The files, folders, projects and sessions of the command line, separated by Chr(10). Each argument is one name;
+'the arguments of a name with spaces given without quotes are joined while the name does not exist
+Function CommandLineFiles() As UString
+	Dim As UString Files, Name_, FullName, Arg
+	Dim As Integer i = 1
+	Do
+		Arg = Command(i)
+		If Arg = "" OrElse StartsWith(Arg, "2>CON") Then Exit Do
+		i += 1
+		If Name_ = "" Then
+			Name_ = Arg
+		Else
+			FullName = CommandLineFullPath(Name_ & " " & Arg)
+			If FileExists(FullName) OrElse FolderExists(FullName) Then
+				Name_ = Name_ & " " & Arg
+			Else
+				FullName = CommandLineFullPath(Arg)
+				If FileExists(FullName) OrElse FolderExists(FullName) Then
+					'The name before it is a name of its own (a new file)
+					CommandLineAdd Files, CommandLineFullPath(Name_)
+					Name_ = Arg
+				Else
+					Name_ = Name_ & " " & Arg
+				End If
+			End If
+		End If
+		FullName = CommandLineFullPath(Name_)
+		If FileExists(FullName) OrElse FolderExists(FullName) Then
+			If Not EndsWith(LCase(FullName), ".exe") Then CommandLineAdd Files, FullName
+			Name_ = ""
+		End If
+	Loop
+	If Name_ <> "" AndAlso Not EndsWith(LCase(Name_), ".exe") Then CommandLineAdd Files, CommandLineFullPath(Name_)
+	Return Files
+End Function
+
+'Opens the names of CommandLineFiles
+Sub OpenCommandLineFiles(ByRef Files As WString)
+	Dim As Integer Pos1 = 1, Pos2
+	Do
+		Pos2 = InStr(Pos1, Files, Chr(10))
+		If Pos2 = 0 Then
+			If Pos1 <= Len(Files) Then OpenFiles Mid(Files, Pos1)
+			Exit Do
+		End If
+		If Pos2 > Pos1 Then OpenFiles Mid(Files, Pos1, Pos2 - Pos1)
+		Pos1 = Pos2 + 1
+	Loop
 End Sub
 
 #ifdef __USE_WINAPI__
@@ -81,10 +158,9 @@ End Sub
 	End Function
 	
 	If App.PrevInstance Then
-		Var FileFromCommandLine = Command(-1)
-		Var Pos1 = InStr(FileFromCommandLine, "2>CON")
-		If Pos1 > 0 Then FileFromCommandLine = Left(FileFromCommandLine, Pos1 - 1)
-		If FileFromCommandLine <> "" AndAlso Right(LCase(FileFromCommandLine), 4) <> ".exe" Then
+		'The full names: the running IDE has another current folder
+		Dim As String FileFromCommandLine = CommandLineFiles()
+		If FileFromCommandLine <> "" Then
 			EnumWindows(@EnumWindowsProc, Cast(LPARAM, StrPtr(FileFromCommandLine)))
 		End If
 	End If
@@ -19811,13 +19887,8 @@ Sub frmMain_Show(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
 	
 	pfSplash->CloseForm
 	
-	Var File = Command(-1)
-	Var Pos1 = InStr(File, "2>CON")
-	Var bFileOpening = False
-	If Pos1 > 0 Then File = Left(File, Pos1 - 1)
-	If File <> "" AndAlso Right(LCase(File), 4) <> ".exe" Then
-		bFileOpening = True
-	End If
+	Dim As UString File = CommandLineFiles()
+	Dim As Boolean bFileOpening = File <> ""
 	If bSharedFind Then
 		Select Case WhenVisualFBEditorStarts
 		Case 1: If (Not bFileOpening) AndAlso Environ("VFBE_TEST_FILE") = "" AndAlso Environ("VFBE_TEST_OPEN") = "" Then NewProject 'pfTemplates->ShowModal
@@ -19833,7 +19904,7 @@ Sub frmMain_Show(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
 		End Select
 	End If
 	If bFileOpening Then
-		OpenFiles GetFullPath(File)
+		OpenCommandLineFiles File
 	End If
 	'	Var FILE = Command(-1)
 	'	Var Pos1 = InStr(file, "2>CON")
@@ -20062,7 +20133,7 @@ Sub frmMain_Message(ByRef Designer As My.Sys.Object, ByRef Sender As Control, By
 			Dim pCDS As COPYDATASTRUCT Ptr = Cast(COPYDATASTRUCT Ptr, Msg.lParam)
 			Dim As ZString Ptr FileNameFromCmdLine = Cast(ZString Ptr, pCDS->lpData)
 			If FileNameFromCmdLine <> 0 Then
-				OpenFiles *FileNameFromCmdLine
+				OpenCommandLineFiles WStr(*FileNameFromCmdLine)
 				If frmMain.WindowState = WindowStates.wsMinimized Then ShowWindow frmMain.Handle, SW_RESTORE
 				SetForegroundWindow frmMain.Handle
 				SetFocus frmMain.Handle

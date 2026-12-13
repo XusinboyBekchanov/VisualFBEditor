@@ -2993,7 +2993,10 @@ Namespace My.Sys.Forms
 				#ifdef __USE_GTK4__
 					gtk4compat_widget_get_color(Des->Dialog, @FgColor)
 				#else
-					gtk_style_context_get_color(gtk_widget_get_style_context(Des->Dialog), GTK_STATE_FLAG_NORMAL, @FgColor)
+					'The state of the context itself: another state saves the context, sets the state and restores it, this
+					'made the styles of the form again at each draw (#394)
+					Dim As GtkStyleContext Ptr DialogContext = gtk_widget_get_style_context(Des->Dialog)
+					gtk_style_context_get_color(DialogContext, gtk_style_context_get_state(DialogContext), @FgColor)
 				#endif
 				Return FgColor.red * 0.299 + FgColor.green * 0.587 + FgColor.blue * 0.114 > 0.5
 			#endif
@@ -3045,9 +3048,13 @@ Namespace My.Sys.Forms
 			If GTK_IS_BOX(CtrlParent) = 0 Then CtrlParent = layoutwidget
 			Dim As Integer iWidth, iHeight
 			#ifndef __USE_GTK2__
-				Dim As Integer iWidthOverlay, iHeightOverlay
+				'The request is compared, not the allocation: a parent gives the overlay more than it asks, then the request
+				'was set again at every draw, each one made a new layout, style and draw (about 50 a second while the IDE did
+				'nothing) and the CSS transitions of the buttons of the form were nested in each other until drawing them hung
+				'the IDE on closing (#394)
+				Dim As gint iWidthOverlay, iHeightOverlay
 				iWidth = gtk_widget_get_allocated_width(CtrlParent): iHeight = gtk_widget_get_allocated_height(CtrlParent)
-				iWidthOverlay = gtk_widget_get_allocated_width(overlay): iHeightOverlay = gtk_widget_get_allocated_height(overlay)
+				gtk_widget_get_size_request(overlay, @iWidthOverlay, @iHeightOverlay)
 				If iWidthOverlay <> iWidth + 2 * FDotSize OrElse iHeightOverlay <> iHeight + 2 * FDotSize Then
 					gtk_widget_set_size_request(overlay, iWidth + 2 * FDotSize, iHeight + 2 * FDotSize)
 				End If
