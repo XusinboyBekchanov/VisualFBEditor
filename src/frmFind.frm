@@ -308,7 +308,11 @@ Public Function frmFind.Find(Down As Boolean, bNotShowResults As Boolean = False
 	Dim buff As WString Ptr
 	Dim As Integer i, SearchCount, SearchLen
 	If txtFind.Text <> "" AndAlso Not txtFind.Contains(txtFind.Text) Then txtFind.AddItem txtFind.Text
-	If CInt(*gSearchSave <> txtFind.Text OrElse plvSearch->ListItems.Count < 1) OrElse CInt(tb > 0 AndAlso tb->txtCode.ModifiedLine = True AndAlso cboFindRange.ItemIndex <> 2) Then FindAll plvSearch, tpFind, , False : WLet(gSearchSave, txtFind.Text): tb->txtCode.ModifiedLine = False
+	If CInt(*gSearchSave <> txtFind.Text OrElse plvSearch->ListItems.Count < 1) OrElse CInt(tb > 0 AndAlso tb->txtCode.ModifiedLine = True AndAlso cboFindRange.ItemIndex <> 2) Then
+		FindAll plvSearch, tpFind, , False : WLet(gSearchSave, txtFind.Text): tb->txtCode.ModifiedLine = False
+		'A new search in the selection starts at its first match (its last one when searching up), not at the cursor
+		If CBool(cboFindRange.ItemIndex = 3) AndAlso mFormFind AndAlso Not bNotShowResults AndAlso CBool(plvSearch->ListItems.Count > 0) Then gSearchItemIndex = IIf(Down, plvSearch->ListItems.Count - 1, 0)
+	End If
 	If plvSearch->ListItems.Count < 1 Then This.Caption = ML("Find: No Results") : Return -1
 	If cboFindRange.ItemIndex = 1 OrElse cboFindRange.ItemIndex = 2 Then
 		iSelStartLine = 0: iSelEndLine = tb->txtCode.LinesCount - 1: iSelStartChar = 0: iSelEndChar = Len(tb->txtCode.Lines(iSelEndLine))
@@ -1075,17 +1079,43 @@ Private Sub frmFind.Form_Show(ByRef Sender As Form)
 	Dim As Integer iPhysLeft = pfrmMain->Left * pfrmMain->xdpi + pfrmMain->Width * pfrmMain->xdpi - This.Width * This.xdpi - ScaleX(10)
 	Dim As Integer iPhysTop = pfrmMain->Top * pfrmMain->ydpi + ScaleY(20)
 	SetBounds UnScaleX(iPhysLeft), UnScaleY(iPhysTop), This.Width, This.Height
+	Dim As Boolean bMultiLineSelection
 	If ptabCode Then
 		Dim As TabWindow Ptr tb = Cast(TabWindow Ptr, ptabCode->SelectedTab)
 		If tb Then
-			SelText = tb->txtCode.SelText
+			Dim As Integer SelStartLine, SelEndLine, SelStartChar, SelEndChar
+			tb->txtCode.GetSelection SelStartLine, SelEndLine, SelStartChar, SelEndChar
+			If SelStartLine <> SelEndLine Then
+				'A selection over several lines is the range to search in, not the text to find
+				bMultiLineSelection = True
+			Else
+				SelText = tb->txtCode.SelText
+				'Nothing selected: the word under the cursor
+				If SelText = "" Then SelText = tb->txtCode.GetWordAtCursor
+			End If
 		End If
 	End If
-	If SelText = "" Then
+	If bMultiLineSelection Then
+		cboFindRange.ItemIndex = 3
+		'Search in the selection for the last text searched
+		If txtFind.Text = "" Then
+			If gSearchSave <> 0 AndAlso *gSearchSave <> "" Then
+				txtFind.Text = *gSearchSave
+			ElseIf txtFind.ItemCount > 0 Then
+				txtFind.Text = txtFind.Item(0)
+			End If
+		End If
+		'The selection can differ from the last search in it: search again
+		WLet(gSearchSave, "")
+	ElseIf cboFindRange.ItemIndex = 3 Then
+		cboFindRange.ItemIndex = 1
+		WLet(gSearchSave, "")
+	End If
+	If SelText = "" AndAlso Not bMultiLineSelection Then
 		SelText = Clipboard.GetAsText
 	End If
 	If SelText = "" Then
-		cboFindRange.ItemIndex = 1
+		If Not bMultiLineSelection Then cboFindRange.ItemIndex = 1
 	Else
 		Var Posi = InStr(SelText, Chr(13)) - 1
 		If Posi < 1 Then Posi = InStr(SelText, Chr(10)) - 1

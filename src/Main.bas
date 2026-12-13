@@ -3105,16 +3105,19 @@ End Sub
 
 Sub SelectSearchResult(ByRef FileName As WString, iLine As Integer, ByVal iSelStart As Integer =-1, ByVal iSelLength As Integer =-1, tabw As TabWindow Ptr = 0, ByRef SearchText As WString = "")
 	Dim tb As TabWindow Ptr
+	'A copy: SearchText can be *gSearchSave, which tabCode_SelChange clears
+	Dim As UString sSearch = SearchText
 	If tabw <> 0 AndAlso ptabCode->IndexOfTab(tabw) <> -1 Then
 		tb = tabw
-		tb->SelectTab
+		'Not for the tab already selected: its selection would clear the search of the Find window
+		If Cast(TabWindow Ptr, ptabCode->SelectedTab) <> tb Then tb->SelectTab
 	Else
 		If FileName = "" Then Exit Sub
 		tb = AddTab(FileName)
 	End If
-	If SearchText <> "" Then
-		If iSelStart = -1 AndAlso tb->txtCode.LinesCount > iLine - 1 Then iSelStart = InStr(LCase(tb->txtCode.Lines(iLine - 1)), LCase(SearchText))
-		If iSelLength = -1 Then iSelLength = Len(SearchText)
+	If sSearch <> "" Then
+		If iSelStart = -1 AndAlso tb->txtCode.LinesCount > iLine - 1 Then iSelStart = InStr(LCase(tb->txtCode.Lines(iLine - 1)), LCase(sSearch))
+		If iSelLength = -1 Then iSelLength = Len(sSearch)
 	End If
 	#ifdef __USE_GTK__
 		pApp->DoEvents
