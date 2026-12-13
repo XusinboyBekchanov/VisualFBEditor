@@ -336,7 +336,7 @@ Public Function frmFind.Find(Down As Boolean, bNotShowResults As Boolean = False
 					gSearchItemIndex = 0
 					plvSearch->SelectedItemIndex = 0
 					Item = plvSearch->ListItems.Item(gSearchItemIndex)
-					SelectSearchResult(Item->Text(3), Val(Item->Text(1)), -1, -1, Item->Tag, *gSearchSave)
+					SelectSearchResult(Item->Text(3), Val(Item->Text(1)), Val(Item->Text(2)), SearchLen, Item->Tag, *gSearchSave)
 					Return Val(Item->Text(2))
 				End If
 			Else
@@ -443,20 +443,19 @@ Public Function frmFind.Find(Down As Boolean, bNotShowResults As Boolean = False
 					iPos = InStr(iPos + 1, LCase(txt->Lines(i)), LCase(*gSearchSave))
 				End If
 				If iPos > 0 Then
-					If jj > SearchCount OrElse jj < 0 Then jj = SearchCount - 1
+					If jj < 0 Then jj = 0
 					If iPos = Result Then gSearchItemIndex = jj
-					If CBool(plvSearch->ListItems.Item(jj)->Text(1) = Str(i + 1)) AndAlso CBool(plvSearch->ListItems.Item(jj)->Text(3) = tb->FileName) Then
-						plvSearch->ListItems.Item(jj)->Text(1) = Str(i + 1)
+					'jj can be past the last item: a finding after it is added at the end
+					If CBool(jj <= SearchCount) AndAlso CBool(plvSearch->ListItems.Item(jj)->Text(1) = Str(i + 1)) AndAlso CBool(plvSearch->ListItems.Item(jj)->Text(3) = tb->FileName) Then
 						plvSearch->ListItems.Item(jj)->Text(2) = Str(iPos)
-						If CBool(Val(plvSearch->ListItems.Item(jj)->Text(1)) = i + 1) Then jj += 1 Else Exit Do
+						jj += 1
 					Else
-						If plvSearch->ListItems.Item(jj)->Text(1) <> Str(i + 1) OrElse CBool(plvSearch->ListItems.Item(jj)->Text(3) <> tb->FileName) Then
-							plvSearch->ListItems.Insert(jj, txt->Lines(i)) 'Add the new finding
-							SearchCount = plvSearch->ListItems.Count - 1
-						End If
+						plvSearch->ListItems.Insert(jj, txt->Lines(i)) 'Add the new finding
+						SearchCount = plvSearch->ListItems.Count - 1
 						plvSearch->ListItems.Item(jj)->Text(1) = Str(i + 1)
 						plvSearch->ListItems.Item(jj)->Text(2) = Str(iPos)
 						plvSearch->ListItems.Item(jj)->Text(3) = tb->FileName
+						plvSearch->ListItems.Item(jj)->Tag = tb
 						Exit Do
 					End If
 				Else
@@ -496,7 +495,7 @@ Public Function frmFind.Find(Down As Boolean, bNotShowResults As Boolean = False
 		plvSearch->SelectedItemIndex = gSearchItemIndex
 		FFileName = plvSearch->ListItems.Item(gSearchItemIndex)->Text(3)
 		Item = plvSearch->ListItems.Item(gSearchItemIndex)
-		SelectSearchResult(Item->Text(3), Val(Item->Text(1)), -1, -1, Item->Tag, *gSearchSave)
+		SelectSearchResult(Item->Text(3), Val(Item->Text(1)), Val(Item->Text(2)), SearchLen, Item->Tag, *gSearchSave)
 		Return Val(Item->Text(2))
 	End If
 	Return Result
@@ -897,25 +896,45 @@ Private Sub frmFind.btnReplace_Click(ByRef Sender As Control)
 	If plvSearch->ListItems.Count < 1 Then This.Caption = ML("Find: No Results")  : Exit Sub
 	btnReplace.Enabled = False: btnReplaceAll.Enabled = False
 	Dim As Boolean bMatch = IIf(chkMatchCase.Checked, txt->SelText = txtFind.Text, LCase(txt->SelText) = LCase(txtFind.Text))
+	Dim As Integer SelStartLine, SelEndLine, SelStartChar, SelEndChar, ItemIndex = -1
 	If bMatch Then
+		'The finding that is selected
+		txt->GetSelection SelStartLine, SelEndLine, SelStartChar, SelEndChar
+		For ii As Integer = 0 To plvSearch->ListItems.Count - 1
+			Item = plvSearch->ListItems.Item(ii)
+			If Val(Item->Text(1)) = SelStartLine + 1 AndAlso Val(Item->Text(2)) = SelStartChar + 1 AndAlso Item->Text(3) = tb->FileName Then ItemIndex = ii : Exit For
+		Next
+	End If
+	If ItemIndex >= 0 AndAlso SelStartLine = SelEndLine Then
+		Dim As Integer Delta = Len(txtReplace.Text) - (SelEndChar - SelStartChar)
 		txt->SelText = txtReplace.Text
 		If Len(txtReplace.Text) > 0 AndAlso (Not txtReplace.Contains(txtReplace.Text)) Then txtReplace.AddItem txtReplace.Text
-		FFileName = plvSearch->ListItems.Item(gSearchItemIndex)->Text(3)
-		plvSearch->ListItems.Remove gSearchItemIndex
+		plvSearch->ListItems.Remove ItemIndex
+		'The findings after it in its line moved. The list is not made again: it would find the search text again in the replacement, as "data" in "pdata" (#771)
+		For ii As Integer = ItemIndex To plvSearch->ListItems.Count - 1
+			Item = plvSearch->ListItems.Item(ii)
+			If Val(Item->Text(1)) <> SelStartLine + 1 OrElse Item->Text(3) <> tb->FileName Then Exit For
+			Item->Text(0) = txt->Lines(SelStartLine)
+			Item->Text(2) = Str(Val(Item->Text(2)) + Delta)
+		Next
+		txt->ModifiedLine = False
+		tpFind->Caption = ML("Find") & " (" & plvSearch->ListItems.Count & " " & ML("Pos") & ")"
 		If plvSearch->ListItems.Count < 1 Then
-			btnReplace.Enabled = True : btnReplaceAll.Enabled = True
-			This.Caption = ML("Find: No Results")  : btnReplace.Enabled = True : btnReplaceAll.Enabled = True : Exit Sub
+			gSearchItemIndex = 0
+			This.Caption = ML("Find: No Results") : btnReplace.Enabled = True : btnReplaceAll.Enabled = True : Exit Sub
 		End If
-		If gSearchItemIndex >= plvSearch->ListItems.Count - 1 Then
-			gSearchItemIndex = IIf(gSearchItemIndex = plvSearch->ListItems.Count - 1, plvSearch->ListItems.Count - 1, 0)
-			Item = plvSearch->ListItems.Item(gSearchItemIndex)
-			SelectSearchResult(Item->Text(3), Val(Item->Text(1)), -1, -1, Item->Tag, *gSearchSave)
-			plvSearch->SelectedItemIndex = gSearchItemIndex
-			This.Caption = ML("Replace") + ": " + WStr(gSearchItemIndex + 1) + " of " + WStr(plvSearch->ListItems.Count)
-			btnReplace.Enabled = True : btnReplaceAll.Enabled = True
-			btnFind.SetFocus
-			Exit Sub
-		End If
+		'The next finding, the first one after the last
+		gSearchItemIndex = IIf(ItemIndex > plvSearch->ListItems.Count - 1, 0, ItemIndex)
+		Item = plvSearch->ListItems.Item(gSearchItemIndex)
+		plvSearch->SelectedItemIndex = gSearchItemIndex
+		SelectSearchResult(Item->Text(3), Val(Item->Text(1)), Val(Item->Text(2)), Len(*gSearchSave), Item->Tag, *gSearchSave)
+		This.Caption = ML("Replace") + ": " + WStr(gSearchItemIndex + 1) + " of " + WStr(plvSearch->ListItems.Count)
+		btnReplace.Enabled = True : btnReplaceAll.Enabled = True
+		btnFind.SetFocus
+		Exit Sub
+	ElseIf bMatch Then
+		txt->SelText = txtReplace.Text
+		If Len(txtReplace.Text) > 0 AndAlso (Not txtReplace.Contains(txtReplace.Text)) Then txtReplace.AddItem txtReplace.Text
 	End If
 	Find True
 	This.Caption = ML("Replace") + ": " + WStr(gSearchItemIndex + 1) + " of " + WStr(plvSearch->ListItems.Count)
