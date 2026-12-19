@@ -3197,7 +3197,7 @@ pfOptions = @fOptions
 			.Align = DockStyle.alLeft
 			.ExtraMargins.Left = 40
 			.ExtraMargins.Top = 2
-			.SetBounds 40, 2, 120, 18
+			.SetBounds 40, 2, 175, 18
 			.Designer = @This
 			.Parent = @pnlHolidayFrameImage
 		End With
