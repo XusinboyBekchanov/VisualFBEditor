@@ -843,6 +843,9 @@ Namespace My.Sys.Forms
 	Dim Shared Constructions() As Construction
 	Dim Shared ElementTypeNames() As ElementType
 	Dim Shared As My.Sys.Drawing.BitmapType EditControlFrame
+	'The holiday frame which is drawn: EditControlFrame, or a new bitmap after the picture is changed in Options
+	'(LoadHolidayFrame)
+	Dim Shared As My.Sys.Drawing.BitmapType Ptr HolidayFrame = @EditControlFrame
 	Common As EditControl Ptr CurEC, ScrEC, FocusEC, DragEC
 	Common As Integer MiddleScrollIndexX, MiddleScrollIndexY
 	Dim Shared As Any Ptr DragSourceECPtr

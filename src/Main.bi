@@ -249,6 +249,10 @@ Common Shared As Boolean WebCompileAndroidConsole
 #endif
 Common Shared As Boolean DisplayMenuIcons, ShowMainToolBar, DarkMode, ShowStandardToolBar, ShowEditToolBar, ShowProjectToolBar, ShowFormatToolBar, ShowBuildToolBar, ShowDebugToolBar, ShowRunToolBar
 Common Shared As Boolean ShowKeywordsToolTip, ShowTooltipsAtTheTop, ShowHorizontalSeparatorLines, ShowHolidayFrame, ShowTipoftheDay
+'The picture of the holiday frame ("" - Resources/Frame.png) and its opacity in percent (1-100)
+Common Shared As WString Ptr HolidayFrameImage
+Common Shared As Integer HolidayFrameOpacity
+Declare Function LoadHolidayFrame() As Boolean
 Common Shared As Boolean OpenCommandPromptInMainFileFolder, ShowProjectFolders
 Common Shared As Integer WhenVisualFBEditorStarts, ShowTipoftheDayIndex
 Common Shared As Integer AutoSaveBeforeCompiling, HistoryCodeDays

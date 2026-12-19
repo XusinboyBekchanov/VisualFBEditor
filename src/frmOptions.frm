@@ -3178,6 +3178,86 @@ pfOptions = @fOptions
 			.Designer = @This
 			.Parent = @pnlCodeEditorHoverTime
 		End With
+		' pnlHolidayFrameImage
+		With pnlHolidayFrameImage
+			.Name = "pnlHolidayFrameImage"
+			.Text = "Panel1"
+			.AutoSize = True
+			.TabIndex = 401
+			.Align = DockStyle.alTop
+			.SetBounds 0, 404, 417, 20
+			.Designer = @This
+			.Parent = @vbxCodeEditor
+		End With
+		' lblHolidayFrameImage
+		With lblHolidayFrameImage
+			.Name = "lblHolidayFrameImage"
+			.Text = ML("Holiday Frame image") & ":"
+			.TabIndex = 402
+			.Align = DockStyle.alLeft
+			.ExtraMargins.Left = 40
+			.ExtraMargins.Top = 2
+			.SetBounds 40, 2, 120, 18
+			.Designer = @This
+			.Parent = @pnlHolidayFrameImage
+		End With
+		' txtHolidayFrameImage
+		With txtHolidayFrameImage
+			.Name = "txtHolidayFrameImage"
+			.TabIndex = 403
+			.Align = DockStyle.alClient
+			.ExtraMargins.Bottom = 2
+			.SetBounds 160, 0, 213, 18
+			.Designer = @This
+			.Parent = @pnlHolidayFrameImage
+		End With
+		' cmdHolidayFrameImage
+		With cmdHolidayFrameImage
+			.Name = "cmdHolidayFrameImage"
+			.Text = "..."
+			.TabIndex = 404
+			.Align = DockStyle.alRight
+			.ExtraMargins.Bottom = 2
+			.ExtraMargins.Right = 20
+			.SetBounds 373, 0, 24, 18
+			.Designer = @This
+			.OnClick = Cast(Sub(ByRef Designer As My.Sys.Object, ByRef Sender As Control), @cmdHolidayFrameImage_Click)
+			.Parent = @pnlHolidayFrameImage
+		End With
+		' pnlHolidayFrameOpacity
+		With pnlHolidayFrameOpacity
+			.Name = "pnlHolidayFrameOpacity"
+			.Text = "Panel1"
+			.AutoSize = True
+			.TabIndex = 405
+			.Align = DockStyle.alTop
+			.SetBounds 0, 424, 417, 20
+			.Designer = @This
+			.Parent = @vbxCodeEditor
+		End With
+		' lblHolidayFrameOpacity
+		With lblHolidayFrameOpacity
+			.Name = "lblHolidayFrameOpacity"
+			.Text = ML("Holiday Frame opacity (%)") & ":"
+			.TabIndex = 406
+			.Align = DockStyle.alClient
+			.ExtraMargins.Left = 40
+			.ExtraMargins.Top = 2
+			.SetBounds 40, 2, 175, 18
+			.Designer = @This
+			.Parent = @pnlHolidayFrameOpacity
+		End With
+		' txtHolidayFrameOpacity
+		With txtHolidayFrameOpacity
+			.Name = "txtHolidayFrameOpacity"
+			.TabIndex = 407
+			.Align = DockStyle.alRight
+			.ExtraMargins.Bottom = 2
+			.ExtraMargins.Right = 20
+			.SetBounds 198, 0, 72, 18
+			.Designer = @This
+			.Parent = @pnlHolidayFrameOpacity
+		End With
 		' grbAIAgent
 		With grbAIAgent
 			.Name = "grbAIAgent"
@@ -3633,6 +3713,8 @@ Sub frmOptions.LoadSettings()
 		.chkShowClassesExplorerOnOpenWindow.Checked = GlobalSettings.ShowClassesExplorerOnOpenWindow
 		.chkShowHorizontalSeparatorLines.Checked = ShowHorizontalSeparatorLines
 		.chkShowHolidayFrame.Checked = ShowHolidayFrame
+		.txtHolidayFrameImage.Text = WGet(HolidayFrameImage)
+		.txtHolidayFrameOpacity.Text = Str(HolidayFrameOpacity)
 		.chkUseDirect2D.Checked = UseDirect2D
 		.chkHighlightBrackets.Checked = HighlightBrackets
 		.chkHighlightCurrentLine.Checked = HighlightCurrentLine
@@ -4581,6 +4663,18 @@ Private Sub frmOptions.cmdApply_Click(ByRef Designer As My.Sys.Object, ByRef Sen
 		GlobalSettings.ShowClassesExplorerOnOpenWindow = .chkShowClassesExplorerOnOpenWindow.Checked
 		ShowHorizontalSeparatorLines = .chkShowHorizontalSeparatorLines.Checked
 		ShowHolidayFrame = .chkShowHolidayFrame.Checked
+		Dim As Integer iHolidayFrameOpacity = Max(1, Min(100, IIf(Trim(.txtHolidayFrameOpacity.Text) = "", 100, Val(.txtHolidayFrameOpacity.Text))))
+		Dim As Boolean bHolidayFrameChanged = WGet(HolidayFrameImage) <> Trim(.txtHolidayFrameImage.Text) OrElse _
+			HolidayFrameOpacity <> iHolidayFrameOpacity
+		HolidayFrameOpacity = iHolidayFrameOpacity
+		'Only a changed picture is loaded again: the opacity is taken when the editor is painted
+		If WGet(HolidayFrameImage) <> Trim(.txtHolidayFrameImage.Text) Then
+			WLet(HolidayFrameImage, Trim(.txtHolidayFrameImage.Text))
+			If Not LoadHolidayFrame Then
+				MsgBox ML("The picture of the Holiday Frame could not be loaded") & ":" & WChr(13, 10) & Trim(.txtHolidayFrameImage.Text)
+			End If
+		End If
+		.txtHolidayFrameOpacity.Text = Str(HolidayFrameOpacity)
 		UseDirect2D = .chkUseDirect2D.Checked
 		HighlightBrackets = .chkHighlightBrackets.Checked
 		HighlightCurrentLine = .chkHighlightCurrentLine.Checked
@@ -4833,6 +4927,8 @@ Private Sub frmOptions.cmdApply_Click(ByRef Designer As My.Sys.Object, ByRef Sen
 		piniSettings->WriteBool "Options", "ShowClassesExplorerOnOpenWindow", GlobalSettings.ShowClassesExplorerOnOpenWindow
 		piniSettings->WriteBool "Options", "ShowHorizontalSeparatorLines", ShowHorizontalSeparatorLines
 		piniSettings->WriteBool "Options", "ShowHolidayFrame", ShowHolidayFrame
+		piniSettings->WriteString "Options", "HolidayFrameImage", WGet(HolidayFrameImage)
+		piniSettings->WriteInteger "Options", "HolidayFrameOpacity", HolidayFrameOpacity
 		piniSettings->WriteBool "Options", "UseDirect2D", UseDirect2D
 		piniSettings->WriteBool "Options", "HighlightBrackets", HighlightBrackets
 		piniSettings->WriteBool "Options", "HighlightCurrentLine", HighlightCurrentLine
@@ -5132,6 +5228,7 @@ Private Sub frmOptions.cmdApply_Click(ByRef Designer As My.Sys.Object, ByRef Sen
 				tb = Cast(TabWindow Ptr, ptabCode->Tabs[i])
 				tb->txtCode.Font.Name = *EditorFontName
 				tb->txtCode.Font.Size = EditorFontSize
+				If bHolidayFrameChanged Then tb->txtCode.Repaint
 			Next
 		Next
 		newIndex = .cboLanguage.ItemIndex
@@ -5192,6 +5289,15 @@ Private Sub frmOptions.cmdMFFPath_Click(ByRef Designer As My.Sys.Object, ByRef S
 			.txtMFFpath.Text = .BrowsD.Directory
 		End If
 	End With
+End Sub
+
+Private Sub frmOptions.cmdHolidayFrameImage_Click(ByRef Sender As Control)
+	Dim As OpenFileDialog OpenFrameD
+	OpenFrameD.Filter = ML("Image Files") & " (*.png, *.jpg, *.jpeg, *.bmp, *.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif|" & ML("All Files") & "|*.*|"
+	If Trim(txtHolidayFrameImage.Text) <> "" Then OpenFrameD.InitialDir = GetFolderName(Trim(txtHolidayFrameImage.Text))
+	If OpenFrameD.Execute Then
+		txtHolidayFrameImage.Text = OpenFrameD.FileName
+	End If
 End Sub
 
 Private Sub frmOptions.cmdFont_Click(ByRef Designer As My.Sys.Object, ByRef Sender As Control)

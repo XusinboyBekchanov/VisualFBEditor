@@ -4633,26 +4633,27 @@ Namespace My.Sys.Forms
 			OldCollapseIndex = 0
 			'ChangeCase = False
 			OldMatnLCase = ""
-			If ShowHolidayFrame AndAlso WithFrame Then
+			If ShowHolidayFrame AndAlso WithFrame AndAlso HolidayFrame->Handle <> 0 Then
+				Dim As Integer FrameOpacity = Max(1, Min(100, HolidayFrameOpacity))
 				#ifdef __USE_WINAPI__
 					If pRenderTarget <> 0 Then
 						Dim bmp As ID2D1Bitmap Ptr
-						If Canvas.CreateD2DBitmapFromHBITMAP(pRenderTarget, EditControlFrame.Handle, bmp) = 0 Then
+						If Canvas.CreateD2DBitmapFromHBITMAP(pRenderTarget, HolidayFrame->Handle, bmp) = 0 Then
 							Dim As BITMAP Bitmap01
-							GetObject(EditControlFrame.Handle, SizeOf(Bitmap01), @Bitmap01)
+							GetObject(HolidayFrame->Handle, SizeOf(Bitmap01), @Bitmap01)
 							
 							Dim destRect As D2D1_RECT_F
-							destRect.left   = ScaleX(dwClientX - 10) - EditControlFrame.Width
+							destRect.left   = ScaleX(dwClientX - 10) - HolidayFrame->Width
 							destRect.top    = 0
 							destRect.right  = ScaleX(dwClientX - 10)
-							destRect.bottom = EditControlFrame.Height
+							destRect.bottom = HolidayFrame->Height
 							
-							pRenderTarget->lpVtbl->DrawBitmap(pRenderTarget, bmp, @destRect, 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, 0)
+							pRenderTarget->lpVtbl->DrawBitmap(pRenderTarget, bmp, @destRect, FrameOpacity / 100, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, 0)
 							'The bitmap is in the list of the bitmaps of Canvas (CreateD2DBitmapFromHBITMAP), Canvas releases it:
 							'releasing it here made the next painting use the released bitmap (the crash on the first days of December)
 						End If
 					Else
-						Canvas.DrawAlpha ScaleX(dwClientX - 10) - EditControlFrame.Width, 0, EditControlFrame.Width, EditControlFrame.Height, EditControlFrame
+						Canvas.DrawAlpha ScaleX(dwClientX - 10) - HolidayFrame->Width, 0, HolidayFrame->Width, HolidayFrame->Height, *HolidayFrame, FrameOpacity * 255 \ 100
 					End If
 				#elseif defined(__USE_GTK4__)
 					'GTK4: the frame is in the context of this drawing (cr): Canvas drew it in the buffer of the widget
@@ -4661,11 +4662,11 @@ Namespace My.Sys.Forms
 					Dim As Boolean OldHandleSetted = Canvas.HandleSetted
 					Canvas.Handle = cr
 					Canvas.HandleSetted = True
-					Canvas.DrawAlpha ScaleX(dwClientX - 10) - EditControlFrame.Width, 0, EditControlFrame.Width, EditControlFrame.Height, EditControlFrame
+					Canvas.DrawAlpha ScaleX(dwClientX - 10) - HolidayFrame->Width, 0, HolidayFrame->Width, HolidayFrame->Height, *HolidayFrame, FrameOpacity * 255 \ 100
 					Canvas.Handle = OldCanvasHandle
 					Canvas.HandleSetted = OldHandleSetted
 				#else
-					Canvas.DrawAlpha ScaleX(dwClientX - 10) - EditControlFrame.Width, 0, EditControlFrame.Width, EditControlFrame.Height, EditControlFrame
+					Canvas.DrawAlpha ScaleX(dwClientX - 10) - HolidayFrame->Width, 0, HolidayFrame->Width, HolidayFrame->Height, *HolidayFrame, FrameOpacity * 255 \ 100
 				#endif
 			End If
 			For z As Integer = 0 To Content.Lines.Count - 1

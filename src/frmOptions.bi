@@ -156,6 +156,7 @@ Common Shared As Integer oldIndex, newIndex
 		Declare Sub cmdInterfaceThemeRemove_Click(ByRef Sender As Control)
 		Declare Sub cmdInterfaceColor_Click(ByRef Sender As Control)
 		Declare Sub chkInterfaceColor_Click(ByRef Sender As CheckBox)
+		Declare Sub cmdHolidayFrameImage_Click(ByRef Sender As Control)
 		Declare Constructor
 		Declare Destructor
 		
@@ -204,6 +205,10 @@ Common Shared As Integer oldIndex, newIndex
 		Dim As VerticalBox vbxCodeEditor, vbxGeneral, vbxColors
 		Dim As VerticalBox vbxTheme, vbxDefaults, vbxIncludePaths, vbxLibraryPaths, vbxInterfaceTheme, vbxInterfaceColors
 		Dim As PagePanel pplGeneral
+		Dim As Panel pnlHolidayFrameImage, pnlHolidayFrameOpacity
+		Dim As Label lblHolidayFrameImage, lblHolidayFrameOpacity
+		Dim As TextBox txtHolidayFrameImage, txtHolidayFrameOpacity
+		Dim As CommandButton cmdHolidayFrameImage
 	End Type
 '#End Region
 

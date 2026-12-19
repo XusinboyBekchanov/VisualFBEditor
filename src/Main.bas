@@ -9167,6 +9167,8 @@ Sub LoadSettings
 	GlobalSettings.ShowClassesExplorerOnOpenWindow = iniSettings.ReadBool("Options", "ShowClassesExplorerOnOpenWindow", True)
 	ShowHorizontalSeparatorLines = iniSettings.ReadBool("Options", "ShowHorizontalSeparatorLines", True)
 	ShowHolidayFrame = iniSettings.ReadBool("Options", "ShowHolidayFrame", True)
+	WLet(HolidayFrameImage, iniSettings.ReadString("Options", "HolidayFrameImage", ""))
+	HolidayFrameOpacity = Max(1, Min(100, iniSettings.ReadInteger("Options", "HolidayFrameOpacity", 100)))
 	UseDirect2D = iniSettings.ReadBool("Options", "UseDirect2D", True)
 	HighlightBrackets = iniSettings.ReadBool("Options", "HighlightBrackets", True)
 	HighlightCurrentLine = iniSettings.ReadBool("Options", "HighlightCurrentLine", True)
@@ -9248,13 +9250,33 @@ Sub LoadSettings
 		End If
 		LoadD2D1
 	#endif
-	#ifdef __USE_APPLE__
-		'iOS: the pictures are in AppResources of the bundle
-		EditControlFrame.LoadFromFile(FindResourceFile("Frame"))
-	#else
-		EditControlFrame.LoadFromFile(ExePath & "/Resources/Frame.png")
-	#endif
+	LoadHolidayFrame
 End Sub
+
+'Loads the picture of the holiday frame: HolidayFrameImage, or Resources/Frame.png when it is empty or cannot be loaded.
+'Returns False when HolidayFrameImage is given, but cannot be loaded.
+Function LoadHolidayFrame() As Boolean
+	Dim As Boolean bLoaded
+	Dim As UString FileName = Trim(WGet(HolidayFrameImage))
+	'The first picture goes into EditControlFrame. A changed picture goes into a new bitmap and the old one is not freed:
+	'Canvas finds its Direct2D bitmaps by the HBITMAP, so a freed handle given again to the new picture
+	'would draw the old picture
+	Static As Boolean bFirst = True
+	Dim As My.Sys.Drawing.BitmapType Ptr pFrame
+	If bFirst Then pFrame = @EditControlFrame Else pFrame = New My.Sys.Drawing.BitmapType
+	bFirst = False
+	If FileName <> "" Then bLoaded = FileExists(FileName) AndAlso pFrame->LoadFromFile(FileName) AndAlso pFrame->Handle <> 0
+	If Not bLoaded Then
+		#ifdef __USE_APPLE__
+			'iOS: the pictures are in AppResources of the bundle
+			pFrame->LoadFromFile(FindResourceFile("Frame"))
+		#else
+			pFrame->LoadFromFile(ExePath & "/Resources/Frame.png")
+		#endif
+	End If
+	HolidayFrame = pFrame
+	Return FileName = "" OrElse bLoaded
+End Function
 
 Sub LoadLanguageTexts
 	Dim As UString appDataSettings = GetUserDataPath("Settings/" & GetFileName(SettingsPath))
