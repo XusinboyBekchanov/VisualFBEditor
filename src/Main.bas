@@ -51,7 +51,7 @@ Dim Shared As Boolean bQuitting
 	End Extern
 #endif
 
-Sub SetEnv(ByRef NameValue As String)
+Sub SetEnvVar(ByRef NameValue As String)
 	#ifdef __FB_WIN32__
 		'_putenv copies the string
 		SetEnviron NameValue
@@ -1026,7 +1026,7 @@ Function CopyFileToPath(ByRef SourcePath As WString, ByRef DestinationPath As WS
 End Function
 
 Function DeleteFileFromPath(ByRef FilePath As WString) As Boolean
-	#ifdef __USE_GTK__
+	#if defined(__USE_GTK__) OrElse Not defined(__FB_WIN32__)
 		Return Kill(FilePath) = 0
 	#else
 		Return DeleteFileW(FilePath) <> 0
@@ -2518,17 +2518,17 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 				#endif
 				If cc < JNIToolPrefixes.Count Then
 					'fbc takes the tools of the target from these variables, the process of fbc gets them
-					SetEnv "GCC=" & JNIToolPrefixes.Item(cc) & "gcc" & ToolExt
-					SetEnv "AS=" & JNIToolPrefixes.Item(cc) & "as" & ToolExt
-					SetEnv "LD=" & JNIToolPrefixes.Item(cc) & "ld" & ToolExt
+					SetEnvVar "GCC=" & JNIToolPrefixes.Item(cc) & "gcc" & ToolExt
+					SetEnvVar "AS=" & JNIToolPrefixes.Item(cc) & "as" & ToolExt
+					SetEnvVar "LD=" & JNIToolPrefixes.Item(cc) & "ld" & ToolExt
 				Else
 					'gradlew runs in the folder of the Android project, with the JDK of org.gradle.java.home
-					SetEnv "GCC=": SetEnv "AS=": SetEnv "LD="
+					SetEnvVar "GCC=": SetEnvVar "AS=": SetEnvVar "LD="
 					ChDir(AndroidFolder)
 					If OldJavaHome = "" Then
 						Dim As UString JavaHome = GetPropertiesValue(AndroidFolder & "/gradle.properties", "org.gradle.java.home")
 						If JavaHome = "" AndAlso Project <> 0 Then JavaHome = *Project->JDKLocation
-						If JavaHome <> "" Then SetEnv "JAVA_HOME=" & JavaHome
+						If JavaHome <> "" Then SetEnvVar "JAVA_HOME=" & JavaHome
 					End If
 				End If
 			End If
@@ -2846,8 +2846,8 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 		Next cc
 		If UseJNI Then
 			'The variables are not for the next compilations of other targets
-			SetEnv "GCC=": SetEnv "AS=": SetEnv "LD="
-			If OldJavaHome = "" Then SetEnv "JAVA_HOME="
+			SetEnvVar "GCC=": SetEnvVar "AS=": SetEnvVar "LD="
+			If OldJavaHome = "" Then SetEnvVar "JAVA_HOME="
 		End If
 		CompileRunning = False
 		ThreadsEnter()
@@ -16543,7 +16543,7 @@ Sub AIAccountApply()
 			SetEnvironmentVariableW("CLAUDE_CONFIG_DIR", StrPtr(Dir_))
 		End If
 	#endif
-	SetEnv "CLAUDE_CONFIG_DIR=" & Dir_
+	SetEnvVar "CLAUDE_CONFIG_DIR=" & Dir_
 End Sub
 
 'The key of the ini of an account: Name_ for the first account, Name_ & "_" & <the letters and the digits of the folder>

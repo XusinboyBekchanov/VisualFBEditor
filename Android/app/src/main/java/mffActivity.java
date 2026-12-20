@@ -1484,9 +1484,50 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
         // The view takes the text of the soft keyboard (setKeyEvent): the characters go to onViewKey
         boolean textInput;
 
+        // setActivateEvent: a press anywhere in the layout (also on its child views) goes to the native side first
+        // (onViewTouch 14: CM_MOUSEACTIVATE, an MDI child is activated), the press goes on unchanged
+        boolean activateEvent;
+        // setTouchArea: the views (a thin Splitter) which get a press also up to some pixels around them
+        static final java.util.WeakHashMap<View, Integer> touchAreas = new java.util.WeakHashMap<>();
+        View touchAreaTarget;
+
         public MffLayout(Context context) {
             super(context);
             setWillNotDraw(false);
+        }
+
+        @Override
+        public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+            if (activateEvent && e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN && getContext() instanceof mffActivity)
+                ((mffActivity) getContext()).onViewTouch(this, 14, (int) e.getX(), (int) e.getY());
+            if (!touchAreas.isEmpty() || touchAreaTarget != null) {
+                int action = e.getActionMasked();
+                if (action == android.view.MotionEvent.ACTION_DOWN) {
+                    touchAreaTarget = null;
+                    float x = e.getX() + getScrollX(), y = e.getY() + getScrollY();
+                    for (int i = getChildCount() - 1; i >= 0; i--) {
+                        View c = getChildAt(i);
+                        Integer extra = touchAreas.get(c);
+                        if (extra == null || c.getVisibility() != View.VISIBLE) continue;
+                        // in the view itself the touch goes to it anyway
+                        if (x >= c.getLeft() && x < c.getRight() && y >= c.getTop() && y < c.getBottom()) break;
+                        if (x >= c.getLeft() - extra && x < c.getRight() + extra && y >= c.getTop() - extra && y < c.getBottom() + extra) {
+                            touchAreaTarget = c;
+                            break;
+                        }
+                    }
+                }
+                if (touchAreaTarget != null) {
+                    View t = touchAreaTarget;
+                    if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) touchAreaTarget = null;
+                    android.view.MotionEvent c = android.view.MotionEvent.obtain(e);
+                    c.offsetLocation(getScrollX() - t.getLeft(), getScrollY() - t.getTop());
+                    t.dispatchTouchEvent(c);
+                    c.recycle();
+                    return true;
+                }
+            }
+            return super.dispatchTouchEvent(e);
         }
 
         @Override
@@ -2878,6 +2919,16 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
     // The right button of Windows (the context menu of the designer, MouseButton 1): the right button of a mouse, or a
     // long press without moving (the press so far is released first, the rest of the touch is not sent). Actions of
     // onViewTouch: 6 - the right button is pressed, 7 - it is released
+    // A press up to extra pixels around the view goes to it (MffLayout.touchAreas): a thin Splitter for a finger
+    public void setTouchArea(View v, int extra) {
+        MffLayout.touchAreas.put(v, extra);
+    }
+
+    // CM_MOUSEACTIVATE of a press anywhere in the layout (MffLayout.activateEvent)
+    public void setActivateEvent(View v) {
+        if (v instanceof MffLayout) ((MffLayout) v).activateEvent = true;
+    }
+
     public void setTouchEvent(View v) {
         final int slop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
         final float[] down = new float[2];
@@ -3374,6 +3425,42 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
         String result = modalShow(dialog);
         if (result == null) return buttons == 3 || buttons == 4 ? mrCancel : mrOK;
         return Integer.parseInt(result);
+    }
+
+    // InputBox (Application.bas): an AlertDialog with the message and a text field, OK and Cancel.
+    // Returns the text, null - cancelled (Cancel, Back)
+    public String inputBox(String caption, String text, String defaultText, boolean password) {
+        if (caption == null) caption = "";
+        if (text == null) text = "";
+        if (defaultText == null) defaultText = "";
+        final android.widget.EditText edit = new android.widget.EditText(dialogOwner());
+        edit.setSingleLine(true);
+        edit.setText(defaultText);
+        edit.setSelectAllOnFocus(true);
+        if (password) edit.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(dialogOwner());
+        frame.setPadding(dp(20), dp(8), dp(20), 0);
+        frame.addView(edit);
+        android.content.DialogInterface.OnClickListener click = new android.content.DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(android.content.DialogInterface d, int which) {
+                if (which == android.content.DialogInterface.BUTTON_POSITIVE) modalResults.put(d, "1" + edit.getText().toString());
+            }
+        };
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(dialogOwner())
+                .setTitle(caption)
+                .setMessage(text)
+                .setView(frame)
+                .setPositiveButton(android.R.string.ok, click)
+                .setNegativeButton(android.R.string.cancel, click)
+                .create();
+        dialog.setCanceledOnTouchOutside(false);
+        // the keyboard for the text field
+        if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        edit.requestFocus();
+        String result = modalShow(dialog);
+        if (result == null || !result.startsWith("1")) return null;
+        return result.substring(1);
     }
 
     private int dp(int value) {

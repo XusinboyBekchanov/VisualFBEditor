@@ -159,6 +159,8 @@ Common Shared As Integer oldIndex, newIndex
 		Declare Sub cmdHolidayFrameImage_Click(ByRef Sender As Control)
 		Declare Sub cmdExportSettings_Click(ByRef Sender As Control)
 		Declare Sub cmdImportSettings_Click(ByRef Sender As Control)
+		Declare Sub cmdExportSettingsPath_Click(ByRef Sender As Control)
+		Declare Sub cmdImportSettingsPath_Click(ByRef Sender As Control)
 		Declare Constructor
 		Declare Destructor
 		
@@ -211,7 +213,11 @@ Common Shared As Integer oldIndex, newIndex
 		Dim As Label lblHolidayFrameImage, lblHolidayFrameOpacity
 		Dim As TextBox txtHolidayFrameImage, txtHolidayFrameOpacity
 		Dim As CommandButton cmdHolidayFrameImage
-		Dim As CommandButton cmdExportSettings, cmdImportSettings
+		Dim As Panel pnlImportExport, pnlExportSettingsPath, pnlImportSettingsPath, pnlExportSettings, pnlImportSettings
+		Dim As GroupBox grbExportSettings, grbImportSettings
+		Dim As Label lblExportSettingsPath, lblImportSettingsPath, lblImportSettingsNote
+		Dim As TextBox txtExportSettingsPath, txtImportSettingsPath
+		Dim As CommandButton cmdExportSettings, cmdImportSettings, cmdExportSettingsPath, cmdImportSettingsPath
 	End Type
 '#End Region
 

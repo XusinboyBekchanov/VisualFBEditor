@@ -304,36 +304,6 @@ pfOptions = @fOptions
 		cmdOK.SetBounds 345, 10, 90, 24
 		cmdOK.OnClick = @cmdOK_Click
 		cmdOK.Parent = @pnlCommands
-		' cmdExportSettings
-		With cmdExportSettings
-			.Name = "cmdExportSettings"
-			.Text = ML("Export Settings") & "..."
-			.Hint = ML("Save the settings to a file")
-			.Align = DockStyle.alLeft
-			.ExtraMargins.Left = 10
-			.ExtraMargins.Bottom = 10
-			.ExtraMargins.Top = 10
-			.TabIndex = 408
-			.SetBounds 10, 10, 120, 24
-			.Designer = @This
-			.OnClick = Cast(Sub(ByRef Designer As My.Sys.Object, ByRef Sender As Control), @cmdExportSettings_Click)
-			.Parent = @pnlCommands
-		End With
-		' cmdImportSettings
-		With cmdImportSettings
-			.Name = "cmdImportSettings"
-			.Text = ML("Import Settings") & "..."
-			.Hint = ML("Load the settings from a file")
-			.Align = DockStyle.alLeft
-			.ExtraMargins.Left = 10
-			.ExtraMargins.Bottom = 10
-			.ExtraMargins.Top = 10
-			.TabIndex = 409
-			.SetBounds 140, 10, 120, 24
-			.Designer = @This
-			.OnClick = Cast(Sub(ByRef Designer As My.Sys.Object, ByRef Sender As Control), @cmdImportSettings_Click)
-			.Parent = @pnlCommands
-		End With
 		' lblBlack
 		lblBlack.Name = "lblBlack"
 		lblBlack.Text = ""
@@ -2760,6 +2730,210 @@ pfOptions = @fOptions
 			.Designer = @This
 			.Parent = @vbxGeneral
 		End With
+		' pnlImportExport
+		With pnlImportExport
+			.Name = "pnlImportExport"
+			.Text = ""
+			.Align = DockStyle.alClient
+			.TabIndex = 407
+			.SetBounds 188, 4, 427, 400
+			.Designer = @This
+			.Parent = @pplGeneral
+		End With
+		' grbExportSettings
+		With grbExportSettings
+			.Name = "grbExportSettings"
+			.Text = ML("Export Settings")
+			.Align = DockStyle.alTop
+			.ExtraMargins.Top = 0
+			.Margins.Top = 22
+			.Margins.Left = 15
+			.Margins.Bottom = 15
+			.Margins.Right = 15
+			.AutoSize = True
+			.TabIndex = 408
+			.SetBounds 10, 0, 417, 110
+			.Designer = @This
+			.Parent = @pnlImportExport
+		End With
+		' lblExportSettingsPath
+		With lblExportSettingsPath
+			.Name = "lblExportSettingsPath"
+			.Text = ML("Save to") & ":"
+			.Align = DockStyle.alTop
+			.TabIndex = 409
+			.SetBounds 15, 22, 387, 16
+			.Designer = @This
+			.Parent = @grbExportSettings
+		End With
+		' pnlExportSettingsPath
+		With pnlExportSettingsPath
+			.Name = "pnlExportSettingsPath"
+			.Text = ""
+			.Align = DockStyle.alTop
+			.AutoSize = True
+			.TabIndex = 410
+			.SetBounds 15, 38, 387, 20
+			.Designer = @This
+			.Parent = @grbExportSettings
+		End With
+		' txtExportSettingsPath
+		With txtExportSettingsPath
+			.Name = "txtExportSettingsPath"
+			.Text = ""
+			.Align = DockStyle.alClient
+			.ControlIndex = 0
+			.TabIndex = 411
+			.SetBounds 0, 0, 363, 20
+			.Designer = @This
+			.Parent = @pnlExportSettingsPath
+		End With
+		' cmdExportSettingsPath
+		With cmdExportSettingsPath
+			.Name = "cmdExportSettingsPath"
+			.Text = "..."
+			.Align = DockStyle.alRight
+			#ifdef __USE_WINAPI__
+				.ExtraMargins.Bottom = -1
+				.ExtraMargins.Top = -1
+				.ExtraMargins.Right = -1
+			#endif
+			.ControlIndex = 1
+			.TabIndex = 412
+			.SetBounds 363, -1, 24, 22
+			.Designer = @This
+			.OnClick = Cast(Sub(ByRef Designer As My.Sys.Object, ByRef Sender As Control), @cmdExportSettingsPath_Click)
+			.Parent = @pnlExportSettingsPath
+		End With
+		' pnlExportSettings
+		With pnlExportSettings
+			.Name = "pnlExportSettings"
+			.Text = ""
+			.Align = DockStyle.alTop
+			.AutoSize = True
+			.ExtraMargins.Top = 10
+			.TabIndex = 413
+			.SetBounds 15, 68, 387, 24
+			.Designer = @This
+			.Parent = @grbExportSettings
+		End With
+		' cmdExportSettings
+		With cmdExportSettings
+			.Name = "cmdExportSettings"
+			.Text = ML("Save")
+			.Hint = ML("Save the settings to a file")
+			.Align = DockStyle.alRight
+			.TabIndex = 414
+			.SetBounds 297, 0, 90, 24
+			.Designer = @This
+			.OnClick = Cast(Sub(ByRef Designer As My.Sys.Object, ByRef Sender As Control), @cmdExportSettings_Click)
+			.Parent = @pnlExportSettings
+		End With
+		' grbImportSettings
+		With grbImportSettings
+			.Name = "grbImportSettings"
+			.Text = ML("Import Settings")
+			.Align = DockStyle.alTop
+			.ExtraMargins.Top = 10
+			.Margins.Top = 22
+			.Margins.Left = 15
+			.Margins.Bottom = 15
+			.Margins.Right = 15
+			.AutoSize = True
+			.TabIndex = 415
+			.SetBounds 10, 0, 417, 110
+			.Designer = @This
+			.Parent = @pnlImportExport
+		End With
+		' lblImportSettingsPath
+		With lblImportSettingsPath
+			.Name = "lblImportSettingsPath"
+			.Text = ML("Load from") & ":"
+			.Align = DockStyle.alTop
+			.TabIndex = 416
+			.SetBounds 15, 22, 387, 16
+			.Designer = @This
+			.Parent = @grbImportSettings
+		End With
+		' pnlImportSettingsPath
+		With pnlImportSettingsPath
+			.Name = "pnlImportSettingsPath"
+			.Text = ""
+			.Align = DockStyle.alTop
+			.AutoSize = True
+			.TabIndex = 417
+			.SetBounds 15, 38, 387, 20
+			.Designer = @This
+			.Parent = @grbImportSettings
+		End With
+		' txtImportSettingsPath
+		With txtImportSettingsPath
+			.Name = "txtImportSettingsPath"
+			.Text = ""
+			.Align = DockStyle.alClient
+			.ControlIndex = 0
+			.TabIndex = 418
+			.SetBounds 0, 0, 363, 20
+			.Designer = @This
+			.Parent = @pnlImportSettingsPath
+		End With
+		' cmdImportSettingsPath
+		With cmdImportSettingsPath
+			.Name = "cmdImportSettingsPath"
+			.Text = "..."
+			.Align = DockStyle.alRight
+			#ifdef __USE_WINAPI__
+				.ExtraMargins.Bottom = -1
+				.ExtraMargins.Top = -1
+				.ExtraMargins.Right = -1
+			#endif
+			.ControlIndex = 1
+			.TabIndex = 419
+			.SetBounds 363, -1, 24, 22
+			.Designer = @This
+			.OnClick = Cast(Sub(ByRef Designer As My.Sys.Object, ByRef Sender As Control), @cmdImportSettingsPath_Click)
+			.Parent = @pnlImportSettingsPath
+		End With
+		' lblImportSettingsNote
+		With lblImportSettingsNote
+			.Name = "lblImportSettingsNote"
+			.Text = ML("The settings will be imported when the IDE is restarted.")
+			.Align = DockStyle.alTop
+			.ExtraMargins.Top = 10
+			.TabIndex = 420
+			#if defined(__USE_JNI__) OrElse defined(__USE_UIKIT__)
+				'Phones: the page is narrow, the text takes two lines
+				.SetBounds 15, 68, 387, 32
+			#else
+				.SetBounds 15, 68, 387, 16
+			#endif
+			.Designer = @This
+			.Parent = @grbImportSettings
+		End With
+		' pnlImportSettings
+		With pnlImportSettings
+			.Name = "pnlImportSettings"
+			.Text = ""
+			.Align = DockStyle.alTop
+			.AutoSize = True
+			.ExtraMargins.Top = 10
+			.TabIndex = 421
+			.SetBounds 15, 68, 387, 24
+			.Designer = @This
+			.Parent = @grbImportSettings
+		End With
+		' cmdImportSettings
+		With cmdImportSettings
+			.Name = "cmdImportSettings"
+			.Text = ML("Import")
+			.Hint = ML("Load the settings from a file")
+			.Align = DockStyle.alRight
+			.TabIndex = 422
+			.SetBounds 297, 0, 90, 24
+			.Designer = @This
+			.OnClick = Cast(Sub(ByRef Designer As My.Sys.Object, ByRef Sender As Control), @cmdImportSettings_Click)
+			.Parent = @pnlImportSettings
+		End With
 		' pnlSelectShortcut
 		With pnlSelectShortcut
 			.Name = "pnlSelectShortcut"
@@ -4321,6 +4495,7 @@ Private Sub frmOptions.Form_Create(ByRef Designer As My.Sys.Object, ByRef Sender
 		tnDebugger->Nodes.Add(ML("Terminal"), "Terminal")
 		Var tnHelp = .tvOptions.Nodes.Add(ML("Help"), "Help")
 		tnHelp->Nodes.Add(ML("AI Agent"), "AIAgent")
+		.tvOptions.Nodes.Add(ML("Import/Export"), "ImportExport")
 		.tvOptions.ExpandAll
 		.cboCase.Clear
 		.cboCase.AddItem ML("Original Case")
@@ -5305,6 +5480,7 @@ Private Sub frmOptions.TreeView1_SelChange(ByRef Designer As My.Sys.Object, ByRe
 		.pnlLocalization.Visible = Key = "Localization"
 		.pnlHelp.Visible = Key = "Help"
 		.pnlAIAgent.Visible = Key = "AIAgent"
+		.pnlImportExport.Visible = Key = "ImportExport"
 	End With
 End Sub
 
@@ -5330,13 +5506,26 @@ Private Sub frmOptions.cmdHolidayFrameImage_Click(ByRef Sender As Control)
 	End If
 End Sub
 
-Private Sub frmOptions.cmdExportSettings_Click(ByRef Sender As Control)
+Private Sub frmOptions.cmdExportSettingsPath_Click(ByRef Sender As Control)
 	Dim As SaveFileDialog SaveSettingsD
 	SaveSettingsD.Caption = ML("Export Settings")
 	SaveSettingsD.Filter = ML("Settings Files") & " (*.ini)|*.ini|" & ML("All Files") & "|*.*|"
-	SaveSettingsD.FileName = GetFileName(piniSettings->File)
+	If Trim(txtExportSettingsPath.Text) <> "" Then
+		SaveSettingsD.InitialDir = GetFolderName(Trim(txtExportSettingsPath.Text))
+		SaveSettingsD.FileName = GetFileName(Trim(txtExportSettingsPath.Text))
+	Else
+		SaveSettingsD.FileName = GetFileName(piniSettings->File)
+	End If
 	If Not SaveSettingsD.Execute Then Exit Sub
 	Dim As UString FileName = SaveSettingsD.FileName
+	If GetFileName(FileName) <> "" AndAlso InStr(GetFileName(FileName), ".") = 0 Then FileName &= ".ini"
+	txtExportSettingsPath.Text = FileName
+End Sub
+
+Private Sub frmOptions.cmdExportSettings_Click(ByRef Sender As Control)
+	If Trim(txtExportSettingsPath.Text) = "" Then cmdExportSettingsPath_Click Sender
+	Dim As UString FileName = Trim(txtExportSettingsPath.Text)
+	If FileName = "" Then Exit Sub
 	If GetFileName(FileName) <> "" AndAlso InStr(GetFileName(FileName), ".") = 0 Then FileName &= ".ini"
 	If CopyFileToPath(piniSettings->File, FileName, True) Then
 		MsgBox ML("The settings were exported to") & ":" & WChr(13, 10) & FileName & WChr(13, 10) & ML("Changes not yet applied in Options are not included.")
@@ -5345,12 +5534,22 @@ Private Sub frmOptions.cmdExportSettings_Click(ByRef Sender As Control)
 	End If
 End Sub
 
-Private Sub frmOptions.cmdImportSettings_Click(ByRef Sender As Control)
+Private Sub frmOptions.cmdImportSettingsPath_Click(ByRef Sender As Control)
 	Dim As OpenFileDialog OpenSettingsD
 	OpenSettingsD.Caption = ML("Import Settings")
 	OpenSettingsD.Filter = ML("Settings Files") & " (*.ini)|*.ini|" & ML("All Files") & "|*.*|"
-	If Not OpenSettingsD.Execute Then Exit Sub
-	Dim As UString FileName = OpenSettingsD.FileName
+	If Trim(txtImportSettingsPath.Text) <> "" Then OpenSettingsD.InitialDir = GetFolderName(Trim(txtImportSettingsPath.Text))
+	If OpenSettingsD.Execute Then txtImportSettingsPath.Text = OpenSettingsD.FileName
+End Sub
+
+Private Sub frmOptions.cmdImportSettings_Click(ByRef Sender As Control)
+	If Trim(txtImportSettingsPath.Text) = "" Then cmdImportSettingsPath_Click Sender
+	Dim As UString FileName = Trim(txtImportSettingsPath.Text)
+	If FileName = "" Then Exit Sub
+	If Not FileExists(FileName) Then
+		MsgBox ML("File not found") & ":" & WChr(13, 10) & FileName
+		Exit Sub
+	End If
 	Dim As IniFile iniImport
 	iniImport.Load FileName
 	If iniImport.SectionExists("Options") = -1 Then
