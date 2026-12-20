@@ -3568,9 +3568,13 @@ Namespace My.Sys.Forms
 						swapChainDesc.SampleDesc.Count = 1                 ' don't use multi-sampling
 						swapChainDesc.SampleDesc.Quality = 0
 						swapChainDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT
-						swapChainDesc.BufferCount = 2                     ' use Double buffering To enable Flip
-						swapChainDesc.Scaling = DXGI_SCALING_NONE
-						swapChainDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL ' all apps must use This SwapEffect
+						' The bit-block transfer model: Present copies the picture into the window, and it is shown
+						'with the bounds of the window at once, like a picture of GDI. With the flip model the picture
+						'came to the screen later than the new bounds: when a splitter moved the editor, the parts
+						'aligned to the right (the picture of the Holiday Frame) trembled
+						swapChainDesc.BufferCount = 1
+						swapChainDesc.Scaling = DXGI_SCALING_STRETCH
+						swapChainDesc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD
 						swapChainDesc.Flags = 0
 						
 						pD3D11DeviceContext->lpVtbl->ClearState(pD3D11DeviceContext)
