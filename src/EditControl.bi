@@ -618,6 +618,7 @@ Namespace My.Sys.Forms
 			Declare Sub SetDark(Value As Boolean)
 			Declare Sub ReleaseDirect2D
 			Declare Sub SetClientSize()
+			Declare Sub ResizeDirect2D()
 		#endif
 		Declare Function deltaToScrollAmount(lDelta As Integer) As Integer
 		Declare Sub MiddleScroll

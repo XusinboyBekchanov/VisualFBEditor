@@ -3552,6 +3552,35 @@ Namespace My.Sys.Forms
 			If pTexture Then pTexture->lpVtbl->Release(pTexture): pTexture = 0
 		End Sub
 		
+		'A new size of the editor: only the buffers of the swap chain get the new size. Creating the swap chain,
+		'the device context and the text format again at every WM_SIZE made a step of a splitter slow
+		Sub EditControl.ResizeDirect2D()
+			If g_Direct2DEnabled AndAlso UseDirect2D AndAlso pSwapChain <> 0 AndAlso pRenderTarget <> 0 AndAlso pFormat <> 0 Then
+				pRenderTarget->lpVtbl->SetTarget(pRenderTarget, 0)
+				If pTargetBitmap Then pTargetBitmap->lpVtbl->Release(pTargetBitmap): pTargetBitmap = 0
+				If pSurface Then pSurface->lpVtbl->Release(pSurface): pSurface = 0
+				If pTexture Then pTexture->lpVtbl->Release(pTexture): pTexture = 0
+				If pSwapChain->lpVtbl->ResizeBuffers(pSwapChain, 0, 0, 0, DXGI_FORMAT_UNKNOWN, 0) = 0 AndAlso _
+					pSwapChain->lpVtbl->GetBuffer(pSwapChain, 0, @IID_IDXGISurface, @pSurface) = 0 Then
+					Dim bmpProps As D2D1_BITMAP_PROPERTIES1
+					With bmpProps
+						.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET Or D2D1_BITMAP_OPTIONS_CANNOT_DRAW
+						.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM
+						.pixelFormat.alphaMode = D2D1_ALPHA_MODE_IGNORE
+						.dpiX = 96
+						.dpiY = 96
+						.colorContext = 0
+					End With
+					If pRenderTarget->lpVtbl->CreateBitmapFromDxgiSurface(pRenderTarget, pSurface, @bmpProps, @pTargetBitmap) = 0 Then
+						pRenderTarget->lpVtbl->SetTarget(pRenderTarget, Cast(ID2D1Image Ptr, pTargetBitmap))
+						Exit Sub
+					End If
+				End If
+			End If
+			'No swap chain yet, or the buffers could not get the new size: everything is created again
+			SetClientSize
+		End Sub
+		
 		Sub EditControl.SetClientSize()
 			If g_Direct2DEnabled AndAlso UseDirect2D Then
 				ReleaseDirect2D
@@ -7157,6 +7186,9 @@ Namespace My.Sys.Forms
 		Sub EditControl.SetClientSize()
 		End Sub
 		
+		Sub EditControl.ResizeDirect2D()
+		End Sub
+		
 		Sub EditControl.ReleaseDirect2D
 		End Sub
 		
@@ -7654,7 +7686,7 @@ Namespace My.Sys.Forms
 				End If
 				RedrawWindow sbScrollBarhRight, 0, 0, RDW_INVALIDATE
 				RedrawWindow sbScrollBarvBottom, 0, 0, RDW_INVALIDATE
-				SetClientSize()
+				ResizeDirect2D
 			#endif
 			SetScrollsInfo
 			#ifdef __USE_GTK__
@@ -9432,6 +9464,11 @@ Namespace My.Sys.Forms
 			#endif
 			PaintControl
 			ShowCaretPos False
+			#ifdef __USE_WINAPI__
+				' The whole editor is painted: the BeginPaint of the default WM_PAINT sent WM_ERASEBKGND,
+				'which painted it once more (a step of a splitter painted the editor twice)
+				ValidateRect FHandle, 0
+			#endif
 		Case Else
 		End Select
 		LineIndex = FSelStartLine
