@@ -11355,6 +11355,12 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 	SelControlNames.Clear
 	bNotDesign = False
 	pfrmMain->UpdateUnLock
+	#if defined(__USE_WINAPI__) AndAlso Not defined(__USE_WIN32_COMPAT__)
+		'The designed form was shown while the main form was locked (LockWindowUpdate): its frame came
+		'at once, its client area stayed black until its WM_PAINT came after the work after the design.
+		'It is painted now
+		If CBool(Des <> 0) AndAlso CBool(pnlDesign.Handle <> 0) AndAlso pnlForm.Visible Then RedrawWindow pnlDesign.Handle, 0, 0, RDW_INVALIDATE Or RDW_ERASE Or RDW_ALLCHILDREN Or RDW_UPDATENOW
+	#endif
 	SetQuitThread Project, @This, False
 	If AutoSuggestions AndAlso LoadFunctionsCount = 0 Then
 		If (Project = 0) OrElse ProjectAutoSuggestions Then
