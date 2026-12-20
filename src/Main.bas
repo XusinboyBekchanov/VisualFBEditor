@@ -1016,11 +1016,20 @@ Function EnsureFolderExists(ByRef FolderName As WString) As Boolean
 	Return True
 End Function
 
-Function CopyFileToPath(ByRef SourcePath As WString, ByRef DestinationPath As WString) As Boolean
+Function CopyFileToPath(ByRef SourcePath As WString, ByRef DestinationPath As WString, ByVal Overwrite As Boolean = False) As Boolean
 	#ifdef __USE_GTK__
+		If (Not Overwrite) AndAlso FileExists(DestinationPath) Then Return False
 		Return FileCopy(SourcePath, DestinationPath) = 0
 	#else
-		Return CopyFileW(SourcePath, DestinationPath, True) <> 0
+		Return CopyFileW(SourcePath, DestinationPath, Not Overwrite) <> 0
+	#endif
+End Function
+
+Function DeleteFileFromPath(ByRef FilePath As WString) As Boolean
+	#ifdef __USE_GTK__
+		Return Kill(FilePath) = 0
+	#else
+		Return DeleteFileW(FilePath) <> 0
 	#endif
 End Function
 
@@ -9281,6 +9290,15 @@ End Function
 Sub LoadLanguageTexts
 	Dim As UString appDataSettings = GetUserDataPath("Settings/" & GetFileName(SettingsPath))
 	If appDataSettings = "" Then Exit Sub
+	'Settings imported in Options take the place of the settings at the start (#27)
+	Dim As UString importSettings = appDataSettings & ".import"
+	If FileExists(importSettings) Then
+		If CopyFileToPath(importSettings, appDataSettings, True) Then
+			DeleteFileFromPath importSettings
+		Else
+			MsgBox "Unable to import settings to: " & appDataSettings
+		End If
+	End If
 	If Not FileExists(appDataSettings) Then
 		If Not CopyFileToPath(SettingsPath, appDataSettings) Then
 			MsgBox "Unable to copy settings to: " & appDataSettings

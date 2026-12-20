@@ -304,6 +304,36 @@ pfOptions = @fOptions
 		cmdOK.SetBounds 345, 10, 90, 24
 		cmdOK.OnClick = @cmdOK_Click
 		cmdOK.Parent = @pnlCommands
+		' cmdExportSettings
+		With cmdExportSettings
+			.Name = "cmdExportSettings"
+			.Text = ML("Export Settings") & "..."
+			.Hint = ML("Save the settings to a file")
+			.Align = DockStyle.alLeft
+			.ExtraMargins.Left = 10
+			.ExtraMargins.Bottom = 10
+			.ExtraMargins.Top = 10
+			.TabIndex = 408
+			.SetBounds 10, 10, 120, 24
+			.Designer = @This
+			.OnClick = Cast(Sub(ByRef Designer As My.Sys.Object, ByRef Sender As Control), @cmdExportSettings_Click)
+			.Parent = @pnlCommands
+		End With
+		' cmdImportSettings
+		With cmdImportSettings
+			.Name = "cmdImportSettings"
+			.Text = ML("Import Settings") & "..."
+			.Hint = ML("Load the settings from a file")
+			.Align = DockStyle.alLeft
+			.ExtraMargins.Left = 10
+			.ExtraMargins.Bottom = 10
+			.ExtraMargins.Top = 10
+			.TabIndex = 409
+			.SetBounds 140, 10, 120, 24
+			.Designer = @This
+			.OnClick = Cast(Sub(ByRef Designer As My.Sys.Object, ByRef Sender As Control), @cmdImportSettings_Click)
+			.Parent = @pnlCommands
+		End With
 		' lblBlack
 		lblBlack.Name = "lblBlack"
 		lblBlack.Text = ""
@@ -5297,6 +5327,41 @@ Private Sub frmOptions.cmdHolidayFrameImage_Click(ByRef Sender As Control)
 	If Trim(txtHolidayFrameImage.Text) <> "" Then OpenFrameD.InitialDir = GetFolderName(Trim(txtHolidayFrameImage.Text))
 	If OpenFrameD.Execute Then
 		txtHolidayFrameImage.Text = OpenFrameD.FileName
+	End If
+End Sub
+
+Private Sub frmOptions.cmdExportSettings_Click(ByRef Sender As Control)
+	Dim As SaveFileDialog SaveSettingsD
+	SaveSettingsD.Caption = ML("Export Settings")
+	SaveSettingsD.Filter = ML("Settings Files") & " (*.ini)|*.ini|" & ML("All Files") & "|*.*|"
+	SaveSettingsD.FileName = GetFileName(piniSettings->File)
+	If Not SaveSettingsD.Execute Then Exit Sub
+	Dim As UString FileName = SaveSettingsD.FileName
+	If GetFileName(FileName) <> "" AndAlso InStr(GetFileName(FileName), ".") = 0 Then FileName &= ".ini"
+	If CopyFileToPath(piniSettings->File, FileName, True) Then
+		MsgBox ML("The settings were exported to") & ":" & WChr(13, 10) & FileName & WChr(13, 10) & ML("Changes not yet applied in Options are not included.")
+	Else
+		MsgBox ML("Unable to export settings to") & ":" & WChr(13, 10) & FileName
+	End If
+End Sub
+
+Private Sub frmOptions.cmdImportSettings_Click(ByRef Sender As Control)
+	Dim As OpenFileDialog OpenSettingsD
+	OpenSettingsD.Caption = ML("Import Settings")
+	OpenSettingsD.Filter = ML("Settings Files") & " (*.ini)|*.ini|" & ML("All Files") & "|*.*|"
+	If Not OpenSettingsD.Execute Then Exit Sub
+	Dim As UString FileName = OpenSettingsD.FileName
+	Dim As IniFile iniImport
+	iniImport.Load FileName
+	If iniImport.SectionExists("Options") = -1 Then
+		MsgBox ML("This file does not contain settings of the IDE") & ":" & WChr(13, 10) & FileName
+		Exit Sub
+	End If
+	'The settings are written on closing the IDE, so the file takes their place at the next start
+	If CopyFileToPath(FileName, piniSettings->File & ".import", True) Then
+		MsgBox ML("The settings will be imported when the IDE is restarted.")
+	Else
+		MsgBox ML("Unable to import settings to") & ":" & WChr(13, 10) & piniSettings->File
 	End If
 End Sub
 

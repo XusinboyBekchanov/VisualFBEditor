@@ -157,6 +157,8 @@ Common Shared As Integer oldIndex, newIndex
 		Declare Sub cmdInterfaceColor_Click(ByRef Sender As Control)
 		Declare Sub chkInterfaceColor_Click(ByRef Sender As CheckBox)
 		Declare Sub cmdHolidayFrameImage_Click(ByRef Sender As Control)
+		Declare Sub cmdExportSettings_Click(ByRef Sender As Control)
+		Declare Sub cmdImportSettings_Click(ByRef Sender As Control)
 		Declare Constructor
 		Declare Destructor
 		
@@ -209,6 +211,7 @@ Common Shared As Integer oldIndex, newIndex
 		Dim As Label lblHolidayFrameImage, lblHolidayFrameOpacity
 		Dim As TextBox txtHolidayFrameImage, txtHolidayFrameOpacity
 		Dim As CommandButton cmdHolidayFrameImage
+		Dim As CommandButton cmdExportSettings, cmdImportSettings
 	End Type
 '#End Region
 

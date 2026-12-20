@@ -458,7 +458,8 @@ Declare Function ResolvePath(ByRef Path As WString, ByRef FromFile As WString = 
 Declare Function GetSpecialPath(ByRef key As WString) As UString
 Declare Function GetFilePath(ByRef source As WString) As UString
 Declare Function EnsureFolderExists(ByRef FolderName As WString) As Boolean
-Declare Function CopyFileToPath(ByRef SourcePath As WString, ByRef DestinationPath As WString) As Boolean
+Declare Function CopyFileToPath(ByRef SourcePath As WString, ByRef DestinationPath As WString, ByVal Overwrite As Boolean = False) As Boolean
+Declare Function DeleteFileFromPath(ByRef FilePath As WString) As Boolean
 Declare Function GetUserDataPath(ByRef RelativePath As WString = "") As UString
 Declare Function GetUserDocumentsPath(ByRef RelativePath As WString = "") As UString
 Declare Function GetUserTempPath(ByRef RelativePath As WString = "") As UString
