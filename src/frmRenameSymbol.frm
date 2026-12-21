@@ -1,0 +1,1022 @@
+﻿'#########################################################
+'#  frmRenameSymbol.frm                                  #
+'#  This file is part of VisualFBEditor                  #
+'#  Authors: Xusinboy Bekchanov (bxusinboy@mail.ru)      #
+'#########################################################
+
+#include once "frmRenameSymbol.bi"
+
+Dim Shared As frmRenameSymbol fRenameSymbol
+pfRenameSymbol = @fRenameSymbol
+
+'#Region "Form"
+	Constructor frmRenameSymbol
+		With This
+			.Name = "frmRenameSymbol"
+			.Text = ML("Rename Symbol")
+			#ifdef __USE_GTK__
+				.Icon.LoadFromFile(ExePath & "/Resources/VisualFBEditor.ico")
+			#else
+				.Icon.LoadFromResourceID(1)
+			#endif
+			.MinimizeBox = False
+			.BorderStyle = FormBorderStyle.Sizable
+			.StartPosition = FormStartPosition.CenterParent
+			.DefaultButton = @cmdRename
+			.CancelButton = @cmdCancel
+			.OnShow = @_Form_Show
+			.Designer = @This
+			.SetBounds 0, 0, 760, 460
+		End With
+		' lblOld
+		With lblOld
+			.Name = "lblOld"
+			.Text = ML("Name") & ":"
+			.SetBounds 10, 13, 90, 16
+			.Parent = @This
+		End With
+		' txtOld
+		With txtOld
+			.Name = "txtOld"
+			.ReadOnly = True
+			.TabIndex = 0
+			.SetBounds 100, 10, 230, 21
+			.Parent = @This
+		End With
+		' lblNew
+		With lblNew
+			.Name = "lblNew"
+			.Text = ML("New Name") & ":"
+			.SetBounds 10, 41, 90, 16
+			.Parent = @This
+		End With
+		' txtNew
+		With txtNew
+			.Name = "txtNew"
+			.TabIndex = 1
+			.SetBounds 100, 38, 230, 21
+			.Parent = @This
+		End With
+		' lblScope
+		With lblScope
+			.Name = "lblScope"
+			.Text = ML("Scope") & ":"
+			.SetBounds 350, 13, 60, 16
+			.Parent = @This
+		End With
+		' cboScope
+		With cboScope
+			.Name = "cboScope"
+			.Style = cbDropDownList
+			.TabIndex = 2
+			.AddItem ML("Procedure")
+			.AddItem ML("Module")
+			.AddItem ML("Open Files")
+			.AddItem ML("Project")
+			.AddItem ML("Selection")
+			.SetBounds 410, 10, 200, 21
+			.OnSelected = Cast(Sub(ByRef Designer As My.Sys.Object, ByRef Sender As ComboBoxEdit, ItemIndex As Integer), @_cboScope_Selected)
+			.Designer = @This
+			.Parent = @This
+		End With
+		' chkText
+		With chkText
+			.Name = "chkText"
+			.Text = ML("Also in comments and strings")
+			.TabIndex = 3
+			.SetBounds 350, 40, 260, 18
+			.OnClick = @_chkText_Click
+			.Designer = @This
+			.Parent = @This
+		End With
+		' cmdFind
+		With cmdFind
+			.Name = "cmdFind"
+			.Text = ML("&Find")
+			.TabIndex = 4
+			.SetBounds 630, 9, 104, 24
+			.Anchor.Right = AnchorStyle.asAnchor
+			.OnClick = @_cmdFind_Click
+			.Designer = @This
+			.Parent = @This
+		End With
+		' lvResults
+		With lvResults
+			.Name = "lvResults"
+			.TabIndex = 5
+			.CheckBoxes = True
+			.FullRowSelect = True
+			.SetBounds 10, 70, 724, 270
+			.Columns.Add ML("Line Text"), , 330, cfLeft
+			.Columns.Add ML("Line"), , 50, cfRight
+			.Columns.Add ML("Column"), , 55, cfRight
+			.Columns.Add ML("File"), , 200, cfLeft
+			.Columns.Add ML("Declaration"), , 250, cfLeft
+			.Anchor.Top = AnchorStyle.asAnchor
+			.Anchor.Left = AnchorStyle.asAnchor
+			.Anchor.Right = AnchorStyle.asAnchor
+			.Anchor.Bottom = AnchorStyle.asAnchor
+			.OnItemActivate = @_lvResults_ItemActivate
+			.Designer = @This
+			.Parent = @This
+		End With
+		' lblInfo
+		With lblInfo
+			.Name = "lblInfo"
+			.Text = ""
+			.SetBounds 10, 346, 724, 40
+			.Anchor.Left = AnchorStyle.asAnchor
+			.Anchor.Right = AnchorStyle.asAnchor
+			.Anchor.Top = AnchorStyle.asNone
+			.Anchor.Bottom = AnchorStyle.asAnchor
+			.Parent = @This
+		End With
+		' tmrFind
+		With tmrFind
+			.Name = "tmrFind"
+			.Interval = 10
+			.Designer = @This
+			.OnTimer = @_tmrFind_Timer
+			.Parent = @This
+		End With
+		' cmdCheckAll
+		With cmdCheckAll
+			.Name = "cmdCheckAll"
+			.Text = ML("Check All")
+			.TabIndex = 6
+			.SetBounds 10, 392, 110, 24
+			.Anchor.Top = AnchorStyle.asNone
+			.Anchor.Bottom = AnchorStyle.asAnchor
+			.OnClick = @_cmdCheckAll_Click
+			.Designer = @This
+			.Parent = @This
+		End With
+		' cmdUncheckAll
+		With cmdUncheckAll
+			.Name = "cmdUncheckAll"
+			.Text = ML("Uncheck All")
+			.TabIndex = 7
+			.SetBounds 126, 392, 110, 24
+			.Anchor.Top = AnchorStyle.asNone
+			.Anchor.Bottom = AnchorStyle.asAnchor
+			.OnClick = @_cmdUncheckAll_Click
+			.Designer = @This
+			.Parent = @This
+		End With
+		' cmdRename
+		With cmdRename
+			.Name = "cmdRename"
+			.Text = ML("&Rename")
+			.TabIndex = 8
+			.Default = True
+			.SetBounds 520, 392, 104, 24
+			.Anchor.Top = AnchorStyle.asNone
+			.Anchor.Left = AnchorStyle.asNone
+			.Anchor.Right = AnchorStyle.asAnchor
+			.Anchor.Bottom = AnchorStyle.asAnchor
+			.OnClick = @_cmdRename_Click
+			.Designer = @This
+			.Parent = @This
+		End With
+		' cmdCancel
+		With cmdCancel
+			.Name = "cmdCancel"
+			.Text = ML("&Cancel")
+			.TabIndex = 9
+			.SetBounds 630, 392, 104, 24
+			.Anchor.Top = AnchorStyle.asNone
+			.Anchor.Left = AnchorStyle.asNone
+			.Anchor.Right = AnchorStyle.asAnchor
+			.Anchor.Bottom = AnchorStyle.asAnchor
+			.OnClick = @_cmdCancel_Click
+			.Designer = @This
+			.Parent = @This
+		End With
+	End Constructor
+
+	Private Sub frmRenameSymbol._cmdFind_Click(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
+		fRenameSymbol.FindOccurrences
+	End Sub
+
+	Private Sub frmRenameSymbol._cmdRename_Click(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
+		fRenameSymbol.RenameChecked
+	End Sub
+
+	Private Sub frmRenameSymbol._cmdCancel_Click(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
+		fRenameSymbol.ModalResult = ModalResults.Cancel
+		fRenameSymbol.CloseForm
+	End Sub
+
+	Private Sub frmRenameSymbol._cmdCheckAll_Click(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
+		fRenameSymbol.CheckAll True
+	End Sub
+
+	Private Sub frmRenameSymbol._cmdUncheckAll_Click(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
+		fRenameSymbol.CheckAll False
+	End Sub
+
+	Private Sub frmRenameSymbol._Form_Show(ByRef Designer As My.Sys.Object, ByRef Sender As Form)
+		'The search runs after the form is drawn: in a big project it takes time. The check boxes of the list can be set
+		'only when its window is made
+		With fRenameSymbol
+			.lvResults.ListItems.Clear
+			.lblInfo.Text = ML("Searching") & "..."
+			.txtNew.SelectAll
+			.txtNew.SetFocus
+			.tmrFind.Enabled = True
+		End With
+	End Sub
+
+	Private Sub frmRenameSymbol._tmrFind_Timer(ByRef Designer As My.Sys.Object, ByRef Sender As TimerComponent)
+		With fRenameSymbol
+			.tmrFind.Enabled = False
+			If Not .Visible Then Exit Sub
+			.Cursor = crWait
+			.FindOccurrences
+			.Cursor = 0
+			.txtNew.SetFocus
+		End With
+	End Sub
+
+	Private Sub frmRenameSymbol._lvResults_ItemActivate(ByRef Designer As My.Sys.Object, ByRef Sender As ListView, ByVal ItemIndex As Integer)
+		With fRenameSymbol
+			If ItemIndex < 0 OrElse ItemIndex >= .OccCount Then Exit Sub
+			Dim As TabWindow Ptr tb = GetTab(.Occs(ItemIndex).FileName)
+			'A closed file is opened
+			If tb = 0 Then tb = AddTab(.Occs(ItemIndex).FileName)
+			If tb = 0 Then Exit Sub
+			tb->SelectTab
+			tb->txtCode.SetSelection .Occs(ItemIndex).iLine, .Occs(ItemIndex).iLine, .Occs(ItemIndex).iChar, .Occs(ItemIndex).iChar + Len(.OldName)
+		End With
+	End Sub
+
+	Private Sub frmRenameSymbol._cboScope_Selected(ByRef Designer As My.Sys.Object, ByRef Sender As ComboBoxEdit, ItemIndex As Integer)
+		If fRenameSymbol.Visible Then fRenameSymbol.FindOccurrences
+	End Sub
+
+	Private Sub frmRenameSymbol._chkText_Click(ByRef Designer As My.Sys.Object, ByRef Sender As CheckBox)
+		If fRenameSymbol.Visible Then fRenameSymbol.FindOccurrences
+	End Sub
+'#End Region
+
+Private Function RenameIsIdentChar(c As Integer) As Boolean
+	Return (c >= 48 AndAlso c <= 57) OrElse (c >= 65 AndAlso c <= 90) OrElse (c >= 97 AndAlso c <= 122) OrElse c = 95
+End Function
+
+Private Function RenameIsIdentStart(c As Integer) As Boolean
+	Return (c >= 65 AndAlso c <= 90) OrElse (c >= 97 AndAlso c <= 122) OrElse c = 95
+End Function
+
+Private Function RenameIsValidName(ByRef sName As WString) As Boolean
+	If Len(sName) = 0 OrElse Not RenameIsIdentStart(sName[0]) Then Return False
+	For i As Integer = 1 To Len(sName) - 1
+		If Not RenameIsIdentChar(sName[i]) Then Return False
+	Next
+	Return sName <> "_"
+End Function
+
+'Finds the whole words sWord (case is not looked at) in a line of FreeBASIC code.
+'The depth of the block comments (/' '/) goes from line to line in iDepth.
+'Kinds: 0 - code, 1 - after "." or "->", 2 - in a comment or a string
+Private Sub RenameScanLine(ByRef sLine As WString, ByRef sWord As WString, ByRef iDepth As Integer, Positions() As Integer, Kinds() As Integer, ByRef iCount As Integer)
+	Dim As Integer n = Len(sLine), wl = Len(sWord), i, j, k, c
+	Dim As Boolean bString, bEscape, bLineComment, bStatementStart = True, bText
+	Dim As UString sWordL = LCase(sWord)
+	iCount = 0
+	Do While i < n
+		c = sLine[i]
+		If iDepth > 0 Then
+			If c = 47 AndAlso i + 1 < n AndAlso sLine[i + 1] = 39 Then iDepth += 1: i += 2: Continue Do
+			If c = 39 AndAlso i + 1 < n AndAlso sLine[i + 1] = 47 Then iDepth -= 1: i += 2: Continue Do
+		ElseIf bString Then
+			If c = 34 Then
+				If i + 1 < n AndAlso sLine[i + 1] = 34 Then i += 2: Continue Do
+				bString = False: i += 1: Continue Do
+			ElseIf bEscape AndAlso c = 92 Then
+				i += 2: Continue Do
+			End If
+		ElseIf Not bLineComment Then
+			If c = 39 Then bLineComment = True: i += 1: Continue Do
+			If c = 47 AndAlso i + 1 < n AndAlso sLine[i + 1] = 39 Then iDepth = 1: i += 2: Continue Do
+			If c = 34 Then
+				bString = True: bEscape = i > 0 AndAlso sLine[i - 1] = 33
+				bStatementStart = False: i += 1: Continue Do
+			End If
+			If c = 38 AndAlso i + 1 < n AndAlso InStr("hHoObB", WChr(sLine[i + 1])) > 0 Then
+				'&H, &O and &B numbers
+				i += 2
+				Do While i < n AndAlso RenameIsIdentChar(sLine[i]): i += 1: Loop
+				bStatementStart = False: Continue Do
+			End If
+			If c >= 48 AndAlso c <= 57 Then
+				'Numbers as 1e5, 10ul, 1.5
+				Do While i < n AndAlso (RenameIsIdentChar(sLine[i]) OrElse sLine[i] = 46): i += 1: Loop
+				bStatementStart = False: Continue Do
+			End If
+			If c = 58 Then bStatementStart = True: i += 1: Continue Do
+		End If
+		bText = CBool(iDepth > 0) OrElse bString OrElse bLineComment
+		If RenameIsIdentStart(c) Then
+			j = i
+			Do While j < n AndAlso RenameIsIdentChar(sLine[j]): j += 1: Loop
+			If (Not bText) AndAlso bStatementStart AndAlso j - i = 3 AndAlso LCase(Mid(sLine, i + 1, 3)) = "rem" Then
+				bLineComment = True: i = j: Continue Do
+			End If
+			If j - i = wl AndAlso (i = 0 OrElse Not RenameIsIdentChar(sLine[i - 1])) AndAlso LCase(Mid(sLine, i + 1, wl)) = sWordL Then
+				If iCount > UBound(Positions) Then
+					ReDim Preserve Positions(iCount * 2 + 7)
+					ReDim Preserve Kinds(iCount * 2 + 7)
+				End If
+				Positions(iCount) = i
+				If bText Then
+					Kinds(iCount) = 2
+				Else
+					k = i - 1
+					Do While k >= 0 AndAlso (sLine[k] = 32 OrElse sLine[k] = 9): k -= 1: Loop
+					If k >= 0 AndAlso (sLine[k] = 46 OrElse (sLine[k] = 62 AndAlso k > 0 AndAlso sLine[k - 1] = 45)) Then
+						Kinds(iCount) = 1
+					Else
+						Kinds(iCount) = 0
+					End If
+				End If
+				iCount += 1
+			End If
+			If Not bText Then bStatementStart = False
+			i = j: Continue Do
+		End If
+		If (Not bText) AndAlso c <> 32 AndAlso c <> 9 Then bStatementStart = False
+		i += 1
+	Loop
+End Sub
+
+Private Function RenameIsCodeFile(ByRef FileName As WString) As Boolean
+	Dim As UString sExt = LCase(Mid(FileName, InStrRev(FileName, ".") + 1))
+	Return sExt = "bas" OrElse sExt = "bi" OrElse sExt = "frm" OrElse sExt = "inc" OrElse sExt = "rpt"
+End Function
+
+Private Function RenameResolveAt(ec As EditControl Ptr, iLine As Integer, iChar As Integer, wl As Integer) As TypeElement Ptr
+	Dim As TypeElement Ptr te, teOld, teTypeOld
+	Dim As String OldTypeName
+	ec->Content.GetLeftArgTypeName(iLine, iChar + wl, te, teOld, teTypeOld, OldTypeName)
+	'The parser may give the type of something else
+	If te <> 0 AndAlso LCase(Trim(te->Name)) <> LCase(Mid(ec->Lines(iLine), iChar + 1, wl)) Then Return 0
+	Return te
+End Function
+
+'The same declaration can be in more than one list (of the file, of the project and of the included files)
+Private Function RenameIsTypeName(te As TypeElement Ptr) As Boolean
+	Select Case te->ElementType
+	Case E_Type, E_Class, E_Union, E_Constructor, E_Destructor: Return True
+	End Select
+	Return False
+End Function
+
+'A name after "As" is the name of a type, not of a field of the type around it
+Private Function RenameAfterAs(ByRef sLine As WString, iChar As Integer) As Boolean
+	Dim As Integer i = iChar - 1
+	While i >= 0 AndAlso (sLine[i] = 32 OrElse sLine[i] = 9)
+		i -= 1
+	Wend
+	If i < 1 OrElse (sLine[i] <> 83 AndAlso sLine[i] <> 115) OrElse (sLine[i - 1] <> 65 AndAlso sLine[i - 1] <> 97) Then Return False
+	Return i < 2 OrElse Not RenameIsIdentChar(sLine[i - 2])
+End Function
+
+Private Function RenameSameDeclaration(te1 As TypeElement Ptr, te2 As TypeElement Ptr) As Boolean
+	If te1 = 0 OrElse te2 = 0 Then Return False
+	If te1 = te2 Then Return True
+	'The parser gives the constructor for the name of a type in some places: the constructors, the destructor and the type are one name
+	If RenameIsTypeName(te1) AndAlso RenameIsTypeName(te2) AndAlso (CBool(te1->ElementType = E_Constructor) OrElse CBool(te1->ElementType = E_Destructor) OrElse CBool(te2->ElementType = E_Constructor) OrElse CBool(te2->ElementType = E_Destructor)) Then
+		Return LCase(Trim(te1->Name)) = LCase(Trim(te2->Name))
+	End If
+	Return CBool(LCase(Trim(te1->Name)) = LCase(Trim(te2->Name))) AndAlso CBool(te1->StartLine = te2->StartLine) AndAlso EqualPaths(te1->FileName, te2->FileName)
+End Function
+
+'The closed files: the IDE keeps their declarations in the global lists, with their files and lines
+Private Sub RenameFindInList(pList As WStringOrStringList Ptr, ByRef sName As WString, ByRef FileName As WString, iLine As Integer, teTarget As TypeElement Ptr, ByRef teAt As TypeElement Ptr, ByRef teAny As TypeElement Ptr)
+	If pList = 0 Then Exit Sub
+	Dim As Integer Idx = pList->IndexOf(sName)
+	If Idx < 0 Then Exit Sub
+	For i As Integer = Idx To pList->Count - 1
+		If LCase(pList->Item(i)) <> LCase(sName) Then Exit For
+		Dim As TypeElement Ptr te = pList->Object(i)
+		If te = 0 Then Continue For
+		If te->StartLine = iLine AndAlso EqualPaths(te->FileName, FileName) Then teAt = te: Exit Sub
+		If teAny = 0 OrElse RenameSameDeclaration(te, teTarget) Then teAny = te
+	Next
+End Sub
+
+'The declaration at this place, or the global declaration of the name (the one of teTarget, if it is one of them)
+'The lists of the project (as the parser looks: first them, then the ones of all files)
+Private Function RenameResolveClosed(ByRef sName As WString, ByRef FileName As WString, iLine As Integer, teTarget As TypeElement Ptr, pProject As GlobalTypeElements Ptr) As TypeElement Ptr
+	Dim As TypeElement Ptr teAt, teAny
+	Dim As WStringOrStringList Ptr Lists(11) = {pGlobalArgs, pGlobalFunctions, pGlobalTypes, pGlobalEnums, pGlobalDefines, pGlobalNamespaces}
+	If pProject <> 0 Then
+		Lists(6) = @pProject->Args: Lists(7) = @pProject->Functions: Lists(8) = @pProject->Types
+		Lists(9) = @pProject->Enums: Lists(10) = @pProject->Defines: Lists(11) = @pProject->Namespaces
+	End If
+	For k As Integer = 0 To 11
+		RenameFindInList Lists(k), sName, FileName, iLine, teTarget, teAt, teAny
+		If teAt <> 0 Then Return teAt
+	Next
+	Return teAny
+End Function
+
+'The first line of a procedure (with its body)
+Private Function RenameIsProcHeader(ByRef sTrim As WString) As Boolean
+	Dim As UString s = sTrim, sRest
+	If StartsWith(s, "private ") Then
+		s = LTrim(Mid(s, 9))
+	ElseIf StartsWith(s, "public ") Then
+		s = LTrim(Mid(s, 8))
+	End If
+	Dim As String Keywords(5) = {"sub ", "function ", "property ", "operator ", "constructor ", "destructor "}
+	For k As Integer = 0 To 5
+		If StartsWith(s, Keywords(k)) Then
+			sRest = LTrim(Mid(s, Len(Keywords(k)) + 1))
+			'"Function = Value" is the result of the function
+			Return Not StartsWith(sRest, "=")
+		End If
+	Next
+	Return False
+End Function
+
+Private Function RenameIsProcEnd(ByRef sTrim As WString) As Boolean
+	Return StartsWith(sTrim, "end sub") OrElse StartsWith(sTrim, "end function") OrElse StartsWith(sTrim, "end property") OrElse StartsWith(sTrim, "end operator") OrElse StartsWith(sTrim, "end constructor") OrElse StartsWith(sTrim, "end destructor")
+End Function
+
+'A declaration of the name in a procedure: Dim, Static, Var, ReDim, Const, or a parameter in the first line
+Private Function RenameLocalDeclPos(ByRef sLine As WString, ByRef sWordL As WString, bHeader As Boolean) As Integer
+	Dim As UString sL = LCase(sLine), sTrim = LTrim(LCase(sLine), Any !"\t ")
+	Dim As Integer iStart, iPos, k, wl = Len(sWordL)
+	If bHeader Then
+		iStart = InStr(sL, "(")
+		If iStart = 0 Then Return 0
+	ElseIf StartsWith(sTrim, "dim ") OrElse StartsWith(sTrim, "static ") OrElse StartsWith(sTrim, "var ") OrElse StartsWith(sTrim, "redim ") OrElse StartsWith(sTrim, "const ") Then
+		iStart = 1
+	Else
+		Return 0
+	End If
+	iPos = InStr(iStart, sL, sWordL)
+	Do While iPos > 0
+		If (CBool(iPos = 1) OrElse Not RenameIsIdentChar(sL[iPos - 2])) AndAlso (CBool(iPos + wl > Len(sL)) OrElse Not RenameIsIdentChar(sL[iPos + wl - 1])) AndAlso Not RenameAfterAs(sLine, iPos - 1) Then
+			k = iPos - 2
+			Do While k >= 0 AndAlso (sL[k] = 32 OrElse sL[k] = 9): k -= 1: Loop
+			If bHeader Then
+				'A parameter: after "(", "," or ByRef, ByVal, Const
+				If CBool(k >= 0) AndAlso (CBool(sL[k] = 40) OrElse CBool(sL[k] = 44) OrElse EndsWith(Left(sL, k + 1), "byref") OrElse EndsWith(Left(sL, k + 1), "byval") OrElse EndsWith(Left(sL, k + 1), "const")) Then Return iPos
+			ElseIf k < 0 OrElse (sL[k] <> 46 AndAlso sL[k] <> 62) Then
+				'Not a member and not in a value
+				Dim As Integer iEq = InStr(sL, "=")
+				If iEq = 0 OrElse iEq > iPos Then Return iPos
+			End If
+		End If
+		iPos = InStr(iPos + wl, sL, sWordL)
+	Loop
+	Return 0
+End Function
+
+Private Function RenameDeclaresLocal(ByRef sLine As WString, ByRef sWordL As WString, bHeader As Boolean) As Boolean
+	Return RenameLocalDeclPos(sLine, sWordL, bHeader) > 0
+End Function
+
+'The name of a type after "As" from iFrom (1-based): "As TPoint", "As TPoint Ptr", "As NS.TPoint"
+Private Function RenameTypeAfterAs(ByRef sL As WString, iFrom As Integer) As UString
+	Dim As Integer i = iFrom - 1, n = Len(sL), j
+	Do While i < n AndAlso (sL[i] = 32 OrElse sL[i] = 9): i += 1: Loop
+	If i + 2 > n OrElse LCase(Mid(sL, i + 1, 2)) <> "as" Then Return ""
+	i += 2
+	If i < n AndAlso RenameIsIdentChar(sL[i]) Then Return ""
+	Do While i < n AndAlso (sL[i] = 32 OrElse sL[i] = 9): i += 1: Loop
+	j = i
+	Do While j < n AndAlso (RenameIsIdentChar(sL[j]) OrElse sL[j] = 46): j += 1: Loop
+	Return Mid(sL, i + 1, j - i)
+End Function
+
+'The type of a local name: "Dim p As TPoint", "Dim As TPoint p", "ByRef p As TPoint" in the first line of the procedure
+Private Function RenameLocalType(ByRef sLine As WString, ByRef sWordL As WString, bHeader As Boolean) As UString
+	Dim As Integer iPos = RenameLocalDeclPos(sLine, sWordL, bHeader), iAs
+	If iPos = 0 Then Return ""
+	Dim As UString sL = LCase(sLine), sType = RenameTypeAfterAs(sL, iPos + Len(sWordL))
+	If sType = "" AndAlso Not bHeader Then
+		'"Dim As TPoint a, b": the type is before the names
+		iAs = InStr(sL, " as ")
+		If iAs > 0 AndAlso iAs < iPos Then sType = RenameTypeAfterAs(sL, iAs + 1)
+	End If
+	Return sType
+End Function
+
+'The name of the type from the first line of a type: "Type TPoint", "Private Type TPoint Extends Object"
+Private Function RenameTypeHeaderName(ByRef sTrim As WString) As UString
+	Dim As UString s = sTrim
+	If StartsWith(s, "private ") Then
+		s = LTrim(Mid(s, 9))
+	ElseIf StartsWith(s, "public ") Then
+		s = LTrim(Mid(s, 8))
+	End If
+	Dim As Integer i = InStr(s, " ")
+	If i = 0 Then Return ""
+	s = LTrim(Mid(s, i + 1), Any !"\t ")
+	i = 0
+	Do While i < Len(s) AndAlso RenameIsIdentChar(s[i]): i += 1: Loop
+	Return Left(s, i)
+End Function
+
+'The type of the procedure in its first line: "Sub TPoint.Move(...)", "Constructor TPoint"
+Private Function RenameProcOwner(ByRef sLine As WString) As UString
+	Dim As UString s = LTrim(LCase(sLine), Any !"\t ")
+	If StartsWith(s, "private ") Then
+		s = LTrim(Mid(s, 9))
+	ElseIf StartsWith(s, "public ") Then
+		s = LTrim(Mid(s, 8))
+	End If
+	Dim As Boolean bConstructor = StartsWith(s, "constructor ") OrElse StartsWith(s, "destructor ")
+	Dim As Integer i = InStr(s, " ")
+	If i = 0 Then Return ""
+	s = LTrim(Mid(s, i + 1), Any !"\t ")
+	i = InStr(s, "(")
+	If i > 0 Then s = Left(s, i - 1)
+	i = InStr(s, " ")
+	If i > 0 Then s = Left(s, i - 1)
+	If bConstructor Then Return s
+	i = InStrRev(s, ".")
+	If i = 0 Then Return ""
+	Return Left(s, i - 1)
+End Function
+
+'The name before "." or "->" of the member at iChar (0-based), when it is one simple name
+Private Function RenameLeftName(ByRef sLine As WString, iChar As Integer) As UString
+	Dim As Integer k = iChar - 1, e
+	Do While k >= 0 AndAlso (sLine[k] = 32 OrElse sLine[k] = 9): k -= 1: Loop
+	If k >= 0 AndAlso sLine[k] = 46 Then
+		k -= 1
+	ElseIf k >= 1 AndAlso sLine[k] = 62 AndAlso sLine[k - 1] = 45 Then
+		k -= 2
+	Else
+		Return ""
+	End If
+	Do While k >= 0 AndAlso (sLine[k] = 32 OrElse sLine[k] = 9): k -= 1: Loop
+	e = k
+	Do While k >= 0 AndAlso RenameIsIdentChar(sLine[k]): k -= 1: Loop
+	If e = k Then Return "" 'With, a call, an element of an array
+	Dim As Integer iStart = k + 1
+	Do While k >= 0 AndAlso (sLine[k] = 32 OrElse sLine[k] = 9): k -= 1: Loop
+	If k >= 0 AndAlso (sLine[k] = 46 OrElse sLine[k] = 62) Then Return "" 'a.b.c
+	Return LCase(Mid(sLine, iStart + 1, e - iStart + 1))
+End Function
+
+'The member of a type in the lists: the one at iLine of FileName, or (iLine < 0) the first one
+Private Function RenameFindMember(ByRef sType As WString, ByRef sName As WString, ByRef FileName As WString, iLine As Integer, pProject As GlobalTypeElements Ptr) As TypeElement Ptr
+	Dim As WStringOrStringList Ptr Lists(1) = {pGlobalTypes}
+	If pProject <> 0 Then Lists(1) = @pProject->Types
+	For k As Integer = 0 To 1
+		If Lists(k) = 0 Then Continue For
+		Dim As Integer Idx = Lists(k)->IndexOf(sType)
+		If Idx < 0 Then Continue For
+		For i As Integer = Idx To Lists(k)->Count - 1
+			If LCase(Lists(k)->Item(i)) <> LCase(sType) Then Exit For
+			Dim As TypeElement Ptr teType = Lists(k)->Object(i)
+			If teType = 0 Then Continue For
+			For j As Integer = 0 To teType->Elements.Count - 1
+				If LCase(teType->Elements.Item(j)) <> LCase(sName) Then Continue For
+				Dim As TypeElement Ptr te = teType->Elements.Object(j)
+				If te = 0 Then Continue For
+				If iLine < 0 OrElse (te->StartLine = iLine AndAlso EqualPaths(te->FileName, FileName)) Then Return te
+			Next
+		Next
+	Next
+	Return 0
+End Function
+
+Function frmRenameSymbol.ScanEditor(ec As EditControl Ptr, ByRef FileName As WString, ByRef sWord As WString, bRecord As Boolean, bIncludeText As Boolean, Line1 As Integer, Char1 As Integer, Line2 As Integer, Char2 As Integer) As Integer
+	Dim As Integer Positions(Any), Kinds(Any), iDepth, iCount, iFound, wl = Len(sWord), nLines, iTypeDepth, iTypeAdd, iProcStart = -1
+	Dim As UString sLine, sTrim, sWordL = LCase(sWord), sTypeName
+	Dim As Boolean bParsed
+	'Without an editor: the lines of a closed file in FileLines
+	If ec <> 0 Then nLines = ec->LinesCount Else nLines = UBound(FileLines) + 1
+	If bRecord AndAlso CBool(teTarget <> 0) AndAlso CBool(ec <> 0) Then
+		Dim As TabWindow Ptr tb = GetTab(FileName)
+		bParsed = CBool(tb <> 0) AndAlso CBool(@tb->txtCode = ec)
+	End If
+	For i As Integer = 0 To Min(Line2, nLines - 1)
+		If ec <> 0 Then sLine = ec->Lines(i) Else sLine = FileLines(i)
+		RenameScanLine sLine, sWord, iDepth, Positions(), Kinds(), iCount
+		If ec = 0 Then
+			'The bodies of types and procedures in a closed file, by its text
+			iTypeDepth += iTypeAdd: iTypeAdd = 0
+			sTrim = LCase(Trim(sLine, Any !"\t "))
+			If StartsWith(sTrim, "end type") OrElse StartsWith(sTrim, "end union") OrElse StartsWith(sTrim, "end class") Then
+				If iTypeDepth > 0 Then iTypeDepth -= 1
+			ElseIf (StartsWith(sTrim, "type ") OrElse StartsWith(sTrim, "union") OrElse StartsWith(sTrim, "class ") OrElse StartsWith(sTrim, "private type ") OrElse StartsWith(sTrim, "public type ")) AndAlso InStr(sTrim, " as ") = 0 Then
+				iTypeAdd = 1 'The name of the type is not in its body: the body starts at the next line
+				If iTypeDepth = 0 Then sTypeName = RenameTypeHeaderName(sTrim)
+			ElseIf RenameIsProcEnd(sTrim) Then
+				iProcStart = -1
+			ElseIf iTypeDepth = 0 AndAlso RenameIsProcHeader(sTrim) Then
+				iProcStart = i
+			End If
+		End If
+		If i < Line1 Then Continue For
+		For k As Integer = 0 To iCount - 1
+			If i = Line1 AndAlso Positions(k) < Char1 Then Continue For
+			If i = Line2 AndAlso Positions(k) + wl > Char2 Then Continue For
+			If Kinds(k) = 2 AndAlso Not bIncludeText Then Continue For
+			iFound += 1
+			If bRecord Then
+				If OccCount > UBound(Occs) Then ReDim Preserve Occs(OccCount * 2 + 15)
+				Occs(OccCount).FileName = FileName
+				Occs(OccCount).iLine = i
+				Occs(OccCount).iChar = Positions(k)
+				Occs(OccCount).Kind = Kinds(k)
+				OccCount += 1
+				lvResults.ListItems.Add Trim(sLine, Any !"\t ")
+				With *lvResults.ListItems.Item(lvResults.ListItems.Count - 1)
+					.Text(1) = WStr(i + 1)
+					.Text(2) = WStr(Positions(k) + 1)
+					.Text(3) = FileName
+					'The declaration of the name at this place, as Define finds it: only in the open files, their code is parsed
+					Dim As TypeElement Ptr teAt
+					Dim As Boolean bLocal
+					If bParsed AndAlso Kinds(k) <> 2 Then teAt = RenameResolveAt(ec, i, Positions(k), wl)
+					'A closed file: a local name of its procedure, or a declaration from the global lists
+					If CBool(ec = 0) AndAlso CBool(teTarget <> 0) AndAlso CBool(Kinds(k) = 0) AndAlso CBool(iTypeDepth = 0) AndAlso CBool(iTypeAdd = 0 OrElse Positions(k) > InStr(LCase(sLine), "type ")) Then
+						'A parameter in a declaration of a procedure
+						If (StartsWith(sTrim, "declare ") OrElse StartsWith(sTrim, "private declare ") OrElse StartsWith(sTrim, "public declare ")) AndAlso RenameDeclaresLocal(sLine, sWordL, True) Then
+							bLocal = True
+						ElseIf iProcStart >= 0 Then
+							For j As Integer = iProcStart To i
+								If RenameDeclaresLocal(FileLines(j), sWordL, j = iProcStart) Then bLocal = True: Exit For
+							Next
+						End If
+						If Not bLocal Then teAt = RenameResolveClosed(sWord, FileName, i, teTarget, tbStart->txtCode.Content.Globals)
+					ElseIf CBool(ec = 0) AndAlso CBool(teTarget <> 0) AndAlso CBool(Kinds(k) = 0) AndAlso CBool(iTypeDepth > 0) AndAlso sTypeName <> "" Then
+						'A field in the body of a type: its declaration in the type
+						teAt = RenameFindMember(sTypeName, sWord, FileName, i, tbStart->txtCode.Content.Globals)
+					ElseIf CBool(ec = 0) AndAlso CBool(teTarget <> 0) AndAlso CBool(Kinds(k) = 1) Then
+						'"x.Member", "x->Member", "This.Member": the type of x
+						Dim As UString sLeft = RenameLeftName(sLine, Positions(k)), sType
+						If sLeft = "this" Then
+							If iProcStart >= 0 Then sType = RenameProcOwner(FileLines(iProcStart))
+						ElseIf sLeft <> "" Then
+							If iProcStart >= 0 Then
+								For j As Integer = iProcStart To i
+									sType = RenameLocalType(FileLines(j), sLeft, j = iProcStart)
+									If sType <> "" Then Exit For
+								Next
+							End If
+							If sType = "" Then
+								Dim As TypeElement Ptr teLeft = RenameResolveClosed(sLeft, FileName, -1, 0, tbStart->txtCode.Content.Globals)
+								If teLeft <> 0 Then
+									sType = Trim(teLeft->TypeName)
+									If InStr(sType, " ") > 0 Then sType = Mid(sType, 1, InStr(sType, " ") - 1)
+								End If
+							End If
+						End If
+						If sType <> "" Then teAt = RenameFindMember(sType, sWord, FileName, -1, tbStart->txtCode.Content.Globals)
+					End If
+					If bLocal Then
+						AnalyzedCount += 1
+						.Checked = False
+						.Text(4) = ML("Local name") & " (" & GetFileName(FileName) & ", " & WStr(IIf(iProcStart >= 0, iProcStart, i) + 1) & ")"
+					ElseIf teAt <> 0 Then
+						AnalyzedCount += 1
+						.Checked = RenameSameDeclaration(teAt, teTarget)
+						.Text(4) = teAt->DisplayName & IIf(teAt->FileName <> "", " (" & GetFileName(teAt->FileName) & ", " & WStr(teAt->StartLine + 1) & ")", "")
+					Else
+						If Kinds(k) <> 2 Then NameOnlyCount += 1
+						'A name after "." or "->" is a member of some type: it is renamed only when the name itself is a member
+						.Checked = Kinds(k) <> 1 OrElse bMember
+						'A field declared in the body of a type is not the name outside of it
+						If .Checked AndAlso CBool(Kinds(k) = 0) AndAlso Not bMember AndAlso Not RenameAfterAs(sLine, Positions(k)) Then
+							Dim As EditControlLine Ptr ECLine
+							If ec <> 0 Then
+								ECLine = ec->Content.Lines.Item(i)
+							ElseIf iTypeDepth > 0 Then
+								.Checked = False
+							End If
+							If CBool(ECLine <> 0) AndAlso CBool(ECLine->InConstruction <> 0) Then
+								Select Case ECLine->InConstruction->ElementType
+								Case E_Type, E_Class, E_Union: .Checked = False
+								End Select
+							End If
+						End If
+						.Text(4) = IIf(Kinds(k) = 2, "", "?")
+					End If
+				End With
+			End If
+		Next
+	Next
+	Return iFound
+End Function
+
+Function frmRenameSymbol.ScanProjectNode(tn As TreeNode Ptr, ByRef sWord As WString, bRecord As Boolean, bIncludeText As Boolean) As Integer
+	Dim As Integer iFound
+	If tn = 0 Then Return 0
+	For i As Integer = 0 To tn->Nodes.Count - 1
+		If tn->Nodes.Item(i)->ImageKey = "Opened" Then
+			iFound += ScanProjectNode(tn->Nodes.Item(i), sWord, bRecord, bIncludeText)
+		ElseIf tn->Nodes.Item(i)->Tag <> 0 Then
+			Dim As ExplorerElement Ptr ee = tn->Nodes.Item(i)->Tag
+			If ee->FileName = 0 OrElse Not RenameIsCodeFile(*ee->FileName) Then Continue For
+			Dim As TabWindow Ptr tb = GetTab(*ee->FileName)
+			If tb <> 0 Then
+				iFound += ScanEditor(@tb->txtCode, tb->FileName, sWord, bRecord, bIncludeText, 0, 0, tb->txtCode.LinesCount - 1, &h7FFFFFFF)
+			Else
+				'Only the text: loading into an editor takes much time in a big project
+				Dim As WString Ptr pText = LoadFromFile(*ee->FileName)
+				If pText = 0 Then Continue For
+				Split(Replace(Replace(*pText, WChr(13, 10), WChr(10)), WChr(13), WChr(10)), WChr(10), FileLines())
+				_Deallocate(pText)
+				iFound += ScanEditor(0, *ee->FileName, sWord, bRecord, bIncludeText, 0, 0, UBound(FileLines), &h7FFFFFFF)
+				Erase FileLines
+			End If
+		End If
+	Next
+	Return iFound
+End Function
+
+'Counts (and with bRecord adds to the list) the places of sWord in the scope
+Function frmRenameSymbol.ScanScope(ByRef sWord As WString, bRecord As Boolean, bIncludeText As Boolean) As Integer
+	Dim As Integer iFound
+	Dim As Boolean bOpenFiles
+	Select Case cboScope.ItemIndex
+	Case 0
+		iFound = ScanEditor(@tbStart->txtCode, tbStart->FileName, sWord, bRecord, bIncludeText, ProcStartLine, 0, ProcEndLine, &h7FFFFFFF)
+	Case 1
+		iFound = ScanEditor(@tbStart->txtCode, tbStart->FileName, sWord, bRecord, bIncludeText, 0, 0, tbStart->txtCode.LinesCount - 1, &h7FFFFFFF)
+	Case 4
+		If SelStartLine <> SelEndLine OrElse SelStartChar <> SelEndChar Then
+			iFound = ScanEditor(@tbStart->txtCode, tbStart->FileName, sWord, bRecord, bIncludeText, SelStartLine, SelStartChar, SelEndLine, SelEndChar)
+		End If
+	Case 3
+		Dim As ExplorerElement Ptr ee
+		If MainNode <> 0 Then ee = MainNode->Tag
+		If CBool(ee <> 0) AndAlso CBool(ee->FileName <> 0) AndAlso EndsWith(LCase(*ee->FileName), ".vfp") Then
+			iFound = ScanProjectNode(MainNode, sWord, bRecord, bIncludeText)
+		Else
+			'No project: the open files
+			bOpenFiles = True
+		End If
+	Case Else
+		bOpenFiles = True
+	End Select
+	If bOpenFiles Then
+		Dim As TabWindow Ptr tb
+		For j As Integer = 0 To TabPanels.Count - 1
+			Var ptabCode = @Cast(TabPanel Ptr, TabPanels.Item(j))->tabCode
+			For i As Integer = 0 To ptabCode->TabCount - 1
+				tb = Cast(TabWindow Ptr, ptabCode->Tabs[i])
+				If tb <> tbStart AndAlso Not RenameIsCodeFile(tb->FileName) Then Continue For
+				iFound += ScanEditor(@tb->txtCode, tb->FileName, sWord, bRecord, bIncludeText, 0, 0, tb->txtCode.LinesCount - 1, &h7FFFFFFF)
+			Next
+		Next
+	End If
+	Return iFound
+End Function
+
+Private Function RenameFindIn(pList As WStringOrStringList Ptr, ByRef sNameL As WString, bMembers As Boolean) As TypeElement Ptr
+	Dim As TypeElement Ptr te
+	If pList = 0 Then Return 0
+	For i As Integer = 0 To pList->Count - 1
+		te = pList->Object(i)
+		If te = 0 Then Continue For
+		If LCase(Trim(te->Name)) <> sNameL AndAlso LCase(Trim(pList->Item(i))) <> sNameL Then Continue For
+		'Methods and fields of the types are not in the way of a name outside of them
+		If (Not bMembers) AndAlso te->OwnerTypeName <> "" Then Continue For
+		Return te
+	Next
+	Return 0
+End Function
+
+'The local declaration of the name at the line of the cursor: in the blocks around the line and in its procedure
+Function frmRenameSymbol.FindLocal(ByRef sNameL As WString) As TypeElement Ptr
+	Dim As TypeElement Ptr te
+	Dim As EditControlLine Ptr ECLine = tbStart->txtCode.Content.Lines.Item(SelEndLine)
+	If ECLine <> 0 Then
+		Dim As ConstructionBlock Ptr cb = ECLine->InConstructionBlock
+		Do While cb <> 0
+			Select Case cb->ConstructionIndex
+			Case C_Type, C_Union, C_Class, C_Enum: Exit Do
+			End Select
+			te = RenameFindIn(@cb->Elements, sNameL, True)
+			If te <> 0 Then Return te
+			cb = cb->InConstructionBlock
+		Loop
+	End If
+	If teProcedure <> 0 Then Return RenameFindIn(@teProcedure->Elements, sNameL, True)
+	Return 0
+End Function
+
+'Gives the reasons why the new name may not be good; bError: it cannot be used at all
+Function frmRenameSymbol.CheckNewName(ByRef sNew As WString, ByRef bError As Boolean) As UString
+	Dim As UString sResult, sNewL = LCase(sNew)
+	bError = False
+	If sNew = "" Then Return ""
+	If Not RenameIsValidName(sNew) Then
+		bError = True
+		Return ML("The new name is not a valid name") & ": " & sNew
+	End If
+	If sNewL = LCase(OldName) Then Return ""
+	If (pkeywords1 <> 0 AndAlso pkeywords1->Contains(sNew)) OrElse (pkeywords2 <> 0 AndAlso pkeywords2->Contains(sNew)) Then
+		sResult = ML("The new name is a keyword") & ". "
+	End If
+	Dim As TypeElement Ptr te
+	te = FindLocal(sNewL)
+	If te = 0 Then
+		With tbStart->txtCode.Content
+			te = RenameFindIn(@.Functions, sNewL, bMember)
+			If te = 0 Then te = RenameFindIn(@.Types, sNewL, bMember)
+			If te = 0 Then te = RenameFindIn(@.Enums, sNewL, bMember)
+			If te = 0 Then te = RenameFindIn(@.Args, sNewL, bMember)
+			If te = 0 Then te = RenameFindIn(@.Defines, sNewL, bMember)
+			If te = 0 Then te = RenameFindIn(@.LineLabels, sNewL, bMember)
+		End With
+	End If
+	If te = 0 Then te = RenameFindIn(pGlobalFunctions, sNewL, bMember)
+	If te = 0 Then te = RenameFindIn(pGlobalTypes, sNewL, bMember)
+	If te = 0 Then te = RenameFindIn(pGlobalEnums, sNewL, bMember)
+	If te = 0 Then te = RenameFindIn(pGlobalArgs, sNewL, bMember)
+	If te = 0 Then te = RenameFindIn(pGlobalDefines, sNewL, bMember)
+	If te = 0 Then te = RenameFindIn(pGlobalNamespaces, sNewL, bMember)
+	If te = 0 Then te = RenameFindIn(pComps, sNewL, bMember)
+	If te <> 0 Then
+		sResult &= ML("The new name is declared already") & ": " & te->DisplayName
+		If te->FileName <> "" Then sResult &= " (" & GetFileName(te->FileName) & ", " & ML("Line") & " " & WStr(te->StartLine + 1) & ")"
+		sResult &= ". "
+	End If
+	Dim As Integer iUsed = ScanScope(sNew, False, False)
+	If iUsed > 0 Then sResult &= ML("The new name is used in the scope already") & ": " & WStr(iUsed) & ". "
+	Return sResult
+End Function
+
+Sub frmRenameSymbol.FindOccurrences
+	If tbStart = 0 Then Exit Sub
+	lvResults.ListItems.Clear
+	OccCount = 0
+	AnalyzedCount = 0
+	NameOnlyCount = 0
+	ReDim Occs(15)
+	Dim As Integer iFound = ScanScope(OldName, True, chkText.Checked)
+	Dim As Integer iFiles
+	For k As Integer = 0 To OccCount - 1
+		If k = 0 OrElse Occs(k).FileName <> Occs(k - 1).FileName Then iFiles += 1
+	Next
+	Dim As UString sInfo = ML("Found") & ": " & WStr(iFound) & ", " & ML("files") & ": " & WStr(iFiles) & "."
+	If teTarget <> 0 Then
+		sInfo &= " " & ML("Declaration") & ": " & teTarget->DisplayName & "."
+		If NameOnlyCount > 0 Then sInfo &= " " & ML("Places checked only by name (closed files or not analyzed)") & ": " & WStr(NameOnlyCount) & "."
+	ElseIf Not bMember Then
+		sInfo &= " " & ML("The places after ""."" or ""->"" are not checked: they are members of types") & "."
+	End If
+	Dim As Boolean bError
+	Dim As UString sCheck = CheckNewName(Trim(txtNew.Text), bError)
+	If sCheck <> "" Then sInfo &= WChr(13, 10) & sCheck
+	lblInfo.Text = sInfo
+End Sub
+
+Sub frmRenameSymbol.CheckAll(Value As Boolean)
+	For i As Integer = 0 To lvResults.ListItems.Count - 1
+		lvResults.ListItems.Item(i)->Checked = Value
+	Next
+End Sub
+
+Sub frmRenameSymbol.RenameChecked
+	Dim As UString sNew = Trim(txtNew.Text)
+	If sNew = "" OrElse sNew = OldName Then
+		txtNew.SetFocus
+		Exit Sub
+	End If
+	Dim As Boolean bError
+	Dim As UString sCheck = CheckNewName(sNew, bError)
+	If bError Then
+		MsgBox sCheck, ML("Rename Symbol"), mtWarning
+		txtNew.SetFocus
+		Exit Sub
+	End If
+	Dim As Integer iChecked
+	For k As Integer = 0 To Min(OccCount, lvResults.ListItems.Count) - 1
+		If lvResults.ListItems.Item(k)->Checked Then iChecked += 1
+	Next
+	If iChecked = 0 Then
+		MsgBox ML("No places are checked"), ML("Rename Symbol"), mtInfo
+		Exit Sub
+	End If
+	If sCheck <> "" Then
+		If MsgBox(sCheck & WChr(13, 10) & WChr(13, 10) & ML("Rename anyway?"), ML("Rename Symbol"), mtWarning, btYesNo) <> mrYes Then Exit Sub
+	End If
+	Dim As Boolean bChecked(OccCount - 1)
+	For k As Integer = 0 To OccCount - 1
+		bChecked(k) = k < lvResults.ListItems.Count AndAlso lvResults.ListItems.Item(k)->Checked
+	Next
+	Dim As Integer iRenamed, iSkipped, iFiles, kEnd, wl = Len(OldName)
+	Dim As TabWindow Ptr tb
+	Dim As UString sLine
+	Dim As Integer k = 0
+	Do While k < OccCount
+		'The places of one file come one after another
+		kEnd = k
+		Do While kEnd + 1 < OccCount AndAlso Occs(kEnd + 1).FileName = Occs(k).FileName: kEnd += 1: Loop
+		Dim As Boolean bAny
+		For m As Integer = k To kEnd
+			If bChecked(m) Then bAny = True: Exit For
+		Next
+		If bAny Then
+			tb = GetTab(Occs(k).FileName)
+			If tb = 0 Then tb = AddTab(Occs(k).FileName, , , True)
+			If tb = 0 Then
+				For m As Integer = k To kEnd
+					If bChecked(m) Then iSkipped += 1
+				Next
+			Else
+				tb->txtCode.Changing "Rename"
+				'From the end, so that the places before do not move
+				For m As Integer = kEnd To k Step -1
+					If Not bChecked(m) Then Continue For
+					If Occs(m).iLine >= tb->txtCode.LinesCount Then iSkipped += 1: Continue For
+					sLine = tb->txtCode.Lines(Occs(m).iLine)
+					If LCase(Mid(sLine, Occs(m).iChar + 1, wl)) <> LCase(OldName) Then iSkipped += 1: Continue For
+					tb->txtCode.ReplaceLine Occs(m).iLine, ..Left(sLine, Occs(m).iChar) & sNew & Mid(sLine, Occs(m).iChar + wl + 1)
+					iRenamed += 1
+				Next
+				tb->txtCode.Changed "Rename"
+				tb->FormDesign
+				tb->txtCode.PaintControl True
+				iFiles += 1
+			End If
+		End If
+		k = kEnd + 1
+	Loop
+	ModalResult = ModalResults.OK
+	CloseForm
+	Dim As UString sMessage = ML("Renamed") & ": " & OldName & " -> " & sNew & ", " & WStr(iRenamed) & " " & ML("places") & ", " & WStr(iFiles) & " " & ML("files")
+	If iSkipped > 0 Then sMessage &= ", " & ML("skipped") & ": " & WStr(iSkipped)
+	ShowMessages sMessage
+	If iFiles > 1 Then MsgBox sMessage & "." & WChr(13, 10) & ML("The changed files are not saved yet"), ML("Rename Symbol"), mtInfo
+End Sub
+
+'Takes the name under the cursor (or the selected name) of the tab
+Function frmRenameSymbol.Start(tb As TabWindow Ptr) As Boolean
+	If tb = 0 Then Return False
+	tbStart = tb
+	Dim As Integer iStartChar, iEndChar
+	tb->txtCode.GetSelection SelStartLine, SelEndLine, SelStartChar, SelEndChar
+	OldName = tb->txtCode.GetWordAt(SelEndLine, SelEndChar, , , iStartChar, iEndChar)
+	If SelStartLine = SelEndLine AndAlso SelStartChar <> SelEndChar Then
+		'The selected name
+		Dim As UString sSel = Mid(tb->txtCode.Lines(SelStartLine), SelStartChar + 1, SelEndChar - SelStartChar)
+		If RenameIsValidName(sSel) Then OldName = sSel: iStartChar = SelStartChar
+	End If
+	If Not RenameIsValidName(OldName) Then
+		MsgBox ML("Place the cursor on a name"), ML("Rename Symbol"), mtInfo
+		Return False
+	End If
+	'Is the name a member of a type: it is after "." or "->", or it is declared in the body of a type
+	Dim As Integer Positions(Any), Kinds(Any), iDepth, iCount
+	For i As Integer = 0 To SelEndLine
+		RenameScanLine tb->txtCode.Lines(i), OldName, iDepth, Positions(), Kinds(), iCount
+	Next
+	bMember = False
+	For k As Integer = 0 To iCount - 1
+		If Positions(k) = iStartChar Then bMember = Kinds(k) = 1
+	Next
+	teTarget = RenameResolveAt(@tb->txtCode, SelEndLine, iStartChar, Len(OldName))
+	Dim As EditControlLine Ptr ECLine = tb->txtCode.Content.Lines.Item(SelEndLine)
+	If CBool(ECLine <> 0) AndAlso CBool(ECLine->InConstruction <> 0) AndAlso Not RenameAfterAs(tb->txtCode.Lines(SelEndLine), iStartChar) Then
+		Select Case ECLine->InConstruction->ElementType
+		Case E_Type, E_Class, E_Union: bMember = True
+		End Select
+	End If
+	'The procedure of the cursor
+	Dim As Integer l1, l2, c1, c2
+	tb->txtCode.GetSelection l1, l2, c1, c2, True
+	ProcStartLine = l1: ProcEndLine = l2
+	teProcedure = 0
+	For i As Integer = 0 To tb->txtCode.Content.Functions.Count - 1
+		Dim As TypeElement Ptr te = tb->txtCode.Content.Functions.Object(i)
+		If te <> 0 AndAlso te->StartLine <= SelEndLine AndAlso te->EndLine >= SelEndLine Then teProcedure = te: Exit For
+	Next
+	'The scope at first
+	If SelStartLine <> SelEndLine Then
+		cboScope.ItemIndex = 4
+	ElseIf CBool(FindLocal(LCase(OldName)) <> 0) AndAlso Not bMember Then
+		cboScope.ItemIndex = 0
+	ElseIf CBool(teTarget <> 0) AndAlso CBool(teProcedure <> 0) AndAlso (Not RenameSameDeclaration(teTarget, teProcedure)) AndAlso EqualPaths(teTarget->FileName, tb->FileName) AndAlso CBool(teTarget->StartLine >= ProcStartLine) AndAlso CBool(teTarget->StartLine <= ProcEndLine) Then
+		'Declared in the procedure: a parameter or a local
+		cboScope.ItemIndex = 0
+	ElseIf CBool(MainNode <> 0) AndAlso CBool(MainNode->Tag <> 0) AndAlso CBool(Cast(ExplorerElement Ptr, MainNode->Tag)->FileName <> 0) AndAlso EndsWith(LCase(*Cast(ExplorerElement Ptr, MainNode->Tag)->FileName), ".vfp") Then
+		cboScope.ItemIndex = 3
+	Else
+		cboScope.ItemIndex = 2
+	End If
+	txtOld.Text = OldName
+	txtNew.Text = OldName
+	lvResults.ListItems.Clear
+	lblInfo.Text = ""
+	Return True
+End Function
+
+Sub RenameSymbol
+	Dim As TabWindow Ptr tb = Cast(TabWindow Ptr, ptabCode->SelectedTab)
+	If tb = 0 Then Exit Sub
+	If Not fRenameSymbol.Start(tb) Then Exit Sub
+	fRenameSymbol.ShowModal *pfrmMain
+End Sub

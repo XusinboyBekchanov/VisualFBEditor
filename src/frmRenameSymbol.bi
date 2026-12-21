@@ -1,0 +1,84 @@
+﻿'#########################################################
+'#  frmRenameSymbol.bi                                   #
+'#  This file is part of VisualFBEditor                  #
+'#  Authors: Xusinboy Bekchanov (bxusinboy@mail.ru)      #
+'#########################################################
+
+#include once "mff/Form.bi"
+#include once "mff/Label.bi"
+#include once "mff/TextBox.bi"
+#include once "mff/ComboBoxEdit.bi"
+#include once "mff/CheckBox.bi"
+#include once "mff/CommandButton.bi"
+#include once "mff/ListView.bi"
+#include once "mff/TimerComponent.bi"
+#include once "Main.bi"
+#include once "TabWindow.bi"
+
+Using My.Sys.Forms
+
+'One place of the name in the code
+Type RenameOccurrence
+	FileName As UString
+	iLine As Integer 'Zero-based
+	iChar As Integer 'Zero-based
+	Kind As Integer '0 - code, 1 - after "." or "->", 2 - comment or string
+End Type
+
+'#Region "Form"
+	Type frmRenameSymbol Extends Form
+		Declare Static Sub _cmdFind_Click(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
+		Declare Static Sub _cmdRename_Click(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
+		Declare Static Sub _cmdCancel_Click(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
+		Declare Static Sub _cmdCheckAll_Click(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
+		Declare Static Sub _cmdUncheckAll_Click(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
+		Declare Static Sub _Form_Show(ByRef Designer As My.Sys.Object, ByRef Sender As Form)
+		Declare Static Sub _lvResults_ItemActivate(ByRef Designer As My.Sys.Object, ByRef Sender As ListView, ByVal ItemIndex As Integer)
+		Declare Static Sub _cboScope_Selected(ByRef Designer As My.Sys.Object, ByRef Sender As ComboBoxEdit, ItemIndex As Integer)
+		Declare Static Sub _chkText_Click(ByRef Designer As My.Sys.Object, ByRef Sender As CheckBox)
+		Declare Static Sub _tmrFind_Timer(ByRef Designer As My.Sys.Object, ByRef Sender As TimerComponent)
+		Declare Sub FindOccurrences
+		Declare Sub RenameChecked
+		Declare Sub CheckAll(Value As Boolean)
+		Declare Function CheckNewName(ByRef sNew As WString, ByRef bError As Boolean) As UString
+		Declare Function ScanScope(ByRef sWord As WString, bRecord As Boolean, bIncludeText As Boolean) As Integer
+		Declare Function ScanEditor(ec As EditControl Ptr, ByRef FileName As WString, ByRef sWord As WString, bRecord As Boolean, bIncludeText As Boolean, Line1 As Integer, Char1 As Integer, Line2 As Integer, Char2 As Integer) As Integer
+		Declare Function ScanProjectNode(tn As TreeNode Ptr, ByRef sWord As WString, bRecord As Boolean, bIncludeText As Boolean) As Integer
+		Declare Function Start(tb As TabWindow Ptr) As Boolean
+		Declare Function FindLocal(ByRef sNameL As WString) As TypeElement Ptr
+		Declare Constructor
+
+		Dim As Label lblOld, lblNew, lblScope, lblInfo
+		Dim As TextBox txtOld, txtNew
+		Dim As ComboBoxEdit cboScope
+		Dim As CheckBox chkText
+		Dim As CommandButton cmdFind, cmdCheckAll, cmdUncheckAll, cmdRename, cmdCancel
+		Dim As ListView lvResults
+		Dim As TimerComponent tmrFind
+
+		OldName As UString
+		bMember As Boolean
+		tbStart As TabWindow Ptr
+		teProcedure As TypeElement Ptr
+		teTarget As TypeElement Ptr
+		AnalyzedCount As Integer
+		NameOnlyCount As Integer
+		SelStartLine As Integer
+		SelEndLine As Integer
+		SelStartChar As Integer
+		SelEndChar As Integer
+		ProcStartLine As Integer
+		ProcEndLine As Integer
+		Occs(Any) As RenameOccurrence
+		FileLines(Any) As UString 'The lines of a closed file, ScanEditor reads them when it gets no editor
+		OccCount As Integer
+	End Type
+
+	Common Shared As frmRenameSymbol Ptr pfRenameSymbol
+'#End Region
+
+Declare Sub RenameSymbol
+
+#ifndef __USE_MAKE__
+	#include once "frmRenameSymbol.frm"
+#endif
