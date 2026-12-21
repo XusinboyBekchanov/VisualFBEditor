@@ -1968,13 +1968,8 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 		'	WAdd CompileWith, " -Wl ""--post-js " & *MFFPathC & "\mff\Web\mff.js"""
 		'End If
 		If Project Then
-			Select Case IIf(UseGen <> "", ByDefault, Project->CompileTo)
-			Case ByDefault: 'WAdd(CompileWith, " -gen gas" & IIf(Bit32, "32", "64"))
-			Case ToGAS: WAdd(CompileWith, " -gen gas" & IIf(Bit32, "", "64"))
-			Case ToLLVM: WAdd(CompileWith, " -gen llvm")
-			Case ToGCC: WAdd(CompileWith, " -gen gcc")
-			Case ToCLANG: WAdd(CompileWith, " -gen clang")
-			End Select
+			'GetFirstCompileLine already added the -gen option for UseGen / Project->CompileTo (together with
+			'the optimization and warning options of gcc/clang), so do not add it a second time here
 			For i As Integer = 0 To Project->Components.Count - 1
 				If EndsWith(Project->Components.Item(i), Slash) Then
 					WAdd(CompileWith, " -i """ & ResolvePath(Left(Project->Components.Item(i), Len(Project->Components.Item(i)) - 1), *ProjectPath & Slash) & """")
@@ -2205,16 +2200,19 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 			'A program of the server for the iOS Simulator (WebCompile): UIKit and its runtime in lib/freebasic/iossim-<cpu> of the compiler
 			Dim As Boolean ForIOS = InStr(PipeNoLog, "__USE_UIKIT__") > 0
 			Dim As Boolean UseGas64 = InStr(PipeNoLog, " -gen gas64") > 0
+			'The trailing space lets " -g " match an option at the end of the command too; compute it once
+			Dim As UString PaddedOptions = PipeNoLog & " "
+			Dim As Boolean HasDebugInfo = InStr(PaddedOptions, " -g ") > 0
 			'Integrated IDE Debugger (Debug.bas, DebugMac.bi) reads .dbgdat and .dbgstr of gas64 (-g) or the DWARF of
 			'-gen gcc in Program.dSYM (DebugDwarf.bas, made by mff/Cocoa/build.sh): the backend of the options is kept
 			'(arm64: gas64 writes no code of arm64, the Integrated IDE Debugger reads the DWARF of -gen gcc)
 			Dim As Boolean ForIDEDebugger
 			#ifndef __FB_ARM__
-				ForIDEDebugger = (Not ForIOS) AndAlso InStr(PipeNoLog & " ", " -g ") > 0 AndAlso _
+				ForIDEDebugger = (Not ForIOS) AndAlso HasDebugInfo AndAlso _
 					IIf(tbt32Bit->Checked, CurrentDebuggerType32, CurrentDebuggerType64) = IntegratedIDEDebugger
 			#endif
 			'gas64 of macOS writes no information for lldb (-g): the program for lldb is compiled with -gen gcc
-			If UseGas64 AndAlso CBool(InStr(PipeNoLog & " ", " -g ") > 0) AndAlso Not ForIDEDebugger Then
+			If UseGas64 AndAlso HasDebugInfo AndAlso Not ForIDEDebugger Then
 				PipeNoLog = Replace(PipeNoLog, " -gen gas64", " -gen gcc")
 				UseGas64 = False
 				ShowMessages(Str(Time) & ": " & ML("Use Debugger") & ": -gen gas64 -> -gen gcc")
@@ -2223,8 +2221,9 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 			If Not UseGas64 Then
 				For iOpt As Integer = 0 To 2
 					Dim As String ErrorOption = IIf(iOpt = 0, " -exx ", IIf(iOpt = 1, " -ex ", " -e "))
-					If InStr(PipeNoLog & " ", ErrorOption) > 0 Then
-						PipeNoLog = RTrim(Replace(PipeNoLog & " ", ErrorOption, " "))
+					PaddedOptions = PipeNoLog & " "
+					If InStr(PaddedOptions, ErrorOption) > 0 Then
+						PipeNoLog = RTrim(Replace(PaddedOptions, ErrorOption, " "))
 						ShowMessages(Str(Time) & ": " & ML("Option") & " " & Trim(ErrorOption) & " " & ML("is not supported on macOS and was removed"))
 					End If
 				Next
@@ -2495,9 +2494,15 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 		#endif
 		Dim As UShort bFlagErr
 		Dim As Double CompileElapsedTime = Timer
-		'A makefile or batch file decides itself where the executable goes, so its exit code tells if the build succeeded
-		Dim As Boolean UseBatchExitCode = CBool(WGet(BatchCompilationFileName) <> "" AndAlso Parameter <> "Make" AndAlso Parameter <> "MakeClean") OrElse UseJNI
+		'Success is decided by the exit code of the compiler/build tools on every platform (fbc returns 0 on
+		'success and 1 on error). BatchExitCode is the code of the command currently running (-1 = not available),
+		'CompileExitCode collects a failure of any command, HaveExitCode says whether a code was obtained at all.
 		Dim As Long BatchExitCode = -1
+		Dim As Long CompileExitCode = 0
+		Dim As Boolean HaveExitCode = False
+		'First words of the fbc output lines which are information (version, target, backend, actions of the
+		'build), not problems. Lower case already: no need to convert it again for every output line.
+		Const InfoLineKeys As String = "@freebasic compiler@copyright@standalone@target@backend@compiling@compiling rc@compiling rc failed@compiling c@assembling@linking@obj@creating@restarting@creating import library@archiving@"
 		Dim As String OldJavaHome = Environ("JAVA_HOME")
 		'End stops the compilation while it runs (Case "End" of VisualFBEditor.bas)
 		ThreadsEnter()
@@ -2590,15 +2595,15 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 				ShowMessages(Str(Time) + ": " + CompileCommands.Item(cc)->Key & *PipeCommand)
 				ThreadsLeave()
 			End If
-			Dim As String TmpStrKey = "@freebasic compiler@copyright@standalone@target@backend@compiling@compiling rc@compiling rc failed@compiling c@assembling@linking@obj@creating@restarting@creating import library@archiving@"
 			Dim As WString * 2048 TmpStr
 			#if defined(__USE_GTK__) OrElse defined(__USE_COCOA__)
 				Dim As Integer Fn = FreeFile_
 				#if defined(__FB_LINUX__) AndAlso Not defined(__USE_JNI__) AndAlso Not defined(__USE_COCOA__)
 					'The command runs in its own process group (setsid) whose id it writes first: End terminates the
-					'group with all the processes of the command (fbc -> gcc, emcc -> python -> clang)
-					Dim As UString Script = "echo __VFBE_PID__$$; " & *PipeCommand
-					WLet(PipeCommand, "if command -v setsid >/dev/null; then exec setsid sh -c '" & Replace(Script, "'", "'\''") & "'; else " & *PipeCommand & "; fi")
+					'group with all the processes of the command (fbc -> gcc, emcc -> python -> clang). The last line
+					'reports the exit code, so success does not depend on the existence of the output file.
+					Dim As UString Script = "echo __VFBE_PID__$$; " & *PipeCommand & "; echo __VFBE_EXITCODE__$?"
+					WLet(PipeCommand, "if command -v setsid >/dev/null; then exec setsid sh -c '" & Replace(Script, "'", "'\''") & "'; else " & Script & "; fi")
 				#endif
 				#ifdef __USE_COCOA__
 					'The messages of clang and of the linker (mff/Cocoa/build.sh) are the last lines of the Output
@@ -2619,18 +2624,25 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 						Line Input #Fn, Buff
 				#endif
 						#if (defined(__FB_LINUX__) AndAlso Not defined(__USE_JNI__)) OrElse defined(__USE_COCOA__)
+							'Lines starting with __VFBE_ are internal markers of this function, never compiler output
 							If StartsWith(Buff, "__VFBE_PID__") Then
-								CompilePid = Val(Mid(Buff, 13))
+								CompilePid = Val(Mid(Buff, Len("__VFBE_PID__") + 1))
 								'End was pressed before the group was known
 								If CompileStopped AndAlso CompilePid > 0 Then kill_(-CompilePid, 15)
 								Continue While
 							End If
+							#if defined(__FB_LINUX__) AndAlso Not defined(__USE_COCOA__)
+								If StartsWith(Buff, "__VFBE_EXITCODE__") Then
+									BatchExitCode = Val(Mid(Buff, Len("__VFBE_EXITCODE__") + 1))
+									Continue While
+								End If
+						#endif
 						#endif
 						If Len(Trim(Buff)) <= 1 OrElse StartsWith(Trim(Buff), "|") Then Continue While
 						Dim As Integer nPos = InStr(Buff, ":")
 						If nPos < 1 Then nPos = InStr(Buff, " ")
 						If StartsWith(LCase(Trim(Buff)), "freebasic compiler") Then
-							'"FreeBASIC Compiler - Version ...": no ":" in the line, its first word only was not in TmpStrKey and the
+							'"FreeBASIC Compiler - Version ...": no ":" in the line, its first word only was not in InfoLineKeys and the
 							'line was a problem. It is the information of the compiler (in Output only, as on Windows)
 							TmpStr = "FreeBASIC Compiler"
 							nPos = InStr(LCase(Buff), "freebasic compiler") + Len(TmpStr)
@@ -2640,7 +2652,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 						Else
 							TmpStr = Trim(Left(Buff, nPos - 1))
 						End If
-						Dim As Boolean bErrorInfo = InStr(LCase(TmpStrKey), "@" & LCase(TmpStr) & "@") OrElse InStr(LCase(Buff), "ld.exe") > 0
+						Dim As Boolean bErrorInfo = InStr(InfoLineKeys, "@" & LCase(TmpStr) & "@") OrElse InStr(LCase(Buff), "ld.exe") > 0
 						If Not bErrorInfo Then
 							ThreadsEnter()
 							ShowMessages(Buff, False)
@@ -2657,6 +2669,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 										NumberInfo += 1
 									End If
 								End If
+								_Deallocate(ErrLinePtr)
 							End If
 							If 	bFlagErr >= 0 Then
 								ThreadsEnter()
@@ -2674,22 +2687,25 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 						End If
 					Wend
 					#ifdef __USE_COCOA__
-						pclose(PipeFile)
+						'pclose returns the wait status; a non-zero exit code or a signal means failure
+						Dim As Long PipeStatus = pclose(PipeFile)
+						If PipeStatus >= 0 Then BatchExitCode = IIf((PipeStatus And &h7F) = 0, (PipeStatus Shr 8) And &hFF, 1)
 					#endif
 				End If
 				CloseFile_(Fn)
 				CompilePid = 0
 			#else
-				Dim As Integer BufferSize = 128
+				Dim As Integer BufferSize = 2048
 				Dim si As STARTUPINFO
 				Dim pi As PROCESS_INFORMATION
 				Dim sa As SECURITY_ATTRIBUTES
 				Dim hReadPipe As HANDLE
 				Dim hWritePipe As HANDLE
-				Dim sBuffer As ZString * 2048
-				Dim sOutput As ZString * 2048
+				Dim sBuffer As ZString * 4096
+				Dim sOutput As String  'dynamic: a line longer than a fixed buffer must not be truncated
 				Dim bytesRead As DWORD
 				Dim result_ As Integer
+				Dim As Boolean PipeEnd 'one extra pass flushes the last line which has no trailing newline
 				
 				sa.nLength = SizeOf(SECURITY_ATTRIBUTES)
 				sa.lpSecurityDescriptor = NULL
@@ -2733,13 +2749,16 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 				'End was pressed before the job was there
 				If CompileStopped AndAlso hJob <> NULL Then TerminateJobObject(hJob, 1)
 				Dim As Integer Pos1, PosFirstErr, FirstErrFlag
+				PipeEnd = False
 				Do
 					result_ = ReadFile(hReadPipe, @sBuffer, BufferSize, @bytesRead, ByVal 0)
 					sBuffer = Left(sBuffer, bytesRead)
-					If CBool(FirstErrFlag < 2) AndAlso CBool(InStr(sBuffer, "compiling:")) Then sBuffer += Chr(10) : FirstErrFlag += 1: BufferSize = 2048
+					If CBool(FirstErrFlag < 2) AndAlso CBool(InStr(sBuffer, "compiling:")) Then sBuffer += Chr(10) : FirstErrFlag += 1
+					If result_ = 0 Then PipeEnd = True 'the pipe is exhausted: the pending text is the last line
 					Pos1 = InStrRev(sBuffer, Chr(10))
-					If Pos1 > 0 Then
-						sOutput += Left(sBuffer, Pos1 - 1)
+					If Pos1 > 0 OrElse PipeEnd Then
+						'At the end of the pipe there is no newline: process the pending text as the last line
+						If Not PipeEnd Then sOutput += Left(sBuffer, Pos1 - 1)
 						Dim res() As WString Ptr
 						If CBool(InStr(sOutput, "GoRC.exe' terminated with exit code") > 0) OrElse CBool(InStr(sOutput, "of Resource Script ") > 0) Then
 							sOutput = Replace(sOutput, Chr(13, 10), " ")
@@ -2747,12 +2766,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 						End If
 						Dim As WString Ptr ErrLinePtr = FromUtf8(StrPtr(sOutput))
 						If ErrLinePtr <> 0 Then
-							'Debug.Print __FUNCTION__ & " Line:" & __LINE__ & " ErrLine:" & *ErrLinePtr
-							'Dim As Integer wideCharsNeeded = MultiByteToWideChar(CP_ACP, 0, StrPtr(buffer), -1, NULL, 0)
-							'sOutput.Resize wideCharsNeeded
-							'MultiByteToWideChar(CP_ACP, 0, StrPtr(buffer), -1, sOutput.m_Data, wideCharsNeeded)
 							Split *ErrLinePtr, Chr(10), res()
-						End If
 						For i As Integer = 0 To UBound(res) 'Copyright
 							*res(i) = Trim(*res(i), Any !"\t\n\r ")
 							If Len(*res(i)) < 10 OrElse StartsWith(Trim(*res(i)), "|") Then Continue For
@@ -2764,7 +2778,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 							Else
 								TmpStr = Trim(Left(*res(i), nPos - 1))
 							End If
-							Dim As Boolean bErrorInfo = InStr(LCase(TmpStrKey), "@" & LCase(TmpStr) & "@") OrElse InStr(LCase(*res(i)), "ld.exe") > 0
+								Dim As Boolean bErrorInfo = InStr(InfoLineKeys, "@" & LCase(TmpStr) & "@") OrElse InStr(LCase(*res(i)), "ld.exe") > 0
 							If Not bErrorInfo Then
 								bFlagErr = SplitError(*res(i), ErrFileName, ErrTitle, iLine)
 								If iLine > 0 OrElse InStr(LCase(*ErrTitle), "runtime error") > 0 Then
@@ -2825,10 +2839,14 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 							sOutput = ""
 						Next i
 						Erase res
-						If sBuffer <> "" Then sOutput = Mid(sBuffer, Pos1 + 1)
+							_Deallocate(ErrLinePtr)
+					End If
+						
+						If Not PipeEnd AndAlso sBuffer <> "" Then sOutput = Mid(sBuffer, Pos1 + 1)
 					Else
 						sOutput += sBuffer
 					End If
+					If PipeEnd Then Exit Do
 				Loop While result_
 				
 				Dim As DWORD ProcessExitCode
@@ -2840,9 +2858,12 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 				CloseHandle pi.hThread
 				CloseHandle hReadPipe
 			#endif
-			If NumberErr > 0 Then Exit For
-			'Use > JNI: the next ABI or Gradle does not run after an error (of the linker too, which has no line)
-			If UseJNI AndAlso BatchExitCode > 0 Then Exit For
+			'Keep the failure of any command (linker, emcc, Gradle, ...) and do not run the next one after it
+			If BatchExitCode <> -1 Then
+				HaveExitCode = True
+				If BatchExitCode <> 0 Then CompileExitCode = BatchExitCode
+			End If
+			If NumberErr > 0 OrElse BatchExitCode > 0 Then Exit For
 		Next cc
 		If UseJNI Then
 			'The variables are not for the next compilations of other targets
@@ -2855,6 +2876,14 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 		mnuEnd->Enabled = bOldEndEnabled
 		If CompileStopped Then ShowMessages(Str(Time) & ": " & ML("Compilation stopped"))
 		ThreadsLeave()
+		'Use the process exit code on every platform, not the existence of the output file: an old exe or a
+		'file made by another tool would hide a failed compilation. The output file is only a fallback for
+		'the case where no exit code could be obtained (pipe/process could not be started).
+		If CompileExitCode > 0 OrElse NumberErr > 0 Then
+			Yaratilmadi = True
+		ElseIf HaveExitCode Then
+			Yaratilmadi = False
+		Else
 		#ifdef __USE_GTK__
 			If UseJNI Then
 				Yaratilmadi = Not FileExists(*ExeName)
@@ -2862,14 +2891,11 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 				Yaratilmadi = g_find_program_in_path(ToUtf8(*ExeName)) = NULL
 			End If
 		#else
-			If UseBatchExitCode AndAlso BatchExitCode <> -1 Then
-				Yaratilmadi = BatchExitCode <> 0 OrElse NumberErr > 0
-			Else
 				Yaratilmadi = Dir(*ExeName) = ""
-			End If
+			#endif
 			'Use > JNI: Gradle made the package
 			If UseJNI AndAlso Dir(*ExeName) = "" Then Yaratilmadi = True
-		#endif
+		End If
 		'The old executable is not the result of a stopped compilation
 		If CompileStopped Then Yaratilmadi = True
 		'Delete the default ManifestFile And IcoFile
