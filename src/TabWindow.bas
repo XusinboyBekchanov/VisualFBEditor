@@ -365,6 +365,7 @@ Sub ChangeMenuItemsEnabled
 	miCode->Enabled = bEnabledTab
 	miGoto->Enabled = bEnabledTab
 	miDefine->Enabled = bEnabledTab
+	miRenameSymbol->Enabled = bEnabledTab
 	miAddProcedure->Enabled = bEnabledTab
 	miAddType->Enabled = bEnabledTab
 	miAddVariable->Enabled = bEnabledTab
@@ -9820,7 +9821,7 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 			End If
 		Else
 			Dim As TreeNode Ptr ProjectNode
-			Dim As WString * 255 MainFile = GetMainFile(, Project, ProjectNode, True)
+			Dim As WString * 255 MainFile = GetMainFile(, Project, ProjectNode, True, , True)
 			If Project Then txtCode.Content.Globals = @Project->Globals
 			txtCode.Content.CheckedFiles.Clear
 			txtCode.Content.ExternalFiles.Clear
@@ -11481,6 +11482,7 @@ mnuCode.Add(ML("Run To Cursor"), "", "RunToCursor", @mClick)
 mnuCode.Add(ML("Set Next Statement"), "", "SetNextStatement", @mClick)
 mnuCode.Add("-")
 mnuCode.Add(ML("Define"), "", "Define", @mClick)
+mnuCode.Add(ML("Rename Symbol") & "...", "", "RenameSymbol", @mClick)
 mnuCode.Add("-")
 mnuCode.Add(ML("Convert to Lowercase"), "", "ConvertToLowercase", @mClick)
 mnuCode.Add(ML("Convert to Uppercase"), "", "ConvertToUppercase", @mClick)
@@ -12767,7 +12769,7 @@ End Sub
 'End Function
 '#EndIf
 
-Function GetMainFile(bSaveTab As Boolean = False, ByRef Project As ProjectElement Ptr = 0, ByRef ProjectNode As TreeNode Ptr = 0, WithoutMainNode As Boolean = False, FromProject As Boolean = False) As UString
+Function GetMainFile(bSaveTab As Boolean = False, ByRef Project As ProjectElement Ptr = 0, ByRef ProjectNode As TreeNode Ptr = 0, WithoutMainNode As Boolean = False, FromProject As Boolean = False, NameOnly As Boolean = False) As UString
 	Dim As TabWindow Ptr tb
 	Dim As TreeNode Ptr Node = ProjectNode
 	MainFileSaveCancelled = False
@@ -12786,7 +12788,8 @@ Function GetMainFile(bSaveTab As Boolean = False, ByRef Project As ProjectElemen
 						For i As Integer = 0 To ptabCode->TabCount - 1
 							tb = Cast(TabWindow Ptr, ptabCode->Tabs[i])
 							If tb AndAlso tb->ptn = Node AndAlso tb->FileName = WGet(Project->MainFileName) Then
-								If tb->Modified Then
+								'NameOnly: the name of the file is needed, not its text for compiling (Untitled.bas can be open by fbc)
+								If tb->Modified AndAlso Not NameOnly Then
 									Dim As UString FFileName
 									FFileName = GetUserTempPath("Untitled.bas")
 									If FFileName = "" Then Return ""
@@ -12812,7 +12815,7 @@ Function GetMainFile(bSaveTab As Boolean = False, ByRef Project As ProjectElemen
 						If tb->Modified Then
 							If bSaveTab Then
 								If Not tb->Save Then MainFileSaveCancelled = True: Return ""
-							Else
+							ElseIf Not NameOnly Then
 								Dim As UString FFileName
 								Dim As String TempFolder = GetUserTempPath()
 								If TempFolder = "" Then Return ""
@@ -12859,7 +12862,7 @@ Function GetMainFile(bSaveTab As Boolean = False, ByRef Project As ProjectElemen
 			If tb->Modified Then
 				If bSaveTab Then
 					If Not tb->Save Then MainFileSaveCancelled = True: Return ""
-				Else
+				ElseIf Not NameOnly Then
 					Dim As UString FFileName
 					FFileName = GetUserTempPath("Untitled.bas")
 					If FFileName = "" Then Return ""
@@ -12886,7 +12889,8 @@ Function GetResourceFile(WithoutMainNode As Boolean = False, ByRef FirstLine As 
 	Dim As UString CompileLine
 	Dim As ProjectElement Ptr Project
 	Dim As TreeNode Ptr ProjectNode = ProjectNode_
-	MainFile = GetMainFile(, Project, ProjectNode, WithoutMainNode)
+	'Only the name: the first lines of the file give the resource file
+	MainFile = GetMainFile(, Project, ProjectNode, WithoutMainNode, , True)
 	If FirstLine = "" Then
 		sFirstLine = GetFirstCompileLine(MainFile, Project, CompileLine, True)
 	Else
