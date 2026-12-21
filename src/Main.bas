@@ -2495,10 +2495,13 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 		Dim As UShort bFlagErr
 		Dim As Double CompileElapsedTime = Timer
 		'Success is decided by the exit code of the compiler/build tools on every platform (fbc returns 0 on
-		'success and 1 on error). BatchExitCode is the code of the command currently running (-1 = not available),
-		'CompileExitCode collects a failure of any command, HaveExitCode says whether a code was obtained at all.
-		Dim As Long BatchExitCode = -1
-		Dim As Long CompileExitCode = 0
+		'success and 1 on error). BatchExitCode is the code of the command currently running, valid only when
+		'BatchExitCodeKnown is True: a code of Windows such as &hC0000005 (crash) or &hFFFFFFFF is negative as Long,
+		'so every code other than 0 is a failure. CompileFailed collects a failure of any command, HaveExitCode
+		'says whether a code was obtained at all.
+		Dim As Long BatchExitCode
+		Dim As Boolean BatchExitCodeKnown
+		Dim As Boolean CompileFailed = False
 		Dim As Boolean HaveExitCode = False
 		'First words of the fbc output lines which are information (version, target, backend, actions of the
 		'build), not problems. Lower case already: no need to convert it again for every output line.
@@ -2514,6 +2517,9 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 		CompileRunning = True
 		For cc As Integer = 0 To CompileCommands.Count - 1
 			If CompileStopped Then Exit For
+			'The code of the previous command is not the code of this one
+			BatchExitCode = 0
+			BatchExitCodeKnown = False
 			WLet(PipeCommand, CompileCommands.Item(cc)->Text)
 			If UseJNI Then
 				#ifdef __FB_WIN32__
@@ -2634,6 +2640,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 							#if defined(__FB_LINUX__) AndAlso Not defined(__USE_COCOA__)
 								If StartsWith(Buff, "__VFBE_EXITCODE__") Then
 									BatchExitCode = Val(Mid(Buff, Len("__VFBE_EXITCODE__") + 1))
+									BatchExitCodeKnown = True
 									Continue While
 								End If
 						#endif
@@ -2689,7 +2696,10 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 					#ifdef __USE_COCOA__
 						'pclose returns the wait status; a non-zero exit code or a signal means failure
 						Dim As Long PipeStatus = pclose(PipeFile)
-						If PipeStatus >= 0 Then BatchExitCode = IIf((PipeStatus And &h7F) = 0, (PipeStatus Shr 8) And &hFF, 1)
+						If PipeStatus <> -1 Then
+							BatchExitCode = IIf((PipeStatus And &h7F) = 0, (PipeStatus Shr 8) And &hFF, 1)
+							BatchExitCodeKnown = True
+						End If
 					#endif
 				End If
 				CloseFile_(Fn)
@@ -2851,7 +2861,10 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 				
 				Dim As DWORD ProcessExitCode
 				WaitForSingleObject(pi.hProcess, INFINITE)
-				If GetExitCodeProcess(pi.hProcess, @ProcessExitCode) Then BatchExitCode = ProcessExitCode
+				If GetExitCodeProcess(pi.hProcess, @ProcessExitCode) Then
+					BatchExitCode = ProcessExitCode
+					BatchExitCodeKnown = True
+				End If
 				CompileJob = 0
 				If hJob <> NULL Then CloseHandle hJob
 				CloseHandle pi.hProcess
@@ -2859,11 +2872,11 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 				CloseHandle hReadPipe
 			#endif
 			'Keep the failure of any command (linker, emcc, Gradle, ...) and do not run the next one after it
-			If BatchExitCode <> -1 Then
+			If BatchExitCodeKnown Then
 				HaveExitCode = True
-				If BatchExitCode <> 0 Then CompileExitCode = BatchExitCode
+				If BatchExitCode <> 0 Then CompileFailed = True
 			End If
-			If NumberErr > 0 OrElse BatchExitCode > 0 Then Exit For
+			If NumberErr > 0 OrElse (BatchExitCodeKnown AndAlso BatchExitCode <> 0) Then Exit For
 		Next cc
 		If UseJNI Then
 			'The variables are not for the next compilations of other targets
@@ -2879,23 +2892,23 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 		'Use the process exit code on every platform, not the existence of the output file: an old exe or a
 		'file made by another tool would hide a failed compilation. The output file is only a fallback for
 		'the case where no exit code could be obtained (pipe/process could not be started).
-		If CompileExitCode > 0 OrElse NumberErr > 0 Then
+		If CompileFailed OrElse NumberErr > 0 Then
 			Yaratilmadi = True
 		ElseIf HaveExitCode Then
 			Yaratilmadi = False
 		Else
-		#ifdef __USE_GTK__
-			If UseJNI Then
-				Yaratilmadi = Not FileExists(*ExeName)
-			Else
-				Yaratilmadi = g_find_program_in_path(ToUtf8(*ExeName)) = NULL
-			End If
-		#else
+			#ifdef __USE_GTK__
+				If UseJNI Then
+					Yaratilmadi = Not FileExists(*ExeName)
+				Else
+					Yaratilmadi = g_find_program_in_path(ToUtf8(*ExeName)) = NULL
+				End If
+			#else
 				Yaratilmadi = Dir(*ExeName) = ""
 			#endif
-			'Use > JNI: Gradle made the package
-			If UseJNI AndAlso Dir(*ExeName) = "" Then Yaratilmadi = True
 		End If
+		'Use > JNI: Gradle made the package (an exit code of 0 is not enough without it)
+		If UseJNI AndAlso Dir(*ExeName) = "" Then Yaratilmadi = True
 		'The old executable is not the result of a stopped compilation
 		If CompileStopped Then Yaratilmadi = True
 		'Delete the default ManifestFile And IcoFile
