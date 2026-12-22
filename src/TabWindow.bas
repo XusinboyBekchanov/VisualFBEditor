@@ -11974,6 +11974,10 @@ Constructor TabWindow(ByRef wFileName As WString = "", bNew As Boolean = False, 
 End Constructor
 
 Destructor TabWindow
+	'The menus and the images are one for all tabs: they must not keep the controls of a closed tab
+	If mnuCode.ParentWindow = @txtCode Then mnuCode.ParentWindow = 0
+	If mnuDesigner.ParentWindow = @pnlDesign Then mnuDesigner.ParentWindow = 0
+	If pimgListTools->ParentWindow = @cboClass Then pimgListTools->ParentWindow = 0
 	If FCaptionNew Then _Deallocate( FCaptionNew)
 	If FFileName Then _Deallocate( FFileName)
 	If FLine Then _Deallocate( FLine)
