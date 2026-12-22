@@ -74,6 +74,7 @@ pfRenameSymbol = @fRenameSymbol
 			.AddItem ML("Open Files")
 			.AddItem ML("Project")
 			.AddItem ML("Selection")
+			.AddItem ML("Project and included files")
 			.SetBounds 410, 10, 200, 21
 			.OnSelected = Cast(Sub(ByRef Designer As My.Sys.Object, ByRef Sender As ComboBoxEdit, ItemIndex As Integer), @_cboScope_Selected)
 			.Designer = @This
@@ -743,6 +744,7 @@ Function frmRenameSymbol.ScanEditor(ec As EditControl Ptr, ByRef FileName As WSt
 				Occs(OccCount).FileName = FileName
 				Occs(OccCount).iLine = i
 				Occs(OccCount).iChar = Positions(k)
+				Occs(OccCount).Ordinal = k
 				Occs(OccCount).Kind = Kinds(k)
 				OccCount += 1
 				lvResults.ListItems.Add Trim(sLine, Any !"\t ")
@@ -754,6 +756,8 @@ Function frmRenameSymbol.ScanEditor(ec As EditControl Ptr, ByRef FileName As WSt
 					Dim As TypeElement Ptr teAt
 					Dim As Boolean bLocal
 					If bParsed AndAlso Kinds(k) <> 2 Then teAt = RenameResolveAt(ec, i, Positions(k), wl)
+					'The parser does not know some places: the name of a type after "As" is looked up in the lists
+					If bParsed AndAlso CBool(teAt = 0) AndAlso CBool(Kinds(k) = 0) AndAlso RenameAfterAs(sLine, Positions(k)) Then teAt = RenameResolveClosed(sWord, FileName, i, teTarget, tbStart->txtCode.Content.Globals)
 					'A closed file: a local name of its procedure, or a declaration from the global lists
 					If CBool(ec = 0) AndAlso CBool(teTarget <> 0) AndAlso CBool(Kinds(k) = 0) AndAlso CBool(iTypeDepth = 0) AndAlso CBool(iTypeAdd = 0 OrElse Positions(k) > InStr(LCase(sLine), "type ")) Then
 						'A parameter in a declaration of a procedure
@@ -765,6 +769,9 @@ Function frmRenameSymbol.ScanEditor(ec As EditControl Ptr, ByRef FileName As WSt
 							Next
 						End If
 						If Not bLocal Then teAt = RenameResolveClosed(sWord, FileName, i, teTarget, tbStart->txtCode.Content.Globals)
+					ElseIf CBool(ec = 0) AndAlso CBool(teTarget <> 0) AndAlso CBool(Kinds(k) = 0) AndAlso CBool(iTypeDepth > 0) AndAlso RenameAfterAs(sLine, Positions(k)) Then
+						'"Field As TPoint" in the body of a type: the name of a type, not a field
+						teAt = RenameResolveClosed(sWord, FileName, i, teTarget, tbStart->txtCode.Content.Globals)
 					ElseIf CBool(ec = 0) AndAlso CBool(teTarget <> 0) AndAlso CBool(Kinds(k) = 0) AndAlso CBool(iTypeDepth > 0) AndAlso sTypeName <> "" Then
 						'A field in the body of a type: its declaration in the type
 						teAt = RenameFindMember(sTypeName, sWord, FileName, i, tbStart->txtCode.Content.Globals)
@@ -828,30 +835,174 @@ Function frmRenameSymbol.ScanEditor(ec As EditControl Ptr, ByRef FileName As WSt
 	Return iFound
 End Function
 
-Function frmRenameSymbol.ScanProjectNode(tn As TreeNode Ptr, ByRef sWord As WString, bRecord As Boolean, bIncludeText As Boolean) As Integer
-	Dim As Integer iFound
-	If tn = 0 Then Return 0
+'A name of a file to compare: small letters, one kind of slashes, without "folder/../"
+Private Function RenameFileKey(ByRef FileName As WString) As UString
+	Dim As UString sKey = LCase(Replace(FileName, "\", "/"))
+	Dim As Integer i = InStr(sKey, "/../"), j
+	Do While i > 1
+		j = InStrRev(sKey, "/", i - 1)
+		If j = 0 Then Exit Do
+		sKey = Left(sKey, j) & Mid(sKey, i + 4)
+		i = InStr(sKey, "/../")
+	Loop
+	Return sKey
+End Function
+
+'The headers of the compiler are not changed
+Private Function RenameIsCompilerFile(ByRef sKey As WString) As Boolean
+	Dim As WString Ptr Paths(1) = {Compiler32Path, Compiler64Path}
+	For i As Integer = 0 To 1
+		If Paths(i) = 0 OrElse *Paths(i) = "" Then Continue For
+		Dim As UString sFolder = GetFolderName(GetFullPath(*Paths(i)))
+		If sFolder = "" Then Continue For
+		If StartsWith(sKey, RenameFileKey(sFolder & "inc/")) Then Return True
+		sFolder = GetFolderName(GetFolderName(GetFullPath(*Paths(i))))
+		If sFolder <> "" AndAlso StartsWith(sKey, RenameFileKey(sFolder & "include/freebasic/")) Then Return True
+	Next
+	Return False
+End Function
+
+Private Sub RenameAddFile(ByRef FileName As WString, ByRef Files As WStringList, ByRef Keys As WStringList)
+	Dim As UString sKey = RenameFileKey(FileName)
+	If Keys.Contains(sKey) Then Exit Sub
+	Keys.Add sKey
+	Files.Add FileName
+End Sub
+
+'The code files of a project
+Private Sub RenameAddNodeFiles(tn As TreeNode Ptr, ByRef Files As WStringList, ByRef Keys As WStringList)
+	If tn = 0 Then Exit Sub
 	For i As Integer = 0 To tn->Nodes.Count - 1
 		If tn->Nodes.Item(i)->ImageKey = "Opened" Then
-			iFound += ScanProjectNode(tn->Nodes.Item(i), sWord, bRecord, bIncludeText)
+			RenameAddNodeFiles tn->Nodes.Item(i), Files, Keys
 		ElseIf tn->Nodes.Item(i)->Tag <> 0 Then
 			Dim As ExplorerElement Ptr ee = tn->Nodes.Item(i)->Tag
-			If ee->FileName = 0 OrElse Not RenameIsCodeFile(*ee->FileName) Then Continue For
-			Dim As TabWindow Ptr tb = GetTab(*ee->FileName)
-			If tb <> 0 Then
-				iFound += ScanEditor(@tb->txtCode, tb->FileName, sWord, bRecord, bIncludeText, 0, 0, tb->txtCode.LinesCount - 1, &h7FFFFFFF)
-			Else
-				'Only the text: loading into an editor takes much time in a big project
-				Dim As WString Ptr pText = LoadFromFile(*ee->FileName)
-				If pText = 0 Then Continue For
-				Split(Replace(Replace(*pText, WChr(13, 10), WChr(10)), WChr(13), WChr(10)), WChr(10), FileLines())
-				_Deallocate(pText)
-				iFound += ScanEditor(0, *ee->FileName, sWord, bRecord, bIncludeText, 0, 0, UBound(FileLines), &h7FFFFFFF)
-				Erase FileLines
-			End If
+			If ee->FileName <> 0 AndAlso RenameIsCodeFile(*ee->FileName) Then RenameAddFile *ee->FileName, Files, Keys
 		End If
 	Next
-	Return iFound
+End Sub
+
+Private Function RenameIsProjectNode(tn As TreeNode Ptr) As Boolean
+	If tn = 0 OrElse tn->Tag = 0 Then Return False
+	Dim As ExplorerElement Ptr ee = tn->Tag
+	Return CBool(ee->FileName <> 0) AndAlso EndsWith(LCase(*ee->FileName), ".vfp")
+End Function
+
+'The path of a file in #include (code files, not the ones of the compiler), or ""
+Private Function RenameIncludePath(ByRef sPath As WString, ByRef FromFile As WString) As UString
+	If Not RenameIsCodeFile(sPath) Then Return ""
+	Dim As UString sFile = ResolvePath(sPath, FromFile)
+	If RenameIsCompilerFile(RenameFileKey(sFile)) OrElse Not FileExists(sFile) Then Return ""
+	Return sFile
+End Function
+
+'Adds the files that the files of the list include, and the ones that these include
+Private Sub RenameAddIncludes(ByRef Files As WStringList, ByRef Keys As WStringList)
+	Dim As Integer iFile, n, q, q1, q2, qEnd
+	Dim As UString sLine, sFile, sFolder, sPath, sKey
+	Dim As WStringList Seen '"folder|path": the same path from the same folder is one file
+	Seen.Sorted = True
+	Do While iFile < Files.Count
+		sFile = Files.Item(iFile)
+		sFolder = GetFolderName(sFile)
+		Dim As TabWindow Ptr tb = GetTab(sFile)
+		Dim As WString Ptr pText
+		If tb <> 0 Then
+			n = tb->txtCode.LinesCount
+		Else
+			pText = LoadFromFile(sFile)
+			n = IIf(pText = 0, 0, 1)
+			q = 1
+		End If
+		Dim As Integer i
+		Do While i < n
+			If tb <> 0 Then
+				sLine = tb->txtCode.Lines(i)
+				i += 1
+				If InStr(sLine, "#") = 0 Then Continue Do
+			Else
+				'Only the lines with "#" of the text
+				q = InStr(q, *pText, "#")
+				If q = 0 Then Exit Do
+				qEnd = InStr(q, *pText, WChr(10))
+				If qEnd = 0 Then qEnd = Len(*pText) + 1
+				q1 = q - 1
+				Do While q1 > 0 AndAlso ((*pText)[q1 - 1] = 32 OrElse (*pText)[q1 - 1] = 9): q1 -= 1: Loop
+				If q1 > 0 AndAlso (*pText)[q1 - 1] <> 10 AndAlso (*pText)[q1 - 1] <> 13 Then q += 1: Continue Do
+				sLine = Mid(*pText, q, qEnd - q)
+				q = qEnd
+			End If
+			sLine = LTrim(sLine, Any !"\t ")
+			If Not StartsWith(LCase(sLine), "#include") Then Continue Do
+			q1 = InStr(sLine, """")
+			If q1 = 0 Then Continue Do
+			q2 = InStr(q1 + 1, sLine, """")
+			If q2 = 0 Then Continue Do
+			sPath = Mid(sLine, q1 + 1, q2 - q1 - 1)
+			sKey = LCase(sFolder & "|" & sPath)
+			If Seen.Contains(sKey) Then Continue Do
+			Seen.Add sKey
+			sPath = RenameIncludePath(sPath, sFile)
+			If sPath <> "" Then RenameAddFile sPath, Files, Keys
+		Loop
+		If pText <> 0 Then _Deallocate(pText)
+		iFile += 1
+	Loop
+End Sub
+
+Function frmRenameSymbol.ScanFile(ByRef FileName As WString, ByRef sWord As WString, bRecord As Boolean, bIncludeText As Boolean) As Integer
+	Dim As TabWindow Ptr tb = GetTab(FileName)
+	If tb <> 0 Then Return ScanEditor(@tb->txtCode, tb->FileName, sWord, bRecord, bIncludeText, 0, 0, tb->txtCode.LinesCount - 1, &h7FFFFFFF)
+	'Only the text: loading into an editor takes much time in a big project
+	Dim As WString Ptr pText = LoadFromFile(FileName)
+	If pText = 0 Then Return 0
+	If InStr(LCase(*pText), LCase(sWord)) = 0 Then _Deallocate(pText): Return 0
+	Split(Replace(Replace(*pText, WChr(13, 10), WChr(10)), WChr(13), WChr(10)), WChr(10), FileLines())
+	_Deallocate(pText)
+	Function = ScanEditor(0, FileName, sWord, bRecord, bIncludeText, 0, 0, UBound(FileLines), &h7FFFFFFF)
+	Erase FileLines
+End Function
+
+'The files of the scope "Project and included files": the ones of the project and all that they include. The other open projects
+'that have the file of the declaration (a library with its own project) are taken too
+Sub frmRenameSymbol.CollectFiles
+	If ScopeFiles.Count > 0 Then Exit Sub
+	Dim As WStringList ScopeKeys
+	If RenameIsProjectNode(MainNode) Then RenameAddNodeFiles MainNode, ScopeFiles, ScopeKeys
+	RenameAddFile tbStart->FileName, ScopeFiles, ScopeKeys
+	RenameAddIncludes ScopeFiles, ScopeKeys
+	If teTarget = 0 OrElse teTarget->FileName = "" Then Exit Sub
+	Dim As UString sDecl = RenameFileKey(teTarget->FileName)
+	For i As Integer = 0 To ptvExplorer->Nodes.Count - 1
+		Dim As TreeNode Ptr tn = ptvExplorer->Nodes.Item(i)
+		If tn = MainNode OrElse Not RenameIsProjectNode(tn) Then Continue For
+		Dim As WStringList Files, FileKeys
+		RenameAddNodeFiles tn, Files, FileKeys
+		RenameAddIncludes Files, FileKeys
+		If Not FileKeys.Contains(sDecl) Then Continue For
+		For j As Integer = 0 To Files.Count - 1
+			RenameAddFile Files.Item(j), ScopeFiles, ScopeKeys
+		Next
+	Next
+End Sub
+
+'Is the declaration in the places of the scope? If not, renaming the places leaves the declaration with the old name
+Function frmRenameSymbol.DeclarationOutside As Boolean
+	If teTarget = 0 OrElse teTarget->FileName = "" Then Return False
+	Dim As UString sDecl = RenameFileKey(teTarget->FileName), sLast
+	Select Case cboScope.ItemIndex
+	Case 0
+		Return sDecl <> RenameFileKey(tbStart->FileName) OrElse teTarget->StartLine < ProcStartLine OrElse teTarget->StartLine > ProcEndLine
+	Case 4
+		Return sDecl <> RenameFileKey(tbStart->FileName) OrElse teTarget->StartLine < SelStartLine OrElse teTarget->StartLine > SelEndLine
+	End Select
+	For k As Integer = 0 To OccCount - 1
+		If k = 0 OrElse Occs(k).FileName <> sLast Then
+			sLast = Occs(k).FileName
+			If RenameFileKey(sLast) = sDecl Then Return False
+		End If
+	Next
+	Return True
 End Function
 
 'Counts (and with bRecord adds to the list) the places of sWord in the scope
@@ -871,11 +1022,20 @@ Function frmRenameSymbol.ScanScope(ByRef sWord As WString, bRecord As Boolean, b
 		Dim As ExplorerElement Ptr ee
 		If MainNode <> 0 Then ee = MainNode->Tag
 		If CBool(ee <> 0) AndAlso CBool(ee->FileName <> 0) AndAlso EndsWith(LCase(*ee->FileName), ".vfp") Then
-			iFound = ScanProjectNode(MainNode, sWord, bRecord, bIncludeText)
+			Dim As WStringList Files, ScopeKeys
+			RenameAddNodeFiles MainNode, Files, ScopeKeys
+			For i As Integer = 0 To Files.Count - 1
+				iFound += ScanFile(Files.Item(i), sWord, bRecord, bIncludeText)
+			Next
 		Else
 			'No project: the open files
 			bOpenFiles = True
 		End If
+	Case 5
+		CollectFiles
+		For i As Integer = 0 To ScopeFiles.Count - 1
+			iFound += ScanFile(ScopeFiles.Item(i), sWord, bRecord, bIncludeText)
+		Next
 	Case Else
 		bOpenFiles = True
 	End Select
@@ -988,6 +1148,15 @@ Sub frmRenameSymbol.FindOccurrences
 	ElseIf Not bMember Then
 		sInfo &= " " & ML("The places after ""."" or ""->"" are not checked: they are members of types") & "."
 	End If
+	If DeclarationOutside Then sInfo &= " " & ML("The declaration is outside of the scope") & ": " & teTarget->FileName & "."
+	If cboScope.ItemIndex = 3 Then
+		For i As Integer = 0 To ptvExplorer->Nodes.Count - 1
+			If ptvExplorer->Nodes.Item(i) <> MainNode AndAlso RenameIsProjectNode(ptvExplorer->Nodes.Item(i)) Then
+				sInfo &= " " & ML("The other open projects are not searched") & "."
+				Exit For
+			End If
+		Next
+	End If
 	If UnknownCount > 0 Then sInfo &= " " & ML("Not checked, the type is not known (closed files)") & ": " & WStr(UnknownCount) & "."
 	Dim As Boolean bError
 	Dim As UString sCheck = CheckNewName(Trim(txtNew.Text), bError)
@@ -1000,6 +1169,80 @@ Sub frmRenameSymbol.CheckAll(Value As Boolean)
 		lvResults.ListItems.Item(i)->Checked = Value
 	Next
 End Sub
+
+Private Function RenameWriteBytes(ByRef FileName As WString, ByRef sBytes As String) As Boolean
+	Dim As Integer ff = FreeFile_, iSize
+	If Open(FileName For Output As #ff) <> 0 Then CloseFile_(ff): Return False
+	CloseFile_(ff)
+	ff = FreeFile_
+	If Open(FileName For Binary Access Read Write As #ff) <> 0 Then CloseFile_(ff): Return False
+	If Len(sBytes) > 0 Then Put #ff, , sBytes
+	iSize = LOF(ff)
+	CloseFile_(ff)
+	Return iSize = Len(sBytes)
+End Function
+
+'Renames the checked places iFirst..iLast of one closed file in the file itself: only the bytes of the names change, the encoding
+'and the ends of the lines stay. False: nothing was changed (UTF-16, UTF-32, or the file can not be read or written)
+Function frmRenameSymbol.RenameOnDisk(iFirst As Integer, iLast As Integer, bChecked() As Boolean, ByRef sNew As WString, ByRef iRenamed As Integer, ByRef iSkipped As Integer) As Boolean
+	Dim As UString FileName = Occs(iFirst).FileName, sWide
+	Dim As String sBytes, sOut, sLine, sNewBytes = Str(sNew)
+	Dim As Integer ff = FreeFile_, n, i, j, iLine, iDepth, iCount, iDone, iMissed, k = iFirst, kEnd, wl = Len(OldName)
+	Dim As Integer Positions(Any), Kinds(Any)
+	If Open(FileName For Binary Access Read As #ff) <> 0 Then CloseFile_(ff): Return False
+	n = LOF(ff)
+	If n > 0 Then sBytes = Space(n): Get #ff, , sBytes
+	CloseFile_(ff)
+	If n = 0 OrElse InStr(sBytes, Chr(0)) > 0 OrElse ..Left(sBytes, 2) = Chr(255, 254) OrElse ..Left(sBytes, 2) = Chr(254, 255) Then Return False
+	Do While i < n AndAlso k <= iLast
+		'The line without its end; each byte is one character of sWide: the letters of a name are in ASCII
+		j = i
+		Do While j < n AndAlso sBytes[j] <> 10 AndAlso sBytes[j] <> 13: j += 1: Loop
+		sLine = Mid(sBytes, i + 1, j - i)
+		sWide = WSpace(j - i)
+		For m As Integer = 0 To j - i - 1
+			sWide[m] = sLine[m]
+		Next
+		RenameScanLine sWide, OldName, iDepth, Positions(), Kinds(), iCount
+		If Occs(k).iLine = iLine Then
+			kEnd = k
+			Do While kEnd < iLast AndAlso Occs(kEnd + 1).iLine = iLine: kEnd += 1: Loop
+			For m As Integer = kEnd To k Step -1
+				If Not bChecked(m) Then Continue For
+				If Occs(m).Ordinal >= iCount Then iMissed += 1: Continue For
+				sLine = ..Left(sLine, Positions(Occs(m).Ordinal)) & sNewBytes & Mid(sLine, Positions(Occs(m).Ordinal) + wl + 1)
+				iDone += 1
+			Next
+			k = kEnd + 1
+		End If
+		If j < n Then
+			sLine &= Chr(sBytes[j])
+			If sBytes[j] = 13 AndAlso j + 1 < n AndAlso sBytes[j + 1] = 10 Then sLine &= Chr(10): j += 1
+			j += 1
+		End If
+		sOut &= sLine
+		i = j
+		iLine += 1
+	Loop
+	For m As Integer = k To iLast
+		If bChecked(m) Then iMissed += 1
+	Next
+	sOut &= Mid(sBytes, i + 1)
+	If iDone > 0 Then
+		'First a copy next to the file: it stays if the file itself can not be written
+		Dim As UString TempName = FileName & ".rename.tmp"
+		If Not RenameWriteBytes(TempName, sOut) Then Kill TempName: Return False
+		If AutoCreateBakFiles Then FileCopy FileName, GetBakFileName(FileName)
+		If Not RenameWriteBytes(FileName, sOut) Then
+			If FileLen(FileName) = n Then Kill TempName
+			Return False
+		End If
+		Kill TempName
+	End If
+	iRenamed += iDone
+	iSkipped += iMissed
+	Return True
+End Function
 
 Sub frmRenameSymbol.RenameChecked
 	Dim As UString sNew = Trim(txtNew.Text)
@@ -1022,6 +1265,7 @@ Sub frmRenameSymbol.RenameChecked
 		MsgBox ML("No places are checked"), ML("Rename Symbol"), mtInfo
 		Exit Sub
 	End If
+	If DeclarationOutside Then sCheck &= ML("The declaration is outside of the scope") & ": " & teTarget->FileName & ". "
 	If sCheck <> "" Then
 		If MsgBox(sCheck & WChr(13, 10) & WChr(13, 10) & ML("Rename anyway?"), ML("Rename Symbol"), mtWarning, btYesNo) <> mrYes Then Exit Sub
 	End If
@@ -1029,6 +1273,20 @@ Sub frmRenameSymbol.RenameChecked
 	For k As Integer = 0 To OccCount - 1
 		bChecked(k) = k < lvResults.ListItems.Count AndAlso lvResults.ListItems.Item(k)->Checked
 	Next
+	'The open files are changed in the editor (not saved), the closed ones on the disk: opening many files takes minutes
+	Dim As Integer iClosed, iOnDisk
+	Dim As Boolean bCounted
+	For k As Integer = 0 To OccCount - 1
+		If k = 0 OrElse Occs(k).FileName <> Occs(k - 1).FileName Then bCounted = False
+		If bChecked(k) AndAlso Not bCounted Then
+			bCounted = True
+			If GetTab(Occs(k).FileName) = 0 Then iClosed += 1
+		End If
+	Next
+	If iClosed > 0 Then
+		If MsgBox(ML("Closed files to change on the disk") & ": " & WStr(iClosed) & "." & WChr(13, 10) & ML("It can not be undone in the editor. Continue?"), ML("Rename Symbol"), mtWarning, btYesNo) <> mrYes Then Exit Sub
+	End If
+	Dim As WStringList DiskFiles
 	Dim As Integer iRenamed, iSkipped, iFiles, kEnd, wl = Len(OldName)
 	Dim As TabWindow Ptr tb
 	Dim As UString sLine
@@ -1043,6 +1301,13 @@ Sub frmRenameSymbol.RenameChecked
 		Next
 		If bAny Then
 			tb = GetTab(Occs(k).FileName)
+			If tb = 0 AndAlso RenameOnDisk(k, kEnd, bChecked(), sNew, iRenamed, iSkipped) Then
+				DiskFiles.Add Occs(k).FileName
+				iFiles += 1
+				k = kEnd + 1
+				Continue Do
+			End If
+			'UTF-16 or the file can not be written: in the editor
 			If tb = 0 Then tb = AddTab(Occs(k).FileName, , , True)
 			If tb = 0 Then
 				For m As Integer = k To kEnd
@@ -1069,10 +1334,20 @@ Sub frmRenameSymbol.RenameChecked
 	Loop
 	ModalResult = ModalResults.OK
 	CloseForm
+	'The declarations of the files changed on the disk are read again, as after a save in the editor
+	iOnDisk = DiskFiles.Count
+	If iOnDisk > 0 Then teTarget = 0: teProcedure = 0
+	For i As Integer = 0 To iOnDisk - 1
+		If Not IncludeFilesContains(DiskFiles.Item(i)) Then Continue For
+		RemoveGlobalTypeElements DiskFiles.Item(i)
+		If Not pLoadPaths->Contains(DiskFiles.Item(i)) Then pLoadPaths->Add DiskFiles.Item(i)
+		ThreadCounter(ThreadCreate_(@LoadOnlyFilePathOverwrite, @pLoadPaths->Item(pLoadPaths->IndexOf(DiskFiles.Item(i))), LoadThreadStack))
+	Next
 	Dim As UString sMessage = ML("Renamed") & ": " & OldName & " -> " & sNew & ", " & WStr(iRenamed) & " " & ML("places") & ", " & WStr(iFiles) & " " & ML("files")
 	If iSkipped > 0 Then sMessage &= ", " & ML("skipped") & ": " & WStr(iSkipped)
 	ShowMessages sMessage
-	If iFiles > 1 Then MsgBox sMessage & "." & WChr(13, 10) & ML("The changed files are not saved yet"), ML("Rename Symbol"), mtInfo
+	If iOnDisk > 0 Then sMessage &= ", " & ML("changed on the disk") & ": " & WStr(iOnDisk)
+	If iFiles > 1 Then MsgBox sMessage & "." & IIf(iFiles > iOnDisk, WChr(13, 10) & ML("The files changed in the editor are not saved yet"), ""), ML("Rename Symbol"), mtInfo
 End Sub
 
 'Takes the name under the cursor (or the selected name) of the tab
@@ -1136,6 +1411,14 @@ Function frmRenameSymbol.Start(tb As TabWindow Ptr) As Boolean
 		cboScope.ItemIndex = 3
 	Else
 		cboScope.ItemIndex = 2
+	End If
+	ScopeFiles.Clear
+	If CBool(cboScope.ItemIndex = 3 OrElse cboScope.ItemIndex = 2) AndAlso CBool(teTarget <> 0) AndAlso teTarget->FileName <> "" Then
+		'Declared in a file that the project only includes (a library): without it the declaration keeps the old name
+		Dim As UString sDecl = RenameFileKey(teTarget->FileName)
+		Dim As WStringList Files, ScopeKeys
+		If cboScope.ItemIndex = 3 Then RenameAddNodeFiles MainNode, Files, ScopeKeys
+		If Not ScopeKeys.Contains(sDecl) AndAlso (CBool(cboScope.ItemIndex = 3) OrElse CBool(GetTab(teTarget->FileName) = 0)) AndAlso FileExists(teTarget->FileName) AndAlso Not RenameIsCompilerFile(sDecl) Then cboScope.ItemIndex = 5
 	End If
 	txtOld.Text = OldName
 	txtNew.Text = OldName
