@@ -63,6 +63,7 @@ End Type
 		teTarget As TypeElement Ptr
 		AnalyzedCount As Integer
 		NameOnlyCount As Integer
+		UnknownCount As Integer 'Members in closed files whose type is not known
 		SelStartLine As Integer
 		SelEndLine As Integer
 		SelStartChar As Integer

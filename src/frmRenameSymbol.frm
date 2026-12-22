@@ -421,6 +421,26 @@ Private Function RenameResolveClosed(ByRef sName As WString, ByRef FileName As W
 	Return teAny
 End Function
 
+'Is there a variable of this name that the procedures see: Dim Shared, Common Shared, Extern
+Private Function RenameIsShared(ByRef sName As WString, pProject As GlobalTypeElements Ptr) As Boolean
+	Dim As WStringOrStringList Ptr Lists(1) = {pGlobalArgs}
+	If pProject <> 0 Then Lists(1) = @pProject->Args
+	For k As Integer = 0 To 1
+		If Lists(k) = 0 Then Continue For
+		Dim As Integer Idx = Lists(k)->IndexOf(sName)
+		If Idx < 0 Then Continue For
+		For i As Integer = Idx To Lists(k)->Count - 1
+			If LCase(Lists(k)->Item(i)) <> LCase(sName) Then Exit For
+			Dim As TypeElement Ptr te = Lists(k)->Object(i)
+			If te = 0 Then Continue For
+			Select Case te->ElementType
+			Case E_SharedVariable, E_CommonVariable, E_ExternVariable: Return True
+			End Select
+		Next
+	Next
+	Return False
+End Function
+
 'The first line of a procedure (with its body)
 Private Function RenameIsProcHeader(ByRef sTrim As WString) As Boolean
 	Dim As UString s = sTrim, sRest
@@ -444,41 +464,6 @@ Private Function RenameIsProcEnd(ByRef sTrim As WString) As Boolean
 	Return StartsWith(sTrim, "end sub") OrElse StartsWith(sTrim, "end function") OrElse StartsWith(sTrim, "end property") OrElse StartsWith(sTrim, "end operator") OrElse StartsWith(sTrim, "end constructor") OrElse StartsWith(sTrim, "end destructor")
 End Function
 
-'A declaration of the name in a procedure: Dim, Static, Var, ReDim, Const, or a parameter in the first line
-Private Function RenameLocalDeclPos(ByRef sLine As WString, ByRef sWordL As WString, bHeader As Boolean) As Integer
-	Dim As UString sL = LCase(sLine), sTrim = LTrim(LCase(sLine), Any !"\t ")
-	Dim As Integer iStart, iPos, k, wl = Len(sWordL)
-	If bHeader Then
-		iStart = InStr(sL, "(")
-		If iStart = 0 Then Return 0
-	ElseIf StartsWith(sTrim, "dim ") OrElse StartsWith(sTrim, "static ") OrElse StartsWith(sTrim, "var ") OrElse StartsWith(sTrim, "redim ") OrElse StartsWith(sTrim, "const ") Then
-		iStart = 1
-	Else
-		Return 0
-	End If
-	iPos = InStr(iStart, sL, sWordL)
-	Do While iPos > 0
-		If (CBool(iPos = 1) OrElse Not RenameIsIdentChar(sL[iPos - 2])) AndAlso (CBool(iPos + wl > Len(sL)) OrElse Not RenameIsIdentChar(sL[iPos + wl - 1])) AndAlso Not RenameAfterAs(sLine, iPos - 1) Then
-			k = iPos - 2
-			Do While k >= 0 AndAlso (sL[k] = 32 OrElse sL[k] = 9): k -= 1: Loop
-			If bHeader Then
-				'A parameter: after "(", "," or ByRef, ByVal, Const
-				If CBool(k >= 0) AndAlso (CBool(sL[k] = 40) OrElse CBool(sL[k] = 44) OrElse EndsWith(Left(sL, k + 1), "byref") OrElse EndsWith(Left(sL, k + 1), "byval") OrElse EndsWith(Left(sL, k + 1), "const")) Then Return iPos
-			ElseIf k < 0 OrElse (sL[k] <> 46 AndAlso sL[k] <> 62) Then
-				'Not a member and not in a value
-				Dim As Integer iEq = InStr(sL, "=")
-				If iEq = 0 OrElse iEq > iPos Then Return iPos
-			End If
-		End If
-		iPos = InStr(iPos + wl, sL, sWordL)
-	Loop
-	Return 0
-End Function
-
-Private Function RenameDeclaresLocal(ByRef sLine As WString, ByRef sWordL As WString, bHeader As Boolean) As Boolean
-	Return RenameLocalDeclPos(sLine, sWordL, bHeader) > 0
-End Function
-
 'The name of a type after "As" from iFrom (1-based): "As TPoint", "As TPoint Ptr", "As NS.TPoint"
 Private Function RenameTypeAfterAs(ByRef sL As WString, iFrom As Integer) As UString
 	Dim As Integer i = iFrom - 1, n = Len(sL), j
@@ -490,6 +475,137 @@ Private Function RenameTypeAfterAs(ByRef sL As WString, iFrom As Integer) As USt
 	j = i
 	Do While j < n AndAlso (RenameIsIdentChar(sL[j]) OrElse sL[j] = 46): j += 1: Loop
 	Return Mid(sL, i + 1, j - i)
+End Function
+
+'A declaration of the name in a statement of a procedure: Dim, Static, Var, ReDim, Const, or "For i As Integer" (bFor)
+Private Function RenameStatementDeclPos(ByRef sL As WString, ByRef sWordL As WString, ByRef bFor As Boolean, ByRef bReDim As Boolean) As Integer
+	Dim As Integer i, j, k, c, n = Len(sL), iParen
+	Dim As Boolean bNew = True, bDecl, bValue
+	Dim As UString sName
+	bFor = False
+	bReDim = False
+	Do While i < n
+		c = sL[i]
+		If c = 39 Then Exit Do 'A comment
+		If c = 34 Then
+			i += 1
+			Do While i < n AndAlso sL[i] <> 34: i += 1: Loop
+		ElseIf RenameIsIdentChar(c) Then
+			j = i
+			Do While j < n AndAlso RenameIsIdentChar(sL[j]): j += 1: Loop
+			sName = Mid(sL, i + 1, j - i)
+			If bNew Then
+				bNew = False
+				bFor = CBool(sName = "for")
+				bReDim = CBool(sName = "redim")
+				bDecl = bFor OrElse bReDim OrElse CBool(sName = "dim") OrElse CBool(sName = "static") OrElse CBool(sName = "var") OrElse CBool(sName = "const")
+			ElseIf bDecl AndAlso CBool(iParen = 0) AndAlso Not bValue AndAlso CBool(sName = sWordL) AndAlso Not RenameAfterAs(sL, i) Then
+				k = i - 1
+				Do While k >= 0 AndAlso (sL[k] = 32 OrElse sL[k] = 9): k -= 1: Loop
+				'Not a member and not the length in "String * N"; "For i = 0 To 5" declares nothing
+				If CBool(sL[k] <> 46) AndAlso CBool(sL[k] <> 62) AndAlso CBool(sL[k] <> 42) AndAlso (CBool(Not bFor) OrElse CBool(RenameTypeAfterAs(sL, j + 1) <> "")) Then Return i + 1
+			End If
+			i = j: Continue Do
+		ElseIf c = 40 OrElse c = 123 Then
+			iParen += 1
+		ElseIf c = 41 OrElse c = 125 Then
+			iParen -= 1
+		ElseIf iParen = 0 Then
+			Select Case c
+			Case 58: bNew = True: bDecl = False: bFor = False: bReDim = False: bValue = False 'The next statement
+			Case 61: bValue = True
+			Case 44: bValue = False 'The next name
+			End Select
+		End If
+		i += 1
+	Loop
+	bFor = False
+	bReDim = False
+	Return 0
+End Function
+
+'Counts the For blocks of a line in iDepth; gives True when the first of them is closed
+Private Function RenameForCloses(ByRef sL As WString, ByRef iDepth As Integer) As Boolean
+	Dim As Integer i, j, c, n = Len(sL), iParen
+	Dim As Boolean bNew = True, bNext
+	Dim As UString sName
+	Do While i < n
+		c = sL[i]
+		If c = 39 Then Exit Do
+		If c = 34 Then
+			i += 1
+			Do While i < n AndAlso sL[i] <> 34: i += 1: Loop
+		ElseIf RenameIsIdentChar(c) Then
+			j = i
+			Do While j < n AndAlso RenameIsIdentChar(sL[j]): j += 1: Loop
+			If bNew Then
+				bNew = False
+				sName = Mid(sL, i + 1, j - i)
+				bNext = CBool(sName = "next")
+				If sName = "for" Then iDepth += 1
+				If bNext Then
+					iDepth -= 1
+					If iDepth <= 0 Then Return True
+				End If
+			End If
+			i = j: Continue Do
+		ElseIf c = 40 Then
+			iParen += 1
+		ElseIf c = 41 Then
+			iParen -= 1
+		ElseIf c = 58 AndAlso iParen = 0 Then
+			bNew = True: bNext = False
+		ElseIf c = 44 AndAlso bNext Then
+			'"Next j, i"
+			iDepth -= 1
+			If iDepth <= 0 Then Return True
+		End If
+		i += 1
+	Loop
+	Return False
+End Function
+
+'A declaration of the name in a procedure: in a statement, or a parameter in the first line
+Private Function RenameLocalDeclPos(ByRef sLine As WString, ByRef sWordL As WString, bHeader As Boolean) As Integer
+	Dim As UString sL = LCase(sLine)
+	Dim As Integer iStart, iPos, k, wl = Len(sWordL)
+	Dim As Boolean bFor, bReDim
+	If Not bHeader Then Return RenameStatementDeclPos(sL, sWordL, bFor, bReDim)
+	iStart = InStr(sL, "(")
+	If iStart = 0 Then Return 0
+	iPos = InStr(iStart, sL, sWordL)
+	Do While iPos > 0
+		If (CBool(iPos = 1) OrElse Not RenameIsIdentChar(sL[iPos - 2])) AndAlso (CBool(iPos + wl > Len(sL)) OrElse Not RenameIsIdentChar(sL[iPos + wl - 1])) AndAlso Not RenameAfterAs(sLine, iPos - 1) Then
+			k = iPos - 2
+			Do While k >= 0 AndAlso (sL[k] = 32 OrElse sL[k] = 9): k -= 1: Loop
+			'A parameter: after "(", "," or ByRef, ByVal, Const
+			If CBool(k >= 0) AndAlso (CBool(sL[k] = 40) OrElse CBool(sL[k] = 44) OrElse EndsWith(Left(sL, k + 1), "byref") OrElse EndsWith(Left(sL, k + 1), "byval") OrElse EndsWith(Left(sL, k + 1), "const")) Then Return iPos
+		End If
+		iPos = InStr(iPos + wl, sL, sWordL)
+	Loop
+	Return 0
+End Function
+
+Private Function RenameDeclaresLocal(ByRef sLine As WString, ByRef sWordL As WString, bHeader As Boolean) As Boolean
+	Return RenameLocalDeclPos(sLine, sWordL, bHeader) > 0
+End Function
+
+'The line iDecl declares the name, and the declaration is seen at iLine: the one of a For only up to its Next
+'bShared: there is a shared variable of this name, ReDim resizes it and declares nothing
+Private Function RenameLocalSeen(Lines() As UString, iDecl As Integer, iLine As Integer, ByRef sWordL As WString, bHeader As Boolean, bShared As Boolean) As Boolean
+	If bHeader Then Return RenameDeclaresLocal(Lines(iDecl), sWordL, True)
+	Dim As UString sL = LCase(Lines(iDecl))
+	Dim As Boolean bFor, bReDim
+	Dim As Integer iDepth
+	If RenameStatementDeclPos(sL, sWordL, bFor, bReDim) = 0 Then Return False
+	If bReDim AndAlso bShared Then Return False
+	If bFor Then
+		For i As Integer = iDecl To iLine - 1
+			sL = LCase(Lines(i))
+			If RenameForCloses(sL, iDepth) Then Return False
+		Next
+	End If
+	Return True
 End Function
 
 'The type of a local name: "Dim p As TPoint", "Dim As TPoint p", "ByRef p As TPoint" in the first line of the procedure
@@ -590,7 +706,8 @@ End Function
 Function frmRenameSymbol.ScanEditor(ec As EditControl Ptr, ByRef FileName As WString, ByRef sWord As WString, bRecord As Boolean, bIncludeText As Boolean, Line1 As Integer, Char1 As Integer, Line2 As Integer, Char2 As Integer) As Integer
 	Dim As Integer Positions(Any), Kinds(Any), iDepth, iCount, iFound, wl = Len(sWord), nLines, iTypeDepth, iTypeAdd, iProcStart = -1
 	Dim As UString sLine, sTrim, sWordL = LCase(sWord), sTypeName
-	Dim As Boolean bParsed
+	Dim As Boolean bParsed, bShared
+	If bRecord AndAlso CBool(ec = 0) Then bShared = RenameIsShared(sWord, tbStart->txtCode.Content.Globals)
 	'Without an editor: the lines of a closed file in FileLines
 	If ec <> 0 Then nLines = ec->LinesCount Else nLines = UBound(FileLines) + 1
 	If bRecord AndAlso CBool(teTarget <> 0) AndAlso CBool(ec <> 0) Then
@@ -644,7 +761,7 @@ Function frmRenameSymbol.ScanEditor(ec As EditControl Ptr, ByRef FileName As WSt
 							bLocal = True
 						ElseIf iProcStart >= 0 Then
 							For j As Integer = iProcStart To i
-								If RenameDeclaresLocal(FileLines(j), sWordL, j = iProcStart) Then bLocal = True: Exit For
+								If RenameLocalSeen(FileLines(), j, i, sWordL, j = iProcStart, bShared) Then bLocal = True: Exit For
 							Next
 						End If
 						If Not bLocal Then teAt = RenameResolveClosed(sWord, FileName, i, teTarget, tbStart->txtCode.Content.Globals)
@@ -658,8 +775,9 @@ Function frmRenameSymbol.ScanEditor(ec As EditControl Ptr, ByRef FileName As WSt
 							If iProcStart >= 0 Then sType = RenameProcOwner(FileLines(iProcStart))
 						ElseIf sLeft <> "" Then
 							If iProcStart >= 0 Then
+								Dim As Boolean bLeftShared = RenameIsShared(sLeft, tbStart->txtCode.Content.Globals)
 								For j As Integer = iProcStart To i
-									sType = RenameLocalType(FileLines(j), sLeft, j = iProcStart)
+									If RenameLocalSeen(FileLines(), j, i, sLeft, j = iProcStart, bLeftShared) Then sType = RenameLocalType(FileLines(j), sLeft, j = iProcStart)
 									If sType <> "" Then Exit For
 								Next
 							End If
@@ -682,9 +800,10 @@ Function frmRenameSymbol.ScanEditor(ec As EditControl Ptr, ByRef FileName As WSt
 						.Checked = RenameSameDeclaration(teAt, teTarget)
 						.Text(4) = teAt->DisplayName & IIf(teAt->FileName <> "", " (" & GetFileName(teAt->FileName) & ", " & WStr(teAt->StartLine + 1) & ")", "")
 					Else
-						If Kinds(k) <> 2 Then NameOnlyCount += 1
 						'A name after "." or "->" is a member of some type: it is renamed only when the name itself is a member
-						.Checked = Kinds(k) <> 1 OrElse bMember
+						'In a closed file the type is not known here ("With", "a.b.Member", "f(x).Member"): it can be a member of another type
+						.Checked = Kinds(k) <> 1 OrElse (bMember AndAlso CBool(ec <> 0))
+						If CBool(Kinds(k) = 1) AndAlso bMember AndAlso CBool(ec = 0) Then UnknownCount += 1
 						'A field declared in the body of a type is not the name outside of it
 						If .Checked AndAlso CBool(Kinds(k) = 0) AndAlso Not bMember AndAlso Not RenameAfterAs(sLine, Positions(k)) Then
 							Dim As EditControlLine Ptr ECLine
@@ -699,6 +818,7 @@ Function frmRenameSymbol.ScanEditor(ec As EditControl Ptr, ByRef FileName As WSt
 								End Select
 							End If
 						End If
+						If .Checked AndAlso CBool(Kinds(k) <> 2) Then NameOnlyCount += 1
 						.Text(4) = IIf(Kinds(k) = 2, "", "?")
 					End If
 				End With
@@ -854,6 +974,7 @@ Sub frmRenameSymbol.FindOccurrences
 	OccCount = 0
 	AnalyzedCount = 0
 	NameOnlyCount = 0
+	UnknownCount = 0
 	ReDim Occs(15)
 	Dim As Integer iFound = ScanScope(OldName, True, chkText.Checked)
 	Dim As Integer iFiles
@@ -867,6 +988,7 @@ Sub frmRenameSymbol.FindOccurrences
 	ElseIf Not bMember Then
 		sInfo &= " " & ML("The places after ""."" or ""->"" are not checked: they are members of types") & "."
 	End If
+	If UnknownCount > 0 Then sInfo &= " " & ML("Not checked, the type is not known (closed files)") & ": " & WStr(UnknownCount) & "."
 	Dim As Boolean bError
 	Dim As UString sCheck = CheckNewName(Trim(txtNew.Text), bError)
 	If sCheck <> "" Then sInfo &= WChr(13, 10) & sCheck
@@ -994,12 +1116,20 @@ Function frmRenameSymbol.Start(tb As TabWindow Ptr) As Boolean
 		Dim As TypeElement Ptr te = tb->txtCode.Content.Functions.Object(i)
 		If te <> 0 AndAlso te->StartLine <= SelEndLine AndAlso te->EndLine >= SelEndLine Then teProcedure = te: Exit For
 	Next
+	'Types and enums are in the list too: their fields and items are not local names
+	Dim As Boolean bInProcedure
+	If teProcedure <> 0 Then
+		Select Case teProcedure->ElementType
+		Case E_Sub, E_Function, E_Property, E_Operator, E_Constructor, E_Destructor: bInProcedure = True
+		End Select
+	End If
 	'The scope at first
 	If SelStartLine <> SelEndLine Then
 		cboScope.ItemIndex = 4
-	ElseIf CBool(FindLocal(LCase(OldName)) <> 0) AndAlso Not bMember Then
-		cboScope.ItemIndex = 0
-	ElseIf CBool(teTarget <> 0) AndAlso CBool(teProcedure <> 0) AndAlso (Not RenameSameDeclaration(teTarget, teProcedure)) AndAlso EqualPaths(teTarget->FileName, tb->FileName) AndAlso CBool(teTarget->StartLine >= ProcStartLine) AndAlso CBool(teTarget->StartLine <= ProcEndLine) Then
+	ElseIf CBool(FindLocal(LCase(OldName)) <> 0) AndAlso (Not bMember) AndAlso CBool(bInProcedure OrElse CBool(teProcedure = 0)) Then
+		'Outside of the procedures: a name of a block of the module
+		cboScope.ItemIndex = IIf(bInProcedure, 0, 1)
+	ElseIf CBool(teTarget <> 0) AndAlso bInProcedure AndAlso (Not bMember) AndAlso (Not RenameSameDeclaration(teTarget, teProcedure)) AndAlso EqualPaths(teTarget->FileName, tb->FileName) AndAlso CBool(teTarget->StartLine >= ProcStartLine) AndAlso CBool(teTarget->StartLine <= ProcEndLine) Then
 		'Declared in the procedure: a parameter or a local
 		cboScope.ItemIndex = 0
 	ElseIf CBool(MainNode <> 0) AndAlso CBool(MainNode->Tag <> 0) AndAlso CBool(Cast(ExplorerElement Ptr, MainNode->Tag)->FileName <> 0) AndAlso EndsWith(LCase(*Cast(ExplorerElement Ptr, MainNode->Tag)->FileName), ".vfp") Then
