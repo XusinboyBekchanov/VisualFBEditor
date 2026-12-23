@@ -1483,6 +1483,10 @@ Namespace My.Sys.Forms
 					End If
 				End If
 				Controls.Remove Controls.IndexOf(Ctrl)
+			ElseIf st AndAlso st->ReadPropertyFunc AndAlso st->RemoveControlSub AndAlso st->IsControlFunc AndAlso CInt(st->IsControlFunc(Ctrl)) Then
+				' A control that is shown as a component (ToolTips) is not in Controls, but it is on its parent
+				Dim As Any Ptr AParent = st->ReadPropertyFunc(Ctrl, "Parent")
+				If AParent Then st->RemoveControlSub(AParent, Ctrl)
 			End If
 			If Objects.Contains(Ctrl) Then
 				If st AndAlso st->ReadPropertyFunc AndAlso st->WritePropertyFunc Then
