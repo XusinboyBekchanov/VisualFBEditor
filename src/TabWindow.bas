@@ -959,7 +959,13 @@ End Property
 Property TabWindow.FileName(ByRef Value As WString)
 	WLet(FFileName,  Value)
 	txtCode.Content.FileName = Value
+	If ptabCode->SelectedTab = @This Then UpdateMainCaption
 End Property
+
+'The title of the main window: the file name of this tab
+Sub TabWindow.UpdateMainCaption
+	pfrmMain->Caption = FileName & " - " & App.Title
+End Sub
 
 Operator TabWindow.Cast As TabPage Ptr
 	Return Cast(TabPage Ptr, @This)
@@ -1139,8 +1145,7 @@ Function TabWindow.SaveAs As Boolean
 		Caption = GetFileName(pSaveD->FileName)
 		tn->Text = Caption
 		mi->Caption = Caption
-		WLet(FFileName, pSaveD->FileName)
-		txtCode.Content.FileName = *FFileName
+		FileName = pSaveD->FileName
 		CheckExtension *FFileName
 		For i As Integer = 0 To SuggestionRows.Count - 1
 			With *Cast(MessageRow Ptr, SuggestionRows.Item(i))
@@ -1476,7 +1481,7 @@ Function TabWindow.ReadObjProperty(ByRef Obj As Any Ptr, ByRef PropertyName As S
 			Var Idx = Events.IndexOfKey(PropertyName, Obj)
 			If Idx <> -1 Then WLet(FLine, Events.Item(Idx)->Text)
 		Case E_Property, E_Field
-			'Var Pos1 = InStr(PropertyName, ".")
+			Var Pos1 = InStr(PropertyName, ".")
 			If Des <> 0 AndAlso st->ReadPropertyFunc <> 0 Then
 				pTemp = st->ReadPropertyFunc(Obj, PropertyName)
 			Else
@@ -1870,7 +1875,7 @@ Function TabWindow.WriteObjProperty(ByRef Obj As Any Ptr, ByRef PropertyName As 
 		If te = 0 Then Return False
 		If IsBase(te->TypeName, "My.Sys.Object") Then
 			If Des <> 0 AndAlso st->ReadPropertyFunc <> 0 Then
-				Return WriteObjProperty(st->ReadPropertyFunc(Obj, ..Left(PropertyName, Pos1 - 1)), Mid(PropertyName, Pos1 + 1), Value, , IIf(Cpnt = 0, Obj, Cpnt))
+				Return WriteObjProperty(st->ReadPropertyFunc(Obj, ..Left(PropertyName, Pos1 - 1)), Mid(PropertyName, Pos1 + 1), Value, FromText, IIf(Cpnt = 0, Obj, Cpnt))
 			End If
 		Else
 			Return False
@@ -2995,6 +3000,9 @@ Sub PropertyChanged(ByRef Sender As Control, ByRef Sender_Text As WString, IsCom
 				If PropertyName = "Menu" Then tb->Des->CheckTopMenuVisible
 				'Sender.Text = tb->ReadObjProperty(tb->Des->SelectedControl, PropertyName)
 				plvProperties->SelectedItem->Text(1) = SenderText
+			#else
+				'The loop below refreshes only the items of the first level, not the ones in an expanded item (Font.Bold)
+				If plvProperties->SelectedItem->ParentItem <> 0 Then plvProperties->SelectedItem->Text(1) = tb->ReadObjProperty(tb->Des->SelectedControl, PropertyName)
 			#endif
 			If PropertyName = "TabIndex" Then
 				For i As Integer = 2 To tb->cboClass.ItemCount - 1

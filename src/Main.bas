@@ -4464,6 +4464,7 @@ Function SaveProject(ByRef tnP As TreeNode Ptr, bWithQuestion As Boolean = False
 	'	MsgBox ML("Save file failure!") & Chr(13,10) & *ppe->FileName
 	'End If
 	If tnPr->Text <> GetFileName(WGet(ppe->FileName)) Then tnPr->Text = GetFileName(WGet(ppe->FileName))
+	If tnPr = MainNode Then lblLeft.Text = ML("Main Project") & ": " & MainNode->Text
 	tnPr->Tag = ppe
 	Return True
 End Function
@@ -17739,6 +17740,8 @@ Sub lvProperties_SelectedItemChanged(ByRef Designer As My.Sys.Object, ByRef Send
 	#endif
 	'If CtrlEdit = @pnlPropertyValue Then cboPropertyValue.Width = UnScaleX(lpRect.Right - lpRect.Left + 2)
 	'CtrlEdit->Visible = True
+	'The value was not in the list (an empty value): no change came, the next one is of the user
+	bNotChange = False
 	pnlPropertyValue.Visible = True
 	#ifdef __USE_JNI__
 		'Android: the editor is in the page of the list, over the list (the Spinner is transparent: the panel under it is
@@ -18669,11 +18672,7 @@ Sub tabCode_SelChange(ByRef Designer As My.Sys.Object, ByRef Sender As TabContro
 		tb->tbrTop.Buttons.Item("Code")->Checked = True: tbrTop_ButtonClick *tb->tbrTop.Designer, tb->tbrTop, *tb->tbrTop.Buttons.Item("Code")
 		'SetRightClosedStyle True, True
 	End If
-	If tb->FileName = "" Then
-		frmMain.Caption = tb->Caption & " - " & App.Title
-	Else
-		frmMain.Caption = tb->FileName & " - " & App.Title
-	End If
+	tb->UpdateMainCaption
 	ChangeFileEncoding tb->FileEncoding
 	ChangeNewLineType tb->NewLineType
 End Sub

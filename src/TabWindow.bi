@@ -258,6 +258,7 @@ Public:
 	Declare Function CloseTab(WithoutMessage As Boolean = False) As Boolean
 	Declare Function Save As Boolean
 	Declare Function SaveAs As Boolean
+	Declare Sub UpdateMainCaption
 	Declare Sub FillAllProperties
 	Declare Sub ChangeName(ByRef OldName As WString, ByRef NewName As WString)
 	Declare Function ReadObjProperty(ByRef Obj As Any Ptr, ByRef PropertyName As String, Cpnt As Any Ptr = 0) ByRef As WString
