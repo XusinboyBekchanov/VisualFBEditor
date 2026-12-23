@@ -233,6 +233,7 @@ Namespace My.Sys.Forms
 		ConstructionPart As Integer
 		InConstructionBlock As ConstructionBlock Ptr
 		Condition As String
+		OtherBranches As Integer 'the same block is opened also in other branches of #if, it has one end
 		Elements As WStringOrStringList
 	End Type
 	
@@ -272,6 +273,7 @@ Namespace My.Sys.Forms
 		InConstructionIndex As Integer
 		InConstructionPart As Integer
 		InWithConstruction As Integer
+		NotCompiled As Boolean 'the line is in a branch of #if that is not compiled
 		InCondition As String
 		FileList As WStringList Ptr
 		FileListLines As IntegerList Ptr
@@ -312,12 +314,15 @@ Namespace My.Sys.Forms
 		FileListsLines As List
 		Includes As WStringList
 		IncludeLines As IntegerList
+		IncludeConditions As WStringList 'the conditions of #if of Includes, "" - none (ConditionStack.Text)
+		AnalyzeOptions As String 'the arguments of the compiler that choose the platform (GetAnalyzeOptions)
 		CheckedFiles As WStringList
 		ConstructionBlocks As List
 		ExternalFiles As WStringList
 		ExternalFileLines As IntegerList
 		ExternalIncludes As WStringList
 		ExternalIncludesLoaded As Boolean
+		FileNotCompiled As Boolean 'the file is included only in branches of #if that are not compiled
 		OldIncludes As WStringList
 		OldIncludeLines As IntegerList
 		Namespaces As WStringOrStringList
@@ -332,7 +337,7 @@ Namespace My.Sys.Forms
 		Globals As GlobalTypeElements Ptr
 		Lines As List
 		Tag As Any Ptr
-		Declare Function ContainsIn(ByRef ClassName As String, ByRef ItemText As String, pList As WStringOrStringList Ptr, pFiles As WStringList Ptr, pFileLines As IntegerList Ptr, bLocal As Boolean = False, bAll As Boolean = False, TypesOnly As Boolean = False, ByRef te As TypeElement Ptr = 0, LineIndex As Integer = -1, pList2 As WStringOrStringList Ptr = 0, ByRef teOld As TypeElement Ptr = 0, CheckFile As Boolean = True) As Boolean
+		Declare Function ContainsIn(ByRef ClassName As String, ByRef ItemText As String, pList As WStringOrStringList Ptr, pFiles As WStringList Ptr, pFileLines As IntegerList Ptr, bLocal As Boolean = False, bAll As Boolean = False, TypesOnly As Boolean = False, ByRef te As TypeElement Ptr = 0, LineIndex As Integer = -1, pList2 As WStringOrStringList Ptr = 0, ByRef teOld As TypeElement Ptr = 0, CheckFile As Boolean = True, ByRef sChain As String = "") As Boolean
 		Declare Function IndexOfInList(List As WStringOrStringList, ByRef Matn As String, SelEndLine As Integer, InCondition As String) As Integer
 		Declare Function ContainsInList(List As WStringOrStringList, ByRef Matn As String, SelEndLine As Integer, InCondition As String, ByRef Index As Integer) As Boolean
 		Declare Function IndexOfInListFiles(pList As WStringOrStringList Ptr, ByRef Matn As String, Files As WStringList Ptr, FileLines As IntegerList Ptr) As Integer
@@ -832,6 +837,7 @@ Namespace My.Sys.Forms
 		OnLineRemoving            As Sub(ByRef Designer As My.Sys.Object, ByRef Sender As EditControl, ByVal CurrentLine As Integer)
 		OnLineRemoved             As Sub(ByRef Designer As My.Sys.Object, ByRef Sender As EditControl, ByVal CurrentLine As Integer)
 		OnUndoing                 As Sub(ByRef Designer As My.Sys.Object, ByRef Sender As EditControl)
+		OnTextChanging            As Sub(ByRef Designer As My.Sys.Object, ByRef Sender As EditControl)
 		OnUndo                    As Sub(ByRef Designer As My.Sys.Object, ByRef Sender As EditControl)
 		OnRedoing                 As Sub(ByRef Designer As My.Sys.Object, ByRef Sender As EditControl)
 		OnRedo                    As Sub(ByRef Designer As My.Sys.Object, ByRef Sender As EditControl)

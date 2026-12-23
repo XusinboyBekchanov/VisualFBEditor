@@ -23,6 +23,7 @@
 #include once "mff/Ruler.bi"
 #include once "file.bi"
 #include once "mff/MD2RTF.bi"
+#include once "mff/TimerComponent.bi"
 
 Common Shared As TreeNode Ptr MainNode
 
@@ -292,6 +293,13 @@ Public:
 	Declare Destructor
 End Type
 
+'The tab that waits for its analysis or is analyzed (Suggestions)
+Dim Shared As TabWindow Ptr SuggestionsTab
+
+Declare Sub LoadContent(ByRef Content As EditControlContent, Project As ProjectElement Ptr)
+Declare Sub RemoveSuggestionRows(Target As Any Ptr, bClosed As Boolean = False)
+Declare Sub CancelSuggestions(Project As ProjectElement Ptr = 0)
+Declare Sub EndSuggestions
 Declare Sub QuitThread(Project As ProjectElement Ptr, tb As TabWindow Ptr)
 Declare Sub SetLastThread(Project As ProjectElement Ptr, tb As TabWindow Ptr, ThreadID As Any Ptr)
 Declare Sub SetQuitThread(Project As ProjectElement Ptr, tb As TabWindow Ptr, Value As Boolean)
@@ -438,6 +446,20 @@ Declare Sub PipeCmd(ByRef file As WString, ByRef cmd As WString, MainThread As B
 #endif
 
 Declare Sub GetIncludeFiles(ByRef Content As EditControlContent, Project As ProjectElement Ptr)
+
+'The open #if blocks of a file
+Type ConditionStack
+	Count As Integer
+	Branch(Any) As Integer 'the condition of the current branch
+	Own(Any) As Integer 'the same without the branches before it
+	Before(Any) As Integer 'of the branches before it: 1 - one is true, -1 - not known, 0 - all are false
+	BranchText(Any) As String 'the same conditions as a text for EvaluateCondition
+	BeforeText(Any) As String
+	Inactive As Boolean 'the line is not compiled
+	Declare Sub AddLine(ByRef sLine As WString, ByRef sOptions As String)
+	Declare Function Text As String
+End Type
+Declare Function IsConditionInactive(ByRef sCondition As String, ByRef sOptions As String) As Boolean
 
 Declare Function GetIconName(ByRef FileName As WString, ppe As ProjectElement Ptr = 0) As String
 

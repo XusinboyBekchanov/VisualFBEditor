@@ -988,6 +988,7 @@ Sub RemoveGlobalTypeElements(ByRef FileName As WString)
 		If File Then
 			File->Includes.Clear
 			File->IncludeLines.Clear
+			File->IncludeConditions.Clear
 		End If
 		MutexUnlock tlockIncludeFiles
 		Dim As TypeElement Ptr te, te1
@@ -1107,10 +1108,7 @@ Function TabWindow.SaveTab As Boolean
 	#endif
 	If IncludeFilesContains(FileName) Then
 		RemoveGlobalTypeElements FileName
-		If Not pLoadPaths->Contains(FileName) Then
-			pLoadPaths->Add FileName
-		End If
-		ThreadCounter(ThreadCreate_(@LoadOnlyFilePathOverwrite, @pLoadPaths->Item(pLoadPaths->IndexOf(FileName)), LoadThreadStack))
+		ThreadCounter(ThreadCreate_(@LoadOnlyFilePathOverwrite, AddLoadPath(FileName), LoadThreadStack))
 	End If
 	Return True
 End Function
@@ -1144,13 +1142,12 @@ Function TabWindow.SaveAs As Boolean
 		WLet(FFileName, pSaveD->FileName)
 		txtCode.Content.FileName = *FFileName
 		CheckExtension *FFileName
-		MutexLock tlockSuggestions
-		For i As Integer = 0 To lvSuggestions.ListItems.Count - 1
-			If lvSuggestions.ListItems.Item(i)->Tag = @This Then
-				lvSuggestions.ListItems.Item(i)->Text(3) = *FFileName
-			End If
+		For i As Integer = 0 To SuggestionRows.Count - 1
+			With *Cast(MessageRow Ptr, SuggestionRows.Item(i))
+				If .Tag = @This Then .Texts(3) = *FFileName
+			End With
 		Next
-		MutexUnlock tlockSuggestions
+		ShowSuggestions
 		Dim As ExplorerElement Ptr ee = tn->Tag
 		Dim As TreeNode Ptr ptn = GetParentNode(tn)
 		If ee = 0 Then
@@ -1282,15 +1279,11 @@ Function TabWindow.CloseTab(WithoutMessage As Boolean = False) As Boolean
 		End Select
 	End If
 	QuitThread Project, @This
+	If SuggestionsTab = @This Then SuggestionsTab = 0
 	If Project = 0 Then
-		MutexLock tlockSuggestions
-		For i As Integer = lvSuggestions.ListItems.Count - 1 To 0 Step -1
-			If lvSuggestions.ListItems.Item(i)->Tag = @This Then
-				lvSuggestions.ListItems.Remove i
-			End If
-		Next
-		tpSuggestions->Caption = ML("Suggestions") & IIf(lvSuggestions.ListItems.Count = 0, "", " (" & lvSuggestions.ListItems.Count & " " & ML("Pos") & ")")
-		MutexUnlock tlockSuggestions
+		Dim As Integer iCount = SuggestionRows.Count
+		RemoveSuggestionRows @This, True
+		If SuggestionRows.Count <> iCount Then ShowSuggestions
 	End If
 	Var ptabCode = Cast(TabControl Ptr, This.Parent)
 	If ptabCode = 0 OrElse This.mi = 0 Then Return False
@@ -3507,6 +3500,13 @@ Function GetCorrectParam(ByVal Param As String) As String
 	Return Param
 End Function
 
+'The analysis reads the lines of the open tabs: it stops before their text changes
+Sub OnTextChangingEdit(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
+	Var tb = Cast(TabWindow Ptr, Sender.Tag)
+	If tb = 0 Then Exit Sub
+	If GetLastThread(tb->Project, tb) <> 0 Then QuitThread tb->Project, tb
+End Sub
+
 Sub OnUndoingEdit(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
 	Var tb = Cast(TabWindow Ptr, Sender.Tag)
 	If tb = 0 Then Exit Sub
@@ -4295,7 +4295,7 @@ Function AddSorted(tb As TabWindow Ptr, ByRef Text As WString, te As TypeElement
 	#endif
 	Var Idx = -1
 	If Starts <> "" AndAlso Not StartsWith(LCase(Text), LCase(Starts)) Then Return True
-	If (Not bKeywords) AndAlso CBool(Files = 0 OrElse ((Not Files->Contains(te->FileName, , , , Idx)) OrElse (FileLines <> 0) AndAlso (FileLines->Item(Idx) <> -1) AndAlso te->StartLine > FileLines->Item(Idx))) Then Return True
+	If (Not bKeywords) AndAlso CBool(Files = 0 OrElse ((Not Files->Contains(te->FileName, , , , Idx)) OrElse (FileLines <> 0) AndAlso (FileLines->Item(Idx) >= 0) AndAlso te->StartLine > FileLines->Item(Idx))) Then Return True
 	c += 1
 	If c > IntellisenseLimit Then Return False
 	Dim As String imgKeyNew = imgKey
@@ -4355,23 +4355,35 @@ Function AddSorted(tb As TabWindow Ptr, ByRef Text As WString, te As TypeElement
 	"in module " & ZGet(Ermn()) & " (Handler file: " & __FILE__ & ") "
 End Function
 
-Sub AddAllIncludedFiles(ByRef Files As WStringList, ByRef FileLines As IntegerList, ByRef Path As WString, OldFile As EditControlContent Ptr = 0)
-	If Not Files.Contains(Path) Then
-		Var Idx = Files.Add(Path)
-		FileLines.Insert Idx, -1
-		Dim As EditControlContent Ptr File = OldFile
-		If File = 0 Then File = IncludeFilesObject(Path)
-		If File <> 0 Then
-			'A copy: the threads of LoadFunctions add to the lists (#749)
-			Dim As WStringList Incs
-			Dim As IntegerList IncLines
-			CopyIncludes File, Incs, IncLines
-			For i As Integer = 0 To Incs.Count - 1
-				AddAllIncludedFiles Files, FileLines, Incs.Item(i), Incs.Object(i)
-			Next
-		End If
+'FileLines: -1 - all lines of the file are declared, -2 - the same, but the file is included only in branches of #if that
+'are not compiled (the code completion shows its names, another declaration of the same name is better)
+Sub AddAllIncludedFiles(ByRef Files As WStringList, ByRef FileLines As IntegerList, ByRef Path As WString, OldFile As EditControlContent Ptr = 0, ByRef sOptions As String = "", bNotCompiled As Boolean = False)
+	Dim As Integer Idx
+	If Files.Contains(Path, , , , Idx) Then
+		If bNotCompiled OrElse FileLines.Item(Idx) <> -2 Then Exit Sub
+		FileLines.Item(Idx) = -1
+	Else
+		Idx = Files.Add(Path)
+		FileLines.Insert Idx, IIf(bNotCompiled, -2, -1)
+	End If
+	Dim As EditControlContent Ptr File = OldFile
+	If File = 0 Then File = IncludeFilesObject(Path)
+	If File <> 0 Then
+		'A copy: the threads of LoadFunctions add to the lists (#749)
+		Dim As WStringList Incs, IncConditions
+		Dim As IntegerList IncLines
+		CopyIncludes File, Incs, IncLines, IncConditions
+		For i As Integer = 0 To Incs.Count - 1
+			AddAllIncludedFiles Files, FileLines, Incs.Item(i), Incs.Object(i), sOptions, bNotCompiled OrElse IsConditionInactive(IncConditions.Item(i), sOptions)
+		Next
 	End If
 End Sub
+
+'The include Index of the content is in a branch of #if that is not compiled
+Private Function IsIncludeNotCompiled(ByRef Content As EditControlContent, Index As Integer) As Boolean
+	If Index < 0 OrElse Index >= Content.IncludeConditions.Count Then Return False
+	Return IsConditionInactive(Content.IncludeConditions.Item(Index), Content.AnalyzeOptions)
+End Function
 
 Sub UpdateIncludedFilesList(ByRef Content As EditControlContent, ByRef Files As WStringList, ByRef FileLines As IntegerList, iSelStartLine As Integer)
 	With Content
@@ -4382,16 +4394,17 @@ Sub UpdateIncludedFilesList(ByRef Content As EditControlContent, ByRef Files As 
 			FileLines.Insert Idx, .ExternalFileLines.Item(i)
 		Next
 		For i As Integer = 0 To .ExternalIncludes.Count - 1
-			AddAllIncludedFiles Files, FileLines, .ExternalIncludes.Item(i)
+			AddAllIncludedFiles Files, FileLines, .ExternalIncludes.Item(i), , .AnalyzeOptions, CBool(.ExternalIncludes.Object(i) <> 0)
 		Next
 		For i As Integer = 0 To .Includes.Count - 1
 			If .IncludeLines.Item(i) > iSelStartLine Then Exit For
-			AddAllIncludedFiles Files, FileLines, .Includes.Item(i)
+			AddAllIncludedFiles Files, FileLines, .Includes.Item(i), , .AnalyzeOptions, IsIncludeNotCompiled(Content, i)
 		Next
 	End With
 End Sub
 
-Function AddExternalIncludes(ByRef Content As EditControlContent, ItemFile As EditControlContent Ptr, ByRef Path As WString, ByRef FileName As WString) As Boolean
+'The files from the main file to the file FileName and their includes before it (Object <> 0: not compiled)
+Private Function AddExternalIncludesOf(ByRef Content As EditControlContent, ItemFile As EditControlContent Ptr, ByRef Path As WString, ByRef FileName As WString, bAllBranches As Boolean) As Boolean
 	Dim As EditControlContent Ptr File = ItemFile
 	If File = 0 Then File = IncludeFilesObject(Path)
 	If File Then
@@ -4399,26 +4412,36 @@ Function AddExternalIncludes(ByRef Content As EditControlContent, ItemFile As Ed
 			Return True
 		End If
 		'A copy: the threads of LoadFunctions add to the lists (#749)
-		Dim As WStringList Incs
+		Dim As WStringList Incs, IncConditions
 		Dim As IntegerList IncLines
-		CopyIncludes File, Incs, IncLines
+		CopyIncludes File, Incs, IncLines, IncConditions
 		For i As Integer = 0 To Incs.Count - 1
 			If GetFolderName(Incs.Item(i)) <> GetFolderName(FileName) Then Continue For
 			If Content.CheckedFiles.Contains(Incs.Item(i)) Then Continue For
+			If (Not bAllBranches) AndAlso IsConditionInactive(IncConditions.Item(i), Content.AnalyzeOptions) Then Continue For
 			Content.CheckedFiles.Add Incs.Item(i)
-			If AddExternalIncludes(Content, Incs.Object(i), Incs.Item(i), FileName) Then
+			If AddExternalIncludesOf(Content, Incs.Object(i), Incs.Item(i), FileName, bAllBranches) Then
 				Var IncludedLine = IncLines.Item(i)
 				Content.ExternalFiles.Add File->FileName
 				Content.ExternalFileLines.Add IncludedLine - 1
 				For j As Integer = 0 To Incs.Count - 1
 					If IncLines.Item(j) > IncludedLine Then Exit For
-					Content.ExternalIncludes.Add Incs.Item(j)
+					Content.ExternalIncludes.Add Incs.Item(j), IIf(IsConditionInactive(IncConditions.Item(j), Content.AnalyzeOptions), Cast(Any Ptr, 1), 0)
 				Next
 				Return True
 			End If
 		Next
 	End If
 	Return False
+End Function
+
+Function AddExternalIncludes(ByRef Content As EditControlContent, ItemFile As EditControlContent Ptr, ByRef Path As WString, ByRef FileName As WString) As Boolean
+	Content.FileNotCompiled = False
+	If AddExternalIncludesOf(Content, ItemFile, Path, FileName, False) Then Return True
+	'The file is included only in a branch of #if that is not compiled
+	Content.CheckedFiles.Clear
+	Content.FileNotCompiled = AddExternalIncludesOf(Content, ItemFile, Path, FileName, True)
+	Return Content.FileNotCompiled
 End Function
 
 Sub FillFromConstructionBlock(cb As ConstructionBlock Ptr, ByRef Text As String)
@@ -5794,10 +5817,53 @@ End Sub
 '	Return sTemp
 'End Function
 
+'Dim As WString * (MAX_PATH + 1) FileName: the position after the brackets of the length, otherwise 1
+Private Function StartAfterLength(ByRef Text As WString) As Integer
+	Dim As String s = LTrim(Text)
+	If Left(s, 1) <> "*" OrElse Left(LTrim(Mid(s, 2)), 1) <> "(" Then Return 1
+	Dim As Integer iCount
+	For i As Integer = InStr(Text, "(") To Len(Text)
+		Select Case Mid(Text, i, 1)
+		Case "(": iCount += 1
+		Case ")": iCount -= 1: If iCount = 0 Then Return i + 1
+		End Select
+	Next
+	Return 1
+End Function
+
 Function GetChangedCommas(ByRef Value As WString, FromSecond As Boolean = False) As String
 	Dim As String ch, Text
 	Dim As Boolean b, bQ
 	Dim As Integer iCount = IIf(FromSecond, -1, 0)
+	Dim As Boolean bAscii = True
+	For i As Integer = 0 To Len(Value) - 1
+		If Value[i] > 127 Then bAscii = False: Exit For
+	Next
+	If bAscii Then
+		'The same in the text itself: below a new string is made for each character
+		Text = Value
+		For i As Integer = 0 To Len(Text) - 1
+			Select Case Text[i]
+			Case 34
+				bQ = Not bQ
+			Case Asc("("), Asc("{")
+				If Not bQ Then
+					iCount += 1
+					If iCount = 1 Then b = True
+				End If
+			Case Asc(")"), Asc("}")
+				If b AndAlso Not bQ Then
+					iCount -= 1
+					If iCount = 0 Then b = False
+				End If
+			Case Asc(",")
+				If b OrElse bQ Then Text[i] = Asc(";")
+			Case Asc("=")
+				If b OrElse bQ Then Text[i] = Asc("`")
+			End Select
+		Next
+		Return Text
+	End If
 	For i As Integer = 1 To Len(Value)
 		ch = Mid(Value, i, 1)
 		If ch = """" Then
@@ -6614,8 +6680,15 @@ End Function
 
 Function TabWindow.FindClassItemIndex(ByRef ItemName As WString) As Integer
 	If ItemName = "" Then Return -1
+	'GetClassItemName without a copy of the text of each item
 	For i As Integer = 0 To cboClass.Items.Count - 1
-		If GetClassItemName(i) = ItemName Then Return i
+		Dim As ComboBoxItem Ptr Item = cboClass.Items.Item(i)
+		If Item = 0 Then Continue For
+		If Item->Hint <> "" Then
+			If Item->Hint = ItemName Then Return i
+		ElseIf Item->Text = ItemName Then
+			Return i
+		End If
 	Next
 	Return -1
 End Function
@@ -6646,8 +6719,20 @@ End Function
 
 Function TabWindow.FindControlIndex(ArgName As String) As Integer
 	Dim i As Integer = 2
+	Dim As UString sName = LCase(ArgName)
+	Dim As Integer iFirst = IIf(Len(sName) = 0, 0, (*sName.vptr)[0])
 	For i = 2 To cboClass.Items.Count - 1
-		If LCase(GetClassItemName(i)) > LCase(ArgName) Then Return i
+		Dim As ComboBoxItem Ptr Item = cboClass.Items.Item(i)
+		If Item Then
+			'LCase only when the first characters do not decide
+			Dim As Integer c = IIf(Item->Hint <> "", Item->Hint[0], Item->Text[0])
+			If c >= 65 AndAlso c <= 90 Then c += 32
+			If c < 128 AndAlso iFirst < 128 Then
+				If c < iFirst Then Continue For
+				If c > iFirst Then Return i
+			End If
+		End If
+		If LCase(GetClassItemName(Item)) > sName Then Return i
 	Next
 	Return i
 End Function
@@ -6658,7 +6743,527 @@ Sub TabWindowFormDesign
 	tb->FormDesign
 End Sub
 
-Sub AnalyzeTab(Param As Any Ptr)
+'The tab or the project whose analysis came to the end (not stopped by QuitThread)
+Dim Shared As Any Ptr SuggestionsDone
+'Its rows (tlockSuggestions), tmrSuggestions shows them
+Dim Shared As List SuggestionResult
+'The running threads of AnalyzeTab (tlockSuggestions)
+Dim Shared As Integer AnalysesCount
+Dim Shared As My.Sys.Forms.TimerComponent tmrSuggestions
+Declare Sub tmrSuggestions_Timer(ByRef Designer As My.Sys.Object, ByRef Sender As My.Sys.Forms.TimerComponent)
+
+'The preprocessor conditions of the lines for AnalyzeContents: 1 - true, 0 - false, -1 - not known (both branches are
+'checked). The platform is the platform of the compilation, sOptions are the arguments of the compiler in lower case
+Private Function PlatformDefined(ByRef sName As String, ByRef sOptions As String) As Integer
+	If InStr(sOptions & " ", "-d " & sName & " ") > 0 OrElse InStr(sOptions, "-d " & sName & "=") > 0 Then Return 1
+	Dim As Integer bAndroid = InStr(sOptions, "-target ") > 0 AndAlso InStr(sOptions, "android") > 0
+	Dim As Integer bJS = InStr(sOptions, "-target js") > 0
+	Dim As Integer bWin, bLinux, bDarwin
+	If Not (bAndroid OrElse bJS) Then
+		If InStr(sOptions, "-target win") > 0 OrElse InStr(sOptions, "-target mingw") > 0 Then
+			bWin = True
+		ElseIf InStr(sOptions, "-target linux") > 0 Then
+			bLinux = True
+		ElseIf InStr(sOptions, "-target darwin") > 0 Then
+			bDarwin = True
+		ElseIf InStr(sOptions, "-target ") > 0 Then
+			Return -1
+		Else
+			#if defined(__FB_WIN32__)
+				bWin = True
+			#elseif defined(__FB_DARWIN__) OrElse defined(__USE_APPLE__)
+				bDarwin = True
+			#elseif defined(__FB_LINUX__)
+				bLinux = True
+			#else
+				Return -1
+			#endif
+		End If
+	End If
+	Dim As Integer bWasm = bJS OrElse InStr(sOptions, "-d __use_wasm__") > 0, bJNI = bAndroid OrElse InStr(sOptions, "-d __use_jni__") > 0
+	Dim As Integer bApple = InStr(sOptions, "-d __use_cocoa__") > 0 OrElse InStr(sOptions, "-d __use_uikit__") > 0
+	Dim As Integer bOther = bWasm OrElse bJNI OrElse bApple
+	Dim As Integer bGTK = Not bOther AndAlso (Not bWin OrElse InStr(sOptions, "-d __use_gtk__") > 0)
+	Select Case sName
+	Case "__fb_win32__": Return Abs(bWin)
+	Case "__fb_64bit__"
+		If bAndroid OrElse bJS OrElse InStr(sOptions, "-target ") > 0 OrElse InStr(sOptions, "-arch ") > 0 Then Return -1
+		Return IIf(InStr(sOptions, "-d __64bit__") > 0, 1, IIf(InStr(sOptions, "-d __32bit__") > 0, 0, -1))
+	Case "__fb_linux__": Return IIf(bAndroid, -1, Abs(bLinux))
+	Case "__fb_darwin__": Return Abs(bDarwin)
+	Case "__fb_unix__": Return IIf(bAndroid, -1, Abs(bLinux OrElse bDarwin))
+	Case "__fb_android__": Return Abs(bAndroid)
+	Case "__fb_js__": Return Abs(bJS)
+	Case "__fb_dos__", "__fb_cygwin__", "__fb_xbox__", "__fb_freebsd__", "__fb_openbsd__", "__fb_netbsd__", "__fb_solaris__": Return 0
+	'The defines of mff/SysUtils.bi
+	Case "__use_wasm__": Return Abs(bWasm)
+	Case "__use_jni__": Return Abs(bJNI)
+	Case "__use_cocoa__", "__use_uikit__": Return 0
+	Case "__use_apple__": Return Abs(bApple)
+	Case "__use_gtk__": Return Abs(bGTK)
+	Case "__use_gtk2__", "__use_gtk3__", "__use_gtk4__": Return IIf(bGTK, -1, 0)
+	Case "__use_winapi__": Return Abs(bWin AndAlso Not bGTK AndAlso Not bOther)
+	End Select
+	Return -1
+End Function
+
+'iLevel: 0 - Or, 1 - And, 2 - Not, defined(), brackets. Another expression is not known
+Private Function EvaluateCondition(ByRef s As String, ByRef p As Integer, ByRef sOptions As String, iLevel As Integer = 0) As Integer
+	Dim As Integer r, r2, iStart
+	If iLevel < 2 Then
+		r = EvaluateCondition(s, p, sOptions, iLevel + 1)
+		Do
+			p += Len(Mid(s, p)) - Len(LTrim(Mid(s, p), Any !"\t "))
+			iStart = p
+			Do While p <= Len(s) AndAlso IsArg(Asc(Mid(s, p, 1))): p += 1: Loop
+			Select Case Mid(s, iStart, p - iStart)
+			Case "or", "orelse"
+				If iLevel = 1 Then p = iStart: Return r
+				r2 = EvaluateCondition(s, p, sOptions, 1)
+				If r = 1 OrElse r2 = 1 Then r = 1 Else If r = -1 OrElse r2 = -1 Then r = -1 Else r = 0
+			Case "and", "andalso"
+				r2 = EvaluateCondition(s, p, sOptions, 2)
+				If r = 0 OrElse r2 = 0 Then r = 0 Else If r = -1 OrElse r2 = -1 Then r = -1 Else r = 1
+			Case Else
+				If p > Len(s) OrElse (p = iStart AndAlso Mid(s, p, 1) = ")") Then Return r
+				'A comparison or another operator: not known
+				If p = iStart Then p += 1
+				r = -1
+			End Select
+		Loop
+	End If
+	p += Len(Mid(s, p)) - Len(LTrim(Mid(s, p), Any !"\t "))
+	If Mid(s, p, 1) = "(" Then
+		p += 1
+		r = EvaluateCondition(s, p, sOptions, 0)
+		If Mid(s, p, 1) = ")" Then p += 1
+		Return r
+	End If
+	iStart = p
+	Do While p <= Len(s) AndAlso IsArg(Asc(Mid(s, p, 1))): p += 1: Loop
+	Dim As String sWord = Mid(s, iStart, p - iStart)
+	Select Case sWord
+	Case "not"
+		r = EvaluateCondition(s, p, sOptions, 2)
+		Return IIf(r = -1, -1, 1 - r)
+	Case "defined"
+		Dim As Integer p1 = InStr(p, s, "("), p2 = InStr(p, s, ")")
+		If p1 = 0 OrElse p2 < p1 Then Return -1
+		p = p2 + 1
+		Return PlatformDefined(Trim(Mid(s, p1 + 1, p2 - p1 - 1), Any !"\t "), sOptions)
+	Case "0", "false": Return 0
+	Case "1", "true": Return 1
+	Case ""
+		If p <= Len(s) AndAlso Mid(s, p, 1) <> ")" Then p += 1
+	End Select
+	Return -1
+End Function
+
+Sub ConditionStack.AddLine(ByRef sLine As WString, ByRef sOptions As String)
+	Dim As String s = LCase(Trim(sLine, Any !"\t "))
+	If Left(s, 1) <> "#" Then Exit Sub
+	Dim As Integer p = InStr(s, "'")
+	If p Then s = Left(s, p - 1)
+	s = Replace(s, !"\t", " ") & " "
+	p = 1
+	Dim As Integer iSpace = InStr(s, " ")
+	Dim As String sRest = Trim(Mid(s, iSpace + 1))
+	Select Case Left(s, iSpace - 1)
+	Case "#if", "#ifdef", "#ifndef"
+		If Count > UBound(Branch) Then ReDim Preserve Branch(Count + 15), Own(Count + 15), Before(Count + 15), BranchText(Count + 15), BeforeText(Count + 15)
+		Before(Count) = 0
+		If Left(s, 4) = "#if " Then
+			Branch(Count) = EvaluateCondition(sRest, p, sOptions)
+		Else
+			Branch(Count) = PlatformDefined(sRest, sOptions)
+			If Left(s, 8) = "#ifndef " AndAlso Branch(Count) <> -1 Then Branch(Count) = 1 - Branch(Count)
+			sRest = IIf(Left(s, 8) = "#ifndef ", "not ", "") & "defined(" & sRest & ")"
+		End If
+		Own(Count) = Branch(Count)
+		BranchText(Count) = "(" & sRest & ")"
+		BeforeText(Count) = "not (" & sRest & ")"
+		Count += 1
+	Case "#elseif", "#else"
+		If Count = 0 Then Exit Sub
+		If Before(Count - 1) <> 1 AndAlso Branch(Count - 1) <> 0 Then Before(Count - 1) = Branch(Count - 1)
+		'#if (not known) / #elseif (true) / #else: the last branch is not compiled
+		If Own(Count - 1) = 1 Then Before(Count - 1) = 1
+		Dim As Integer r = 1
+		If Left(s, 7) = "#elseif" Then r = EvaluateCondition(sRest, p, sOptions)
+		Own(Count - 1) = r
+		If Before(Count - 1) = 1 Then r = 0 Else If Before(Count - 1) = -1 AndAlso r = 1 Then r = -1
+		Branch(Count - 1) = r
+		BranchText(Count - 1) = BeforeText(Count - 1)
+		If Left(s, 7) = "#elseif" Then
+			BranchText(Count - 1) &= " and (" & sRest & ")"
+			BeforeText(Count - 1) &= " and not (" & sRest & ")"
+		End If
+	Case "#endif"
+		If Count > 0 Then Count -= 1
+	Case Else
+		Exit Sub
+	End Select
+	Inactive = False
+	For i As Integer = 0 To Count - 1
+		If Branch(i) = 0 Then Inactive = True
+	Next
+End Sub
+
+'All conditions of the line, "" - there is none
+Function ConditionStack.Text As String
+	Dim As String sResult
+	For i As Integer = 0 To Count - 1
+		sResult &= IIf(i, " and ", "") & BranchText(i)
+	Next
+	Return sResult
+End Function
+
+Function IsConditionInactive(ByRef sCondition As String, ByRef sOptions As String) As Boolean
+	If sCondition = "" Then Return False
+	Dim As Integer p = 1
+	Dim As String s = sCondition
+	Return CBool(EvaluateCondition(s, p, sOptions) = 0)
+End Function
+
+'The blocks of the parser at #if. A block can be opened in more than one branch and closed once after #endif
+'(#ifdef A / Type T Extends B / #else / Type T Extends C / #endif): every branch starts with the blocks that were open at
+'#if, after #endif the blocks of the compiled branch are open (the first branch if it is not known)
+Type ParserBranch
+	StartBlocks As List
+	StartConstructs As List
+	KeptBlocks As List
+	KeptConstructs As List
+	KeptValue As Integer '0 - no branch yet, 1 - not compiled, 2 - not known, 3 - compiled
+End Type
+
+Type ParserBranches
+	Conditions As ConditionStack
+	Branches As List
+	Declare Function AddLine(ByRef sLine As WString, ByRef sOptions As String, ByRef Blocks As List, ByRef Constructs As List, ByRef Types As WStringOrStringList, GlobalTypes As WStringOrStringList Ptr) As Boolean
+	Declare Destructor
+Private:
+	Declare Sub EndBranch(Branch As ParserBranch Ptr, iValue As Integer, ByRef Blocks As List, ByRef Constructs As List, ByRef Types As WStringOrStringList, GlobalTypes As WStringOrStringList Ptr)
+End Type
+
+Private Sub CopyList(ByRef FromList As List, ByRef ToList As List)
+	ToList.Clear
+	For i As Integer = 0 To FromList.Count - 1
+		ToList.Add FromList.Item(i)
+	Next
+End Sub
+
+Private Sub RemoveObjectFromList(ByRef FromList As WStringOrStringList, te As TypeElement Ptr)
+	For i As Integer = FromList.Count - 1 To 0 Step -1
+		If FromList.Object(i) = te Then FromList.Remove i: Exit Sub
+	Next
+End Sub
+
+Sub ParserBranches.EndBranch(Branch As ParserBranch Ptr, iValue As Integer, ByRef Blocks As List, ByRef Constructs As List, ByRef Types As WStringOrStringList, GlobalTypes As WStringOrStringList Ptr)
+	Dim As Integer iNewValue = IIf(iValue = 1, 3, IIf(iValue = -1, 2, 1))
+	Dim As List OtherBlocks
+	If iNewValue > Branch->KeptValue Then
+		CopyList Branch->KeptBlocks, OtherBlocks
+		CopyList Blocks, Branch->KeptBlocks
+		CopyList Constructs, Branch->KeptConstructs
+		Branch->KeptValue = iNewValue
+	Else
+		CopyList Blocks, OtherBlocks
+	End If
+	'The same type of the other branch: its members come into the kept one
+	For i As Integer = Branch->StartBlocks.Count To Min(OtherBlocks.Count, Branch->KeptBlocks.Count) - 1
+		Dim As ConstructionBlock Ptr Kept = Branch->KeptBlocks.Item(i), Other = OtherBlocks.Item(i)
+		If Kept = Other Then Continue For
+		Kept->OtherBranches += 1 + Other->OtherBranches
+		If Kept->Construction = 0 OrElse Other->Construction = 0 OrElse Kept->Construction = Other->Construction Then Continue For
+		If Kept->Construction->ElementType <> E_Type OrElse Other->Construction->ElementType <> E_Type Then Continue For
+		If LCase(Kept->Construction->Name) <> LCase(Other->Construction->Name) Then Continue For
+		RemoveObjectFromList Types, Other->Construction
+		If GlobalTypes Then RemoveObjectFromList *GlobalTypes, Other->Construction
+		Kept->Construction->Elements.Add Other->Construction->Name, Other->Construction
+	Next
+End Sub
+
+'True: the open blocks are changed
+Function ParserBranches.AddLine(ByRef sLine As WString, ByRef sOptions As String, ByRef Blocks As List, ByRef Constructs As List, ByRef Types As WStringOrStringList, GlobalTypes As WStringOrStringList Ptr) As Boolean
+	Dim As String s = LCase(Trim(sLine, Any !"\t "))
+	Dim As ParserBranch Ptr Branch
+	If StartsWith(s, "#if") Then
+		Branch = _New(ParserBranch)
+		CopyList Blocks, Branch->StartBlocks
+		CopyList Constructs, Branch->StartConstructs
+		Branches.Add Branch
+		Conditions.AddLine sLine, sOptions
+		Return False
+	End If
+	If Branches.Count = 0 OrElse Conditions.Count = 0 Then Return False
+	Branch = Branches.Item(Branches.Count - 1)
+	Dim As Integer iValue = Conditions.Branch(Conditions.Count - 1)
+	If StartsWith(s, "#else") Then
+		EndBranch Branch, iValue, Blocks, Constructs, Types, GlobalTypes
+		CopyList Branch->StartBlocks, Blocks
+		CopyList Branch->StartConstructs, Constructs
+		Conditions.AddLine sLine, sOptions
+		Return True
+	ElseIf StartsWith(s, "#endif") Then
+		EndBranch Branch, iValue, Blocks, Constructs, Types, GlobalTypes
+		'Without #else: nothing is opened or closed when all conditions are false
+		If Branch->KeptValue = 1 Then
+			CopyList Branch->StartBlocks, Blocks
+			CopyList Branch->StartConstructs, Constructs
+		Else
+			CopyList Branch->KeptBlocks, Blocks
+			CopyList Branch->KeptConstructs, Constructs
+		End If
+		_Delete(Branch)
+		Branches.Remove Branches.Count - 1
+		Conditions.AddLine sLine, sOptions
+		Return True
+	End If
+	Return False
+End Function
+
+Destructor ParserBranches
+	For i As Integer = 0 To Branches.Count - 1
+		_Delete(Cast(ParserBranch Ptr, Branches.Item(i)))
+	Next
+End Destructor
+
+'A parameter in the type of a procedure pointer (Cast(Sub(ByRef Sender As Control), ...), a As Function(x As Long) As Long):
+'its name is declared by the "As" after it
+Private Function IsParameterOfType(ByRef s As WString, iStart As Integer, iEnd As Integer, ByRef OldWord As String) As Boolean
+	Dim As String sNext = LTrim(Mid(s, iEnd + 1), Any !"\t ")
+	If Left(sNext, 1) = "(" Then
+		Dim As Integer p = InStr(sNext, ")")
+		If p = 0 Then Return False
+		sNext = LTrim(Mid(sNext, p + 1), Any !"\t ")
+	End If
+	If LCase(Left(sNext, 3)) <> "as " Then Return False
+	If OldWord = "byref" OrElse OldWord = "byval" Then Return True
+	Return InStr("(,", Right(" " & RTrim(Left(s, iStart - 1), Any !"\t "), 1)) > 0
+End Function
+
+'The arguments of the compiler that choose the platform, in lower case
+Private Function GetAnalyzeOptions(Project As ProjectElement Ptr) As String
+	Dim As String sResult
+	If Project Then
+		#ifdef __FB_WIN32__
+			sResult = WGet(IIf(tbt32Bit->Checked, Project->CompilationArguments32Windows, Project->CompilationArguments64Windows))
+		#else
+			sResult = WGet(IIf(tbt32Bit->Checked, Project->CompilationArguments32Linux, Project->CompilationArguments64Linux))
+		#endif
+	End If
+	If UseDefine <> "" Then sResult &= " -d " & UseDefine
+	sResult &= IIf(tbt32Bit->Checked, " -d __32bit__", " -d __64bit__") 'for __FB_64BIT__ (PlatformDefined)
+	Return LCase(sResult)
+End Function
+
+'The first declaration of the name up to the line z (a list sorted by name), -1: there is none
+Private Function IndexOfDeclared(ByRef DeclarationList As WStringOrStringList, ByRef MatnLCase As String, z As Integer) As Integer
+	Dim As Integer iFirst = DeclarationList.IndexOf(MatnLCase)
+	If iFirst = -1 Then Return -1
+	For i As Integer = iFirst To DeclarationList.Count - 1
+		If LCase(DeclarationList.Item(i)) <> MatnLCase Then Exit For
+		If Cast(TypeElement Ptr, DeclarationList.Object(i))->StartLine <= z Then Return i
+	Next
+	Return -1
+End Function
+
+'All members of the type are known: it is found with its members, and so are the types it extends
+Private Function IsKnownType(ecc As EditControlContent Ptr, ByRef TypeName As String, pFiles As WStringList Ptr, pFileLines As IntegerList Ptr, iDepth As Integer = 0) As Boolean
+	If TypeName = "" OrElse iDepth > 20 Then Return False
+	Dim As TypeElement Ptr te
+	Dim As Integer Idx = -1
+	If ecc->Enums.Contains(TypeName) OrElse ecc->Namespaces.Contains(TypeName) Then Return True
+	If ecc->Types.Contains(TypeName, , , , Idx) Then
+		te = ecc->Types.Object(Idx)
+	Else
+		If ecc->Globals Then
+			If ecc->IndexOfInListFiles(@ecc->Globals->Enums, TypeName, pFiles, pFileLines) <> -1 Then Return True
+			Idx = ecc->IndexOfInListFiles(@ecc->Globals->Types, TypeName, pFiles, pFileLines)
+			If Idx <> -1 Then te = ecc->Globals->Types.Object(Idx)
+		End If
+		If te = 0 Then
+			If ecc->IndexOfInListFiles(pGlobalEnums, TypeName, pFiles, pFileLines) <> -1 Then Return True
+			Idx = ecc->IndexOfInListFiles(pComps, TypeName, pFiles, pFileLines)
+			If Idx <> -1 Then
+				te = pComps->Object(Idx)
+			Else
+				Idx = ecc->IndexOfInListFiles(pGlobalTypes, TypeName, pFiles, pFileLines)
+				If Idx <> -1 Then te = pGlobalTypes->Object(Idx)
+			End If
+		End If
+	End If
+	'Without members: Type A As B, a type made by a macro or the other branch of #if. With itself in it: the first lines of
+	'the type are in both branches of #if
+	If te = 0 Then Return False
+	If te->Elements.Count = 0 OrElse CBool(te->Types.Contains(te->Name)) Then Return False
+	If te->TypeName = "" OrElse LCase(te->TypeName) = "object" OrElse LCase(te->TypeName) = "my.sys.object" Then Return True
+	Return IsKnownType(ecc, te->TypeName, pFiles, pFileLines, iDepth + 1)
+End Function
+
+'The name at iChar of the line z is not the declaration itself. The lines of another file are not comparable
+Private Function IsUse(te As TypeElement Ptr, ecc As EditControlContent Ptr, z As Integer, iChar As Integer) As Boolean
+	Return CBool(te->StartLine < z) OrElse CBool(iChar >= te->StartChar + Len(te->Name)) OrElse CBool(te->FileName <> ecc->FileName)
+End Function
+
+'A name can be declared more than once: in the branches of #if, the Get and the Let of a property, Overload. A use marks
+'one of the declarations
+Private Function IsNameUsed(ByRef DeclarationList As WStringOrStringList, Index As Integer) As Boolean
+	Dim As TypeElement Ptr te = DeclarationList.Object(Index)
+	If te->Used Then Return True
+	Dim As String sName = LCase(te->Name)
+	If sName = "" Then Return False
+	For i As Integer = 0 To DeclarationList.Count - 1
+		te = DeclarationList.Object(i)
+		If te->Used AndAlso LCase(te->Name) = sName Then Return True
+	Next
+	Return False
+End Function
+
+'A type can be declared in more than one branch of #if: a use marks the member of one of them
+Private Function IsMemberUsed(ByRef Types As WStringOrStringList, Index As Integer, MemberIndex As Integer) As Boolean
+	Dim As TypeElement Ptr te = Types.Object(Index)
+	If IsNameUsed(te->Elements, MemberIndex) Then Return True
+	Dim As String sType = LCase(te->Name), sMember = LCase(te->Elements.Item(MemberIndex))
+	If sType = "" Then Return False
+	For i As Integer = 0 To Types.Count - 1
+		If i = Index OrElse LCase(Types.Item(i)) <> sType Then Continue For
+		te = Types.Object(i)
+		For j As Integer = 0 To te->Elements.Count - 1
+			If LCase(te->Elements.Item(j)) = sMember AndAlso Cast(TypeElement Ptr, te->Elements.Object(j))->Used Then Return True
+		Next
+	Next
+	Return False
+End Function
+
+'False warnings: the counter of a loop can not be deleted, ReDim changes the array that is declared before it, the lines that
+'are not compiled (InactiveLines: "1" for such a line of the file) are of another platform
+Private Function IsUsedIndirectly(te As TypeElement Ptr, ByRef Contents As List, InactiveLines() As String, ByRef SharedNames As WStringList) As Boolean
+	For i As Integer = 0 To Contents.Count - 1
+		With *Cast(EditControlContent Ptr, Contents.Item(i))
+			If .FileName <> te->FileName Then Continue For
+			If te->StartLine < 0 OrElse te->StartLine >= .Lines.Count Then Return False
+			If Mid(InactiveLines(i), te->StartLine + 1, 1) = "1" Then Return True
+			If te->ElementType = E_SharedVariable Then Return SharedNames.Contains(LCase(te->Name))
+			If te->ElementType <> E_LocalVariable Then Return False
+			Dim As String s = LCase(Trim(*Cast(EditControlLine Ptr, .Lines.Item(te->StartLine))->Text, Any !"\t "))
+			Return StartsWith(s, "for ") OrElse CBool(InStr(s, ": for ") > 0) OrElse CBool(InStr(s, "redim preserve ") > 0) OrElse (StartsWith(s, "redim ") AndAlso SharedNames.Contains(LCase(te->Name)))
+		End With
+	Next
+	Return False
+End Function
+
+'The names of a file that is not in the project but is included by its files: Names - the ones that are used,
+'Members - the ones after "." or "->" (in a method also the other ones: "This." can be left out)
+Private Sub AddUsedNames(ByRef sText As String, ByRef Names As WStringList, ByRef Members As WStringList, Project As ProjectElement Ptr, tb As TabWindow Ptr)
+	Dim As Integer p = 1, n = Len(sText), iStart, iComment
+	Dim As String sWord, sOldWord
+	Dim As Boolean bMember, bDefinition, bMethod
+	Do While p <= n
+		Dim As Integer c = sText[p - 1], c2 = IIf(p < n, sText[p], 0)
+		If c = Asc("/") AndAlso c2 = Asc("'") Then
+			iComment += 1: p += 2
+		ElseIf iComment > 0 Then
+			If c = Asc("'") AndAlso c2 = Asc("/") Then iComment -= 1: p += 1
+			p += 1
+		ElseIf c = Asc("'") Then
+			Do While p <= n AndAlso sText[p - 1] <> 10: p += 1: Loop
+		ElseIf c = 34 Then
+			Dim As Boolean bEscape = CBool(p > 1) AndAlso CBool(sText[p - 2] = Asc("!"))
+			p += 1
+			Do While p <= n AndAlso sText[p - 1] <> 34 AndAlso sText[p - 1] <> 10
+				If bEscape AndAlso sText[p - 1] = Asc("\") Then p += 1
+				p += 1
+			Loop
+			If p <= n AndAlso sText[p - 1] = 34 Then p += 1
+			bMember = False
+		ElseIf IsArg(c) Then
+			iStart = p
+			Do While p <= n AndAlso IsArg(sText[p - 1]): p += 1: Loop
+			If GetQuitThread(Project, tb) Then Exit Sub
+			sWord = LCase(Mid(sText, iStart, p - iStart))
+			If Not bMember Then bDefinition = CBool(sOldWord = "sub") OrElse CBool(sOldWord = "function") OrElse CBool(sOldWord = "property") OrElse CBool(sOldWord = "constructor") OrElse CBool(sOldWord = "destructor")
+			If bDefinition Then
+				If bMember Then bMethod = True
+			Else
+				If CBool(sOldWord = "end") AndAlso CBool(sWord = "sub" OrElse sWord = "function" OrElse sWord = "property" OrElse sWord = "constructor" OrElse sWord = "destructor" OrElse sWord = "operator") Then bMethod = False: sWord = "end"
+				If CBool(bMember OrElse bMethod) AndAlso Not Members.Contains(sWord) Then Members.Add sWord
+				If (Not bMember) AndAlso Not Names.Contains(sWord) Then Names.Add sWord
+			End If
+			sOldWord = sWord
+			bMember = False
+		Else
+			If c = Asc(".") Then
+				bMember = CBool(c2 <> Asc("."))
+				If Not bMember Then p += 1 '".."
+			ElseIf CBool(c = Asc(">")) AndAlso CBool(p > 1) AndAlso CBool(sText[p - 2] = Asc("-")) Then
+				bMember = True
+			ElseIf c <> 32 AndAlso c <> 9 Then
+				bMember = False
+				sOldWord = ""
+			End If
+			p += 1
+		End If
+	Loop
+End Sub
+
+'AddUsedNames for the files in the folder of the file that includes them (and below it), not for libraries
+Private Sub AddNamesOfIncludes(File As EditControlContent Ptr, ByRef sPath As WString, ByRef Files As WStringList, ByRef Names As WStringList, ByRef Members As WStringList, ByRef sOptions As String, Project As ProjectElement Ptr, tb As TabWindow Ptr)
+	If File = 0 Then Exit Sub
+	Dim As WStringList Incs, IncConditions
+	Dim As IntegerList IncLines
+	CopyIncludes File, Incs, IncLines, IncConditions
+	Dim As UString sFolder = LCase(Replace(GetFolderName(sPath), "\", "/"))
+	Dim As UString sLibrary = LCase(Replace(GetFullPath(*MFFPath), "\", "/")) & "/"
+	For i As Integer = 0 To Incs.Count - 1
+		If GetQuitThread(Project, tb) Then Exit Sub
+		Dim As UString sFile = LCase(Replace(Incs.Item(i), "\", "/"))
+		If Files.Contains(sFile) OrElse (Not StartsWith(sFile, sFolder)) OrElse StartsWith(sFile, sLibrary) Then Continue For
+		If IsConditionInactive(IncConditions.Item(i), sOptions) Then Continue For
+		Files.Add sFile
+		Dim As String sText
+		Dim As TabWindow Ptr tbFile = GetTab(Incs.Item(i))
+		If tbFile Then
+			For z As Integer = 0 To tbFile->txtCode.Content.Lines.Count - 1
+				sText &= *Cast(EditControlLine Ptr, tbFile->txtCode.Content.Lines.Item(z))->Text & !"\n"
+			Next
+		Else
+			Dim As Integer Fn = FreeFile_
+			If Open(Incs.Item(i) For Binary Access Read As #Fn) = 0 Then
+				If LOF(Fn) > 0 Then
+					sText = String(LOF(Fn), 0)
+					Get #Fn, , sText
+				End If
+			End If
+			CloseFile_(Fn)
+		End If
+		AddUsedNames sText, Names, Members, Project, tb
+		Dim As EditControlContent Ptr Included = Incs.Object(i)
+		If Included = 0 Then Included = IncludeFilesObject(Incs.Item(i))
+		AddNamesOfIncludes Included, Incs.Item(i), Files, Names, Members, sOptions, Project, tb
+	Next
+End Sub
+
+'A name of a file, not of a procedure or a type: one name can have declarations in more than one file (Declare and Function,
+'Common, the branches of #if)
+Private Function IsGlobalName(te As TypeElement Ptr) As Boolean
+	Return CBool(te->ElementType <> E_LocalVariable) AndAlso CBool(te->ElementType <> E_Field) AndAlso CBool(te->OwnerTypeName = "")
+End Function
+
+'A library calls the procedure: it is also declared in a file that is not in the project (Files: the files of the project)
+Private Function IsDeclaredOutside(te As TypeElement Ptr, Functions As WStringOrStringList Ptr, ByRef Files As WStringList) As Boolean
+	Dim As Integer Idx
+	If Functions = 0 OrElse Not Functions->Contains(te->Name, , , , Idx) Then Return False
+	For i As Integer = Idx To Functions->Count - 1
+		Dim As TypeElement Ptr te1 = Functions->Object(i)
+		If te1 = 0 OrElse LCase(te1->Name) <> LCase(te->Name) Then Exit For
+		If CBool(te1->FileName <> "") AndAlso Not Files.Contains(LCase(Replace(te1->FileName, "\", "/"))) Then Return True
+	Next
+	Return False
+End Function
+
+'The names without a declaration and the declarations without a use. False: stopped by QuitThread
+Private Function AnalyzeContents(Param As Any Ptr, ByRef Rows As List) As Boolean
 	Dim As Object Ptr tbOrProject = Param
 	Dim As TabWindow Ptr tb1, tb
 	Dim As ProjectElement Ptr Project
@@ -6667,14 +7272,13 @@ Sub AnalyzeTab(Param As Any Ptr)
 	Else
 		Project = Cast(ProjectElement Ptr, tbOrProject)
 	End If
-	If GetQuitThread(Project, tb) Then SetLastThread Project, tb, 0: Exit Sub
+	If GetQuitThread(Project, tb) Then Return False
 	Dim As EditControlLine Ptr FECLine
 	Dim As Integer i, j, l, IzohBoshi, QavsBoshi, MatnBoshi, iC, t, u, tIndex, tIndex1, r, q, Pos1
 	Dim As WString Ptr s
-	Dim As Boolean bQ, LinePrinted, WithOldSymbol, bKeyWord, TwoDots, OneDot, bWithoutWith, CStyle, ContinueFromNext, bTypeAs, bInAsm, bFind
+	Dim As Boolean bQ, LinePrinted, WithOldSymbol, bKeyWord, TwoDots, OneDot, bWithoutWith, CStyle, bTypeAs, bInAsm, bFind
 	Dim As String KeyWord, Matn, MatnLCase, OldMatnLCase, MatnLCaseWithoutOldSymbol, MatnWithoutOldSymbol, OriginalCaseWord, TypeName1, OldTypeName
 	Dim As Integer iSelStartLine, iSelEndLine, iSelStartChar, iSelEndChar
-	Dim As ListViewItem Ptr LastItem
 	Dim As ECColorScheme Ptr sc
 	Dim As TypeElement Ptr te, te1, te2, Oldte
 	Dim As WStringOrStringList Ptr pkeywords
@@ -6684,6 +7288,7 @@ Sub AnalyzeTab(Param As Any Ptr)
 	Dim As List TabWindows
 	If Project Then
 		For i As Integer = 0 To Project->Contents.Count - 1
+			If GetQuitThread(Project, tb) Then Return False
 			tb1 = GetTab(Cast(EditControlContent Ptr, Project->Contents.Item(i))->FileName)
 			If tb1 Then
 				Contents.Add @tb1->txtCode.Content
@@ -6750,10 +7355,43 @@ Sub AnalyzeTab(Param As Any Ptr)
 			te->Used = False
 		Next
 	Next kk
+	Dim As String sOptions = GetAnalyzeOptions(Project)
+	Dim As WStringList UnknownMembers
+	UnknownMembers.Sorted = True
+	Dim As WStringList MacroNames, SharedNames 'used in the text of a macro or found as a keyword (Trans); Shared variables that are used
+	MacroNames.Sorted = True
+	SharedNames.Sorted = True
+	Dim As WStringList UsedNames, IncludedMembers, IncludedFiles 'global names that are used; members in the files that are only included
+	UsedNames.Sorted = True
+	IncludedMembers.Sorted = True
+	IncludedFiles.Sorted = True
+	For kk As Integer = 0 To Contents.Count - 1
+		IncludedFiles.Add LCase(Replace(Cast(EditControlContent Ptr, Contents.Item(kk))->FileName, "\", "/"))
+	Next
+	For kk As Integer = 0 To Contents.Count - 1
+		If GetQuitThread(Project, tb) Then Return False
+		ecc = Contents.Item(kk)
+		AddNamesOfIncludes ecc, ecc->FileName, IncludedFiles, UsedNames, IncludedMembers, sOptions, Project, tb
+	Next
+	If GetQuitThread(Project, tb) Then Return False
+	'The declarations of an open file are also in the lists of the project (of the file on the disk): a use can mark that copy
+	Dim As WStringList OpenFileNames, OpenFileUses
+	OpenFileNames.Sorted = True
+	OpenFileUses.Sorted = True
+	If Project Then
+		For i As Integer = 0 To TabWindows.Count - 1
+			If TabWindows.Item(i) Then OpenFileNames.Add LCase(Cast(EditControlContent Ptr, Contents.Item(i))->FileName)
+		Next
+	End If
+	Dim As String InactiveLines(Any)
+	ReDim InactiveLines(Contents.Count)
 	For kk As Integer = 0 To Contents.Count - 1
 		ecc = Contents.Item(kk)
+		Dim As ConditionStack Conditions
+		Dim As Boolean bMacro, bDefine
+		InactiveLines(kk) = String(ecc->Lines.Count, 48)
 		For z As Integer = 0 To ecc->Lines.Count - 1
-			If GetQuitThread(Project, tb) Then SetLastThread Project, tb, 0: Exit Sub
+			If GetQuitThread(Project, tb) Then Return False
 			FECLine = ecc->Lines.Items[z]
 			Dim As WStringList Ptr pFiles = FECLine->FileList
 			Dim As IntegerList Ptr pFileLines = FECLine->FileListLines
@@ -6761,6 +7399,14 @@ Sub AnalyzeTab(Param As Any Ptr)
 			If z > 0 Then iC = Cast(EditControlLine Ptr, ecc->Lines.Items[z - 1])->CommentIndex
 			s = FECLine->Text
 			l = Len(*s)
+			If iC = 0 AndAlso Not CStyle Then Conditions.AddLine *s, sOptions
+			If Conditions.Inactive OrElse ecc->FileNotCompiled Then InactiveLines(kk)[z] = Asc("1")
+			Dim As String sDirective = LCase(Left(LTrim(*s, Any !"\t "), 10))
+			'A #define goes on in the next line after " _"
+			bDefine = StartsWith(sDirective, "#define") OrElse (bDefine AndAlso CBool(z > 0) AndAlso EndsWith(RTrim(*Cast(EditControlLine Ptr, ecc->Lines.Items[z - 1])->Text, Any !"\t "), " _"))
+			If StartsWith(sDirective, "#macro") Then bMacro = True
+			If StartsWith(sDirective, "#endmacro") Then bMacro = False
+			Dim As Boolean bCondition = StartsWith(LCase(LTrim(*s, Any !"\t ")), "#if") OrElse StartsWith(LCase(LTrim(*s, Any !"\t ")), "#elseif")
 			bQ = False
 			j = 1
 			IzohBoshi = 0
@@ -6768,7 +7414,7 @@ Sub AnalyzeTab(Param As Any Ptr)
 			MatnBoshi = 0
 			IzohBoshi = 1
 			Do While j <= l
-				If GetQuitThread(Project, tb) Then SetLastThread Project, tb, 0: Exit Sub
+				If GetQuitThread(Project, tb) Then Return False
 				If iC = 0 AndAlso Mid(*s, j, 1) = """" Then
 					bQ = Not bQ
 					If bQ Then
@@ -6830,6 +7476,8 @@ Sub AnalyzeTab(Param As Any Ptr)
 								Else
 									bKeyWord = False
 									tIndex = -1
+									'Open FileName For Input As filenumber: no type
+									If OldMatnLCase = "as" AndAlso InStr(LCase(Left(*s, MatnBoshi - 1)), "open") > 0 AndAlso InStr(LCase(Left(*s, MatnBoshi - 1)), " for ") > 0 Then OldMatnLCase = "#"
 									OriginalCaseWord = ""
 									bInAsm = (FECLine->InAsm OrElse StartsWith(LCase(Trim(*s, Any !"\t ")), "asm")) AndAlso CBool(MatnLCase <> "asm")
 									If bInAsm Then
@@ -6858,7 +7506,7 @@ Sub AnalyzeTab(Param As Any Ptr)
 													OneDot = False
 												ElseIf te > 0 Then
 													tIndex = 0
-													If (te->StartLine < z) OrElse MatnBoshi > te->StartChar Then te->Used = True
+													If IsUse(te, ecc, z, MatnBoshi) Then te->Used = True
 													OriginalCaseWord = te->Name
 													If SyntaxHighlightingIdentifiers Then
 														Select Case te->ElementType
@@ -6897,7 +7545,7 @@ Sub AnalyzeTab(Param As Any Ptr)
 															OriginalCaseWord = ecc->Defines.Item(tIndex)
 															pkeywords = @ecc->Defines
 															te = ecc->Defines.Object(tIndex)
-															If (te->StartLine < z) OrElse MatnBoshi > te->StartChar Then te->Used = True
+															If IsUse(te, ecc, z, MatnBoshi) Then te->Used = True
 															If te > 0 AndAlso SyntaxHighlightingIdentifiers Then
 																sc = @ColorDefines
 															End If
@@ -6956,7 +7604,7 @@ Sub AnalyzeTab(Param As Any Ptr)
 													pkeywords = @Cast(ConstructionBlock Ptr, FECLine->InConstructionBlock)->Elements
 													OriginalCaseWord = te->Name
 													If SyntaxHighlightingIdentifiers Then
-														If (te->StartLine < z) OrElse MatnBoshi > te->StartChar Then te->Used = True
+														If IsUse(te, ecc, z, MatnBoshi) Then te->Used = True
 														Select Case te->ElementType
 														Case E_Sub
 															sc = @ColorSubs
@@ -6991,7 +7639,7 @@ Sub AnalyzeTab(Param As Any Ptr)
 														OriginalCaseWord = pkeywords->Item(tIndex)
 														te = pkeywords->Object(tIndex)
 														If te > 0 AndAlso SyntaxHighlightingIdentifiers Then
-															If (te->StartLine < z) OrElse MatnBoshi > te->StartChar Then te->Used = True
+															If IsUse(te, ecc, z, MatnBoshi) Then te->Used = True
 															Select Case te->ElementType
 															Case E_Sub
 																sc = @ColorSubs
@@ -7037,7 +7685,7 @@ Sub AnalyzeTab(Param As Any Ptr)
 														ElseIf ecc->ContainsIn(TypeName1, MatnLCaseWithoutOldSymbol, pGlobalEnums, pFiles, pFileLines, True, , , te) Then
 														End If
 														If te > 0 Then
-															If (te->StartLine < z) OrElse MatnBoshi > te->StartChar Then te->Used = True
+															If IsUse(te, ecc, z, MatnBoshi) Then te->Used = True
 															OriginalCaseWord = te->Name
 															tIndex = 0
 															If SyntaxHighlightingIdentifiers Then
@@ -7087,7 +7735,7 @@ Sub AnalyzeTab(Param As Any Ptr)
 										If Not OneDot Then
 											'Module
 											If (tIndex = -1) AndAlso ((OldMatnLCase <> "as") OrElse WithOldSymbol) Then
-												tIndex = ecc->Args.IndexOf(MatnLCase)
+												tIndex = IndexOfDeclared(ecc->Args, MatnLCase, z)
 												If tIndex <> -1 Then
 													If Cast(TypeElement Ptr, ecc->Args.Object(tIndex))->StartLine > z Then
 														tIndex = -1
@@ -7096,7 +7744,7 @@ Sub AnalyzeTab(Param As Any Ptr)
 														pkeywords = @ecc->Args
 														te = Cast(TypeElement Ptr, ecc->Args.Object(tIndex))
 														If te > 0 AndAlso SyntaxHighlightingIdentifiers Then
-															If (te->StartLine < z) OrElse MatnBoshi > te->StartChar Then te->Used = True
+															If IsUse(te, ecc, z, MatnBoshi) Then te->Used = True
 															Select Case te->ElementType
 															Case E_EnumItem
 																sc = @ColorEnumMembers
@@ -7116,7 +7764,7 @@ Sub AnalyzeTab(Param As Any Ptr)
 											
 											If Not bInAsm Then
 												If tIndex = -1 AndAlso (OldMatnLCase <> "as") Then
-													tIndex = ecc->Procedures.IndexOf(MatnLCase)
+													tIndex = IndexOfDeclared(ecc->Procedures, MatnLCase, z)
 													If tIndex <> -1 Then
 														If Cast(TypeElement Ptr, ecc->Procedures.Object(tIndex))->StartLine > z Then
 															tIndex = -1
@@ -7126,7 +7774,7 @@ Sub AnalyzeTab(Param As Any Ptr)
 															te = Cast(TypeElement Ptr, ecc->Procedures.Object(tIndex))
 															If te > 0 AndAlso SyntaxHighlightingIdentifiers Then
 																If Not te->Used Then
-																	If (te->StartLine < z) OrElse MatnBoshi > te->StartChar Then
+																	If IsUse(te, ecc, z, MatnBoshi) Then
 																		te->Used = True
 																		If te->Declaration Then
 																			bFind = False
@@ -7175,6 +7823,17 @@ Sub AnalyzeTab(Param As Any Ptr)
 													End If
 												End If
 												
+												'#define CtrlHandle HWND: also after "As"
+												If tIndex = -1 Then
+													tIndex = IndexOfDeclared(ecc->Defines, MatnLCase, z)
+													If tIndex <> -1 Then
+														te = ecc->Defines.Object(tIndex)
+														te->Used = True
+														pkeywords = @ecc->Defines
+														OriginalCaseWord = ecc->Defines.Item(tIndex)
+													End If
+												End If
+												
 												If tIndex = -1 Then
 													tIndex = ecc->Types.IndexOf(MatnLCase)
 													If tIndex <> -1 Then
@@ -7182,7 +7841,7 @@ Sub AnalyzeTab(Param As Any Ptr)
 														If (Not bTypeAs) AndAlso te->StartLine > z Then
 															tIndex = -1
 														Else
-															If (te->StartLine < z) OrElse MatnBoshi > te->StartChar Then te->Used = True
+															If IsUse(te, ecc, z, MatnBoshi) Then te->Used = True
 															If SyntaxHighlightingIdentifiers Then sc = @ColorGlobalTypes
 															'tb->OriginalCaseWord = tb->txtCode.Types.Item(tIndex)
 															pkeywords = @ecc->Types
@@ -7197,7 +7856,7 @@ Sub AnalyzeTab(Param As Any Ptr)
 														If (Not bTypeAs) AndAlso te->StartLine > z Then
 															tIndex = -1
 														Else
-															If (te->StartLine < z) OrElse MatnBoshi > te->StartChar Then te->Used = True
+															If IsUse(te, ecc, z, MatnBoshi) Then te->Used = True
 															If SyntaxHighlightingIdentifiers Then sc = @ColorGlobalEnums
 															'tb->OriginalCaseWord = tb->txtCode.Enums.Item(tIndex)
 															pkeywords = @ecc->Enums
@@ -7212,7 +7871,7 @@ Sub AnalyzeTab(Param As Any Ptr)
 														If te->StartLine > z Then
 															tIndex = -1
 														Else
-															If (te->StartLine < z) OrElse MatnBoshi > te->StartChar Then te->Used = True
+															If IsUse(te, ecc, z, MatnBoshi) Then te->Used = True
 															If SyntaxHighlightingIdentifiers Then sc = @ColorGlobalNamespaces
 															'tb->OriginalCaseWord = tb->txtCode.Namespaces.Item(tIndex)
 															pkeywords = @ecc->Namespaces
@@ -7463,72 +8122,52 @@ Sub AnalyzeTab(Param As Any Ptr)
 											'Mid(*FECLine->Text, MatnBoshi + IIf(WithOldSymbol, 1, 0), j - MatnBoshi + 1) = OriginalCaseWord
 										End If
 									ElseIf tIndex = -1 Then
-										If IsNumeric(Matn) OrElse IsNumeric(MatnWithoutOldSymbol) Then
+										'No name begins with a digit (0LL, 1.5f)
+										If IsNumeric(Matn) OrElse IsNumeric(MatnWithoutOldSymbol) OrElse CBool(Asc(Matn) >= 48 AndAlso Asc(Matn) <= 57) Then
 											If InStr(Matn, ".") Then
 												sc = @RealNumbers
 											Else
 												sc = @Numbers
 											End If
+										ElseIf Conditions.Inactive OrElse ecc->FileNotCompiled OrElse bCondition OrElse CBool(Matn = "#") OrElse CBool(Matn = "$") OrElse CBool(OneDot AndAlso StartsWith(LCase(LTrim(*s, Any !"\t ")), "operator ")) Then
+											'Not compiled; a name without a value is allowed in #if
+											sc = @Identifiers
+										ElseIf OneDot AndAlso Not IsKnownType(ecc, ecc->GetLeftArgTypeName(z, MatnBoshi - IIf(r = 46, 2, 3)), pFiles, pFileLines) Then
+											'The type on the left is not known: neither are its members
+											If Not UnknownMembers.Contains(MatnLCase) Then UnknownMembers.Add MatnLCase
+											sc = @Identifiers
 										Else
 											sc = @Identifiers
-											If (Not CStyle) AndAlso CBool(Matn <> "_") AndAlso CBool(OldMatnLCase <> "defined") AndAlso CBool(OldMatnLCase <> "ifdef") AndAlso CBool(OldMatnLCase <> "ifndef") AndAlso CBool(r <> Asc("&")) AndAlso (Not StartsWith(Trim(LCase(*s), Any !"\t "), "#define")) AndAlso (Not StartsWith(Trim(LCase(*s), Any !"\t "), "#undef")) Then
-												If GetQuitThread(Project, tb) Then SetLastThread Project, tb, 0: Exit Sub
-												MutexLock tlockSuggestions
-												ThreadsEnter
-												Dim As Integer ii = 0, AddIndex = -1
-												Dim As UString ErrorText = ML("Error: Identifier not declared") & ", " & Matn & ". " & ML("Declare it")
-												Dim As UString FileName_ = ecc->FileName
-												Dim As UString ProjectFileName_
-												If Project Then ProjectFileName_ = *Project->FileName
-												If LastItem Then ii = LastItem->Index + IIf(ContinueFromNext, 1, 0)
-												ContinueFromNext = False
-												Do While ii < lvSuggestions.ListItems.Count
-													If GetQuitThread(Project, tb) Then ThreadsLeave: MutexUnlock tlockSuggestions: SetLastThread Project, tb, 0: Exit Sub
-													LastItem = lvSuggestions.ListItems.Item(ii)
-													With *LastItem
-														If Project Then
-															If .Text(4) < ProjectFileName_ Then ii += 1: Continue Do
-															If .Text(4) > ProjectFileName_ Then AddIndex = ii: Exit Do
-														Else
-															If .Text(3) < FileName_ Then ii += 1: Continue Do
-															If .Text(3) > FileName_ Then AddIndex = ii: Exit Do
-															If tb->IsNew AndAlso .Tag < tb Then ii += 1: Continue Do
-															If tb->IsNew AndAlso .Tag > tb Then AddIndex = ii: Exit Do
-														End If
-														If .Text(0) = ErrorText AndAlso .Text(1) = WStr(z + 1) AndAlso .Text(2) = WStr(MatnBoshi) AndAlso .Text(3) = FileName_ AndAlso .Text(4) = ProjectFileName_ Then ContinueFromNext = True: Exit Do
-														'If Not .Text(0) = ErrorText Then
-														'	?WStr(z + 1), ii, .Text(0), ErrorText, GetCurrentThreadId
-														'End If
-														.ImageKey = "Error"
-														.Text(0) = ErrorText
-														.Text(1) = WStr(z + 1)
-														.Text(2) = WStr(MatnBoshi)
-														.Text(3) = FileName_
-														.Text(4) = ProjectFileName_
-														.Tag = TabWindows.Item(kk)
-														ContinueFromNext = True
-														Exit Do
-													End With
-												Loop
-												If Not ContinueFromNext Then
-													LastItem = *lvSuggestions.ListItems.Add(ErrorText, "Error", , , AddIndex)
-													With *LastItem
-														.Text(1) = WStr(z + 1)
-														.Text(2) = WStr(MatnBoshi)
-														.Text(3) = FileName_
-														.Text(4) = ProjectFileName_
-														.Tag = TabWindows.Item(kk)
-														ContinueFromNext = True
-													End With
-													'If tpSuggestions->Caption <> ML("Suggestions") & IIf(lvSuggestions.ListItems.Count, " (" & lvSuggestions.ListItems.Count & " " & ML("Pos") & ")", "") Then
-													'	tpSuggestions->Caption = ML("Suggestions") & IIf(lvSuggestions.ListItems.Count, " (" & lvSuggestions.ListItems.Count & " " & ML("Pos") & ")", "")
-													'End If
-												End If
-												ThreadsLeave
-												MutexUnlock tlockSuggestions
+											If (Not CStyle) AndAlso CBool(IsParameterOfType(*s, MatnBoshi, j, OldMatnLCase) = False) AndAlso CBool(Matn <> "_") AndAlso CBool(OldMatnLCase <> "defined") AndAlso CBool(OldMatnLCase <> "ifdef") AndAlso CBool(OldMatnLCase <> "ifndef") AndAlso CBool(r <> Asc("&")) AndAlso (Not StartsWith(Trim(LCase(*s), Any !"\t "), "#define")) AndAlso (Not StartsWith(Trim(LCase(*s), Any !"\t "), "#undef")) Then
+												If GetQuitThread(Project, tb) Then Return False
+												Dim As MessageRow Ptr Row = _New(MessageRow)
+												Row->Texts(0) = ML("Error: Identifier not declared") & ", " & Matn & ". " & ML("Declare it")
+												Row->Texts(1) = WStr(z + 1)
+												Row->Texts(2) = WStr(MatnBoshi)
+												Row->Texts(3) = ecc->FileName
+												If Project Then Row->Texts(4) = *Project->FileName
+												Row->ImageKey = "Error"
+												Row->Tag = TabWindows.Item(kk)
+												Row->Target = Param
+												Rows.Add Row
 											End If
 										End If
 									End If
+								End If
+								If (bDefine OrElse bMacro OrElse (CBool(te = 0) AndAlso CBool(tIndex <> -1))) AndAlso CBool(OldMatnLCase <> "#define") AndAlso CBool(OldMatnLCase <> "#macro") Then
+									If Not MacroNames.Contains(MatnLCaseWithoutOldSymbol) Then MacroNames.Add MatnLCaseWithoutOldSymbol
+								End If
+								If CBool(te <> 0) AndAlso CBool(te->ElementType = E_SharedVariable) AndAlso IsUse(te, ecc, z, MatnBoshi) AndAlso Not SharedNames.Contains(LCase(te->Name)) Then SharedNames.Add LCase(te->Name)
+								If CBool(te <> 0) AndAlso (Not OneDot) AndAlso IsGlobalName(te) AndAlso CBool(LCase(te->Name) = MatnLCaseWithoutOldSymbol) AndAlso IsUse(te, ecc, z, MatnBoshi) AndAlso Not UsedNames.Contains(MatnLCaseWithoutOldSymbol) Then
+									Select Case OldMatnLCase
+									Case "sub", "function", "property", "type", "union", "enum", "namespace", "#define", "#macro"
+									Case Else
+										If Not (StartsWith(sDirective, "common") OrElse StartsWith(sDirective, "extern")) Then UsedNames.Add MatnLCaseWithoutOldSymbol
+									End Select
+								End If
+								If CBool(OpenFileNames.Count > 0) AndAlso CBool(te <> 0) AndAlso CBool(te->ElementType <> E_LocalVariable) AndAlso CBool(LCase(te->Name) = MatnLCaseWithoutOldSymbol) AndAlso CBool(te->StartLine <> z OrElse te->FileName <> ecc->FileName) AndAlso OpenFileNames.Contains(LCase(te->FileName)) Then
+									Dim As UString sUse = LCase(te->Name & "|" & te->FileName)
+									If Not OpenFileUses.Contains(sUse) Then OpenFileUses.Add sUse
 								End If
 								OldMatnLCase = MatnLCase: Oldte = te
 								If (Not bKeyWord) AndAlso WithOldSymbol Then
@@ -7564,166 +8203,217 @@ Sub AnalyzeTab(Param As Any Ptr)
 	For kk As Integer = 0 To Contents.Count - 1
 		ecc = Contents.Item(kk)
 		For i As Integer = 0 To ecc->Types.Count - 1
+			If GetQuitThread(Project, tb) Then Return False
 			te = ecc->Types.Object(i)
-			If te->Used = False Then
+			If Not IsNameUsed(ecc->Types, i) Then
 				NotUsedIdentifiers.Add te
 			End If
 			For j As Integer = 0 To te->Elements.Count - 1
 				te1 = te->Elements.Object(j)
-				If te1->Used = False Then
+				If Not IsMemberUsed(ecc->Types, i, j) Then
 					NotUsedIdentifiers.Add te1
 				End If
 			Next
 		Next
 		For i As Integer = 0 To ecc->Enums.Count - 1
+			If GetQuitThread(Project, tb) Then Return False
 			te = ecc->Enums.Object(i)
-			If te->Used = False Then
+			If Not IsNameUsed(ecc->Enums, i) Then
 				NotUsedIdentifiers.Add te
 			End If
 		Next
 		For i As Integer = 0 To ecc->Namespaces.Count - 1
+			If GetQuitThread(Project, tb) Then Return False
 			te = ecc->Namespaces.Object(i)
-			If te->Used = False Then
+			If Not IsNameUsed(ecc->Namespaces, i) Then
 				NotUsedIdentifiers.Add te
 			End If
 		Next
 		For i As Integer = 0 To ecc->TypeProcedures.Count - 1
+			If GetQuitThread(Project, tb) Then Return False
 			te = ecc->TypeProcedures.Object(i)
 			For j As Integer = 0 To te->Elements.Count - 1
 				te1 = te->Elements.Object(j)
-				If te1->Used = False Then
+				If Not IsNameUsed(te->Elements, j) Then
 					NotUsedIdentifiers.Add te1
 				End If
 			Next
 		Next
 		For i As Integer = 0 To ecc->Procedures.Count - 1
+			If GetQuitThread(Project, tb) Then Return False
 			te = ecc->Procedures.Object(i)
-			If te->Used = False Then
+			If Not IsNameUsed(ecc->Procedures, i) Then
 				NotUsedIdentifiers.Add te
 			End If
 			If te->Declaration Then Continue For
 			For j As Integer = 0 To te->Elements.Count - 1
 				te1 = te->Elements.Object(j)
-				If te1->Used = False Then
+				If Not IsNameUsed(te->Elements, j) Then
 					NotUsedIdentifiers.Add te1
 				End If
 			Next
 		Next
 		For i As Integer = ecc->ConstructionBlocks.Count - 1 To 0 Step -1
+			If GetQuitThread(Project, tb) Then Return False
 			cb = ecc->ConstructionBlocks.Item(i)
 			For j As Integer = cb->Elements.Count - 1 To 0 Step -1
 				te = cb->Elements.Object(j)
-				If te->Used = False Then
+				If Not IsNameUsed(cb->Elements, j) Then
 					NotUsedIdentifiers.Add te
 				End If
 			Next
 		Next
 		For i As Integer = 0 To ecc->LineLabels.Count - 1
+			If GetQuitThread(Project, tb) Then Return False
 			te = ecc->LineLabels.Object(i)
-			If te->Used = False Then
+			If Not IsNameUsed(ecc->LineLabels, i) Then
 				NotUsedIdentifiers.Add te
 			End If
 		Next
 		For i As Integer = 0 To ecc->Args.Count - 1
+			If GetQuitThread(Project, tb) Then Return False
 			te = ecc->Args.Object(i)
-			If te->Used = False Then
+			If Not IsNameUsed(ecc->Args, i) Then
 				NotUsedIdentifiers.Add te
 			End If
 		Next
 	Next kk
-	MutexLock tlockSuggestions
-	ThreadsEnter
 	For i As Integer = 0 To NotUsedIdentifiers.Count - 1
+		If GetQuitThread(Project, tb) Then Return False
 		te = NotUsedIdentifiers.Item(i)
 		If CBool(te->ElementType = E_Constructor) OrElse CBool(te->ElementType = E_Destructor) OrElse CBool(te->ElementType = E_ByValParameter) OrElse CBool(te->ElementType = E_ByRefParameter) Then Continue For
 		If (te->ElementType = E_Enum OrElse te->ElementType = E_Type OrElse te->ElementType = E_Union) AndAlso te->Name = "" Then Continue For
-		Dim As Integer ii = 0, AddIndex = -1, MatnBoshi = te->StartChar, z = te->StartLine
-		Dim As UString ErrorText = ML("Warning: Identifier not used") & ", " & te->Name & ", " & ML("delete it if not needed")
-		Dim As UString FileName_ = te->FileName
-		Dim As UString ProjectFileName_
-		If Project Then ProjectFileName_ = *Project->FileName
-		If LastItem Then ii = LastItem->Index + IIf(ContinueFromNext, 1, 0)
-		ContinueFromNext = False
-		Do While ii < lvSuggestions.ListItems.Count
-			If GetQuitThread(Project, tb) Then ThreadsLeave: MutexUnlock tlockSuggestions: SetLastThread Project, tb, 0: Exit Sub
-			LastItem = lvSuggestions.ListItems.Item(ii)
-			With *LastItem
-				If Project Then
-					If .Text(4) < ProjectFileName_ Then ii += 1: Continue Do
-					If .Text(4) > ProjectFileName_ Then AddIndex = ii: Exit Do
-				Else
-					If .Text(3) < FileName_ Then ii += 1: Continue Do
-					If .Text(3) > FileName_ Then AddIndex = ii: Exit Do
-					If tb->IsNew AndAlso .Tag < tb Then ii += 1: Continue Do
-					If tb->IsNew AndAlso .Tag > tb Then AddIndex = ii: Exit Do
-				End If
-				If .Text(0) = ErrorText AndAlso .Text(1) = WStr(z + 1) AndAlso .Text(2) = WStr(MatnBoshi) AndAlso .Text(3) = FileName_ AndAlso .Text(4) = ProjectFileName_ Then ContinueFromNext = True: Exit Do
-				'If Not .Text(0) = ErrorText Then
-				'	?WStr(z + 1), ii, .Text(0), ErrorText, GetCurrentThreadId
-				'End If
-				.ImageKey = "Warning"
-				.Text(0) = ErrorText
-				.Text(1) = WStr(z + 1)
-				.Text(2) = WStr(MatnBoshi)
-				.Text(3) = FileName_
-				.Text(4) = ProjectFileName_
-				.Tag = te->Tag
-				ContinueFromNext = True
-				Exit Do
-			End With
-		Loop
-		If Not ContinueFromNext Then
-			LastItem = *lvSuggestions.ListItems.Add(ErrorText, "Warning", , , AddIndex)
-			With *LastItem
-				.Text(1) = WStr(z + 1)
-				.Text(2) = WStr(MatnBoshi)
-				.Text(3) = FileName_
-				.Text(4) = ProjectFileName_
-				.Tag = te->Tag
-				ContinueFromNext = True
-			End With
-			'If tpSuggestions->Caption <> ML("Suggestions") & IIf(lvSuggestions.ListItems.Count, " (" & lvSuggestions.ListItems.Count & " " & ML("Pos") & ")", "") Then
-			'	tpSuggestions->Caption = ML("Suggestions") & IIf(lvSuggestions.ListItems.Count, " (" & lvSuggestions.ListItems.Count & " " & ML("Pos") & ")", "")
-			'End If
+		'It can be the member that was used with a type that is not known
+		If CBool(te->ElementType = E_Field) AndAlso UnknownMembers.Contains(LCase(te->Name)) Then Continue For
+		If CBool(te->ElementType <> E_LocalVariable) AndAlso MacroNames.Contains(LCase(te->Name)) Then Continue For
+		If CBool(te->ElementType <> E_LocalVariable) AndAlso OpenFileUses.Contains(LCase(te->Name & "|" & te->FileName)) Then Continue For
+		If IsGlobalName(te) Then
+			If UsedNames.Contains(LCase(te->Name)) Then Continue For
+			If te->ElementType = E_Sub OrElse te->ElementType = E_Function Then
+				If IsDeclaredOutside(te, pGlobalFunctions, IncludedFiles) Then Continue For
+				If CBool(ecc->Globals <> 0) AndAlso IsDeclaredOutside(te, @ecc->Globals->Functions, IncludedFiles) Then Continue For
+			End If
+		ElseIf CBool(te->ElementType <> E_LocalVariable) AndAlso IncludedMembers.Contains(LCase(te->Name)) Then
+			Continue For
 		End If
+		If IsUsedIndirectly(te, Contents, InactiveLines(), SharedNames) Then Continue For
+		Dim As MessageRow Ptr Row = _New(MessageRow)
+		Row->Texts(0) = ML("Warning: Identifier not used") & ", " & te->Name & ", " & ML("delete it if not needed")
+		Row->Texts(1) = WStr(te->StartLine + 1)
+		Row->Texts(2) = WStr(te->StartChar)
+		Row->Texts(3) = te->FileName
+		If Project Then Row->Texts(4) = *Project->FileName
+		Row->ImageKey = "Warning"
+		Row->Tag = te->Tag
+		Row->Target = Param
+		Rows.Add Row
 	Next i
-	Dim As Integer ii = 0
-	If LastItem Then ii = LastItem->Index + IIf(ContinueFromNext, 1, 0)
-	Do While ii < lvSuggestions.ListItems.Count
-		If Project Then
-			If lvSuggestions.ListItems.Item(ii)->Text(4) < *Project->FileName Then ii += 1: Continue Do
-			If lvSuggestions.ListItems.Item(ii)->Text(4) > *Project->FileName Then Exit Do
-		Else
-			If lvSuggestions.ListItems.Item(ii)->Text(3) < tb->FileName Then ii += 1: Continue Do
-			If lvSuggestions.ListItems.Item(ii)->Text(3) > tb->FileName Then Exit Do
-			If tb->IsNew AndAlso lvSuggestions.ListItems.Item(ii)->Tag < tb Then ii += 1: Continue Do
-			If tb->IsNew AndAlso lvSuggestions.ListItems.Item(ii)->Tag > tb Then Exit Do
-		End If
-		lvSuggestions.ListItems.Remove ii
-	Loop
-	If tpSuggestions->Caption <> ML("Suggestions") & IIf(lvSuggestions.ListItems.Count, " (" & lvSuggestions.ListItems.Count & " " & ML("Pos") & ")", "") Then
-		tpSuggestions->Caption = ML("Suggestions") & IIf(lvSuggestions.ListItems.Count, " (" & lvSuggestions.ListItems.Count & " " & ML("Pos") & ")", "")
-	End If
-	ThreadsLeave
-	MutexUnlock tlockSuggestions
-	SetLastThread Project, tb, 0
+	Return True
+End Function
+
+Private Sub DeleteMessageRows(ByRef Rows As List)
+	For i As Integer = 0 To Rows.Count - 1
+		_Delete(Cast(MessageRow Ptr, Rows.Item(i)))
+	Next
+	Rows.Clear
 End Sub
 
-'Starts AnalyzeTab; the result is the thread (0 - it already ended). Android: the views are only of the main thread
-'(a view changed by JNI from another thread crashed the IDE), the analysis runs in it
-Function StartAnalyzeTab(tbOrProject As Any Ptr) As Any Ptr
+Sub AnalyzeTab(Param As Any Ptr)
+	Dim As Object Ptr tbOrProject = Param
+	Dim As TabWindow Ptr tb
+	Dim As ProjectElement Ptr Project
+	If *tbOrProject Is TabWindow Then tb = Cast(TabWindow Ptr, tbOrProject) Else Project = Cast(ProjectElement Ptr, tbOrProject)
+	Dim As List Rows
+	If AnalyzeContents(Param, Rows) Then
+		MutexLock tlockSuggestions
+		DeleteMessageRows SuggestionResult
+		For i As Integer = 0 To Rows.Count - 1
+			SuggestionResult.Add Rows.Item(i)
+		Next
+		SuggestionsDone = Param
+		MutexUnlock tlockSuggestions
+	Else
+		DeleteMessageRows Rows
+	End If
+	SetLastThread Project, tb, 0
+	MutexLock tlockSuggestions
+	AnalysesCount -= 1
+	MutexUnlock tlockSuggestions
+End Sub
+
+'The rows of a project or of a tab. Closed (bClosed): also a result that is not shown yet
+Sub RemoveSuggestionRows(Target As Any Ptr, bClosed As Boolean = False)
+	For i As Integer = SuggestionRows.Count - 1 To 0 Step -1
+		If Cast(MessageRow Ptr, SuggestionRows.Item(i))->Target = Target Then
+			_Delete(Cast(MessageRow Ptr, SuggestionRows.Item(i)))
+			SuggestionRows.Remove i
+		End If
+	Next
+	If bClosed Then
+		MutexLock tlockSuggestions
+		If SuggestionsDone = Target Then DeleteMessageRows SuggestionResult: SuggestionsDone = 0
+		MutexUnlock tlockSuggestions
+	End If
+End Sub
+
+'In the main thread, after the thread of AnalyzeTab
+Private Sub TakeSuggestionResult
+	Dim As Any Ptr Target
+	MutexLock tlockSuggestions
+	Target = SuggestionsDone
+	SuggestionsDone = 0
+	If Target Then RemoveSuggestionRows Target
+	For i As Integer = 0 To SuggestionResult.Count - 1
+		SuggestionRows.Add SuggestionResult.Item(i)
+	Next
+	SuggestionResult.Clear
+	MutexUnlock tlockSuggestions
+	If Target Then ShowSuggestions
+End Sub
+
+'Starts AnalyzeTab. LastThread is set before the thread: it sets 0 at its end, which can come before ThreadCreate returns.
+'Android: the views are only of the main thread (a view changed by JNI from another thread crashed the IDE), the analysis
+'runs in it
+Sub StartAnalyzeTab(Project As ProjectElement Ptr, tb As TabWindow Ptr)
+	Dim As Any Ptr tbOrProject = tb
+	If Project Then tbOrProject = Project
+	TakeSuggestionResult 'of another tab
+	SetQuitThread Project, tb, False
+	If Not tmrSuggestions.Enabled Then
+		tmrSuggestions.OnTimer = @tmrSuggestions_Timer
+		tmrSuggestions.Interval = 200
+		tmrSuggestions.Enabled = True
+	End If
+	MutexLock tlockSuggestions
+	AnalysesCount += 1
+	MutexUnlock tlockSuggestions
 	#ifdef __USE_JNI__
 		AnalyzeTab tbOrProject
-		Return 0
 	#else
-		Return ThreadCreate(@AnalyzeTab, tbOrProject)
+		SetLastThread Project, tb, Cast(Any Ptr, 1)
+		Dim As Any Ptr Thread = ThreadCreate(@AnalyzeTab, tbOrProject, LoadThreadStack)
+		If Thread Then ThreadDetach Thread Else SetLastThread Project, tb, 0: AnalysesCount -= 1
 	#endif
-End Function
+End Sub
 
 Sub QuitThread(Project As ProjectElement Ptr, tb As TabWindow Ptr)
 	SetQuitThread Project, tb, True
 	If GetLastThread(Project, tb) <> 0 Then
-		#ifndef __USE_GTK__
+		#ifdef __USE_WINAPI__
+			'Only the messages that the thread sends to the controls: the input of the user stays in the queue. GetMessage
+			'lost it, and waited for a next message after the end of the thread
+			Dim As MSG msg
+			Do While GetLastThread(Project, tb) <> 0
+				PeekMessage(@msg, NULL, 0, 0, PM_NOREMOVE Or (QS_SENDMESSAGE Shl 16))
+				'Not Sleep: it answered each message of the thread (GetTab) 15 ms later
+				MsgWaitForMultipleObjects 0, NULL, False, 1, QS_SENDMESSAGE
+			Loop
+		#elseif defined(__USE_GTK__)
+			'The caller changes the lists that the thread reads. The thread does not use the controls: it does not wait for us
+			Do While GetLastThread(Project, tb) <> 0
+				Sleep 1, 1
+			Loop
+		#else
 			Dim As MSG msg
 			While GetMessage(@msg, NULL, 0, 0)
 				If GetLastThread(Project, tb) = 0 Then Exit While
@@ -7768,11 +8458,17 @@ Sub SetLastThread(Project As ProjectElement Ptr, tb As TabWindow Ptr, ThreadID A
 	End If
 End Sub
 
+'Without GetMainFile for a project: it is called also from LoadSuggestions, not in the main thread
+Private Function GetMainFileOfContent(Project As ProjectElement Ptr) As UString
+	If Project Then Return WGet(Project->MainFileName)
+	Dim As TreeNode Ptr ProjectNode
+	Return GetMainFile(, Project, ProjectNode, True, True)
+End Function
+
 Sub GetIncludeFiles(ByRef Content As EditControlContent, Project As ProjectElement Ptr)
 	If SyntaxHighlightingIdentifiers OrElse ChangeIdentifiersCase OrElse AutoSuggestions Then
 		Dim As EditControlLine Ptr ECLine
-		Dim As TreeNode Ptr ProjectNode
-		Dim As UString MainFile = GetMainFile(, Project, ProjectNode, True, True)
+		Dim As UString MainFile = GetMainFileOfContent(Project)
 		Content.CheckedFiles.Clear
 		Content.ExternalFiles.Clear
 		Content.ExternalFileLines.Clear
@@ -7811,7 +8507,7 @@ Sub GetIncludeFiles(ByRef Content As EditControlContent, Project As ProjectEleme
 					Next
 					For j As Integer = 0 To Content.IncludeLines.Count - 1
 						If Content.IncludeLines.Item(j) = OldIncludeLine Then
-							AddAllIncludedFiles *FileList, *FileListLines, Content.Includes.Item(j)
+							AddAllIncludedFiles *FileList, *FileListLines, Content.Includes.Item(j), , Content.AnalyzeOptions, IsIncludeNotCompiled(Content, j)
 							Exit For
 						End If
 					Next j
@@ -7855,6 +8551,11 @@ End Sub
 'The comment beside a parameter in the lines of the procedure
 Function GetParameterComment(ByRef ECLines As List, ByRef sName As WString) As UString
 	Dim As UString sText, sLine
+	Dim As Boolean bComment
+	For i As Integer = 0 To ECLines.Count - 1
+		If InStr(*Cast(EditControlLine Ptr, ECLines.Item(i))->Text, "'") Then bComment = True: Exit For
+	Next
+	If Not bComment Then Return ""
 	For i As Integer = 0 To ECLines.Count - 1
 		sText &= *Cast(EditControlLine Ptr, ECLines.Item(i))->Text & Chr(10)
 	Next
@@ -7924,7 +8625,7 @@ Sub SplitParameters(ByRef bTrim As WString, Pos5 As Integer, ByRef Parameters As
 			Else
 				te->ElementType = E_ByValParameter
 			End If
-			Pos1 = InStr(*res1(n), "(")
+			Pos1 = InStr(StartAfterLength(*res1(n)), *res1(n), "(")
 			If Pos1 > 0 Then
 				u += Len(*res1(n)) - Len(LTrim(*res1(n)))
 				*res1(n) = Trim(..Left(*res1(n), Pos1 - 1))
@@ -7972,6 +8673,49 @@ Sub SplitParameters(ByRef bTrim As WString, Pos5 As Integer, ByRef Parameters As
 		End If
 	End If
 End Sub
+
+Private Function IsDeclaration(ByRef s As String) As Boolean
+	Select Case Left(s, InStr(s, " ") - 1)
+	Case "dim", "redim", "static", "var", "const", "common", "extern": Return True
+	End Select
+	Return False
+End Function
+
+'.OnClick = Cast(Sub(ByRef Sender As Control), @Button_Click): " as " after "=" is not of a declaration (s: in lower case)
+Private Function IsAssignment(ByRef s As String) As Boolean
+	Dim As Integer p = InStr(s, "=")
+	If p = 0 OrElse p > InStr(s, " as ") Then Return False
+	Return Not IsDeclaration(s)
+End Function
+
+'Dim As Function(ByVal a As Long, b As Any Ptr) As HRESULT Name: the space before the name, 0 - another type
+Private Function EndOfProcedureType(ByRef sType As WString) As Integer
+	Dim As String s = LCase(sType) & " "
+	Dim As Boolean bFunction = StartsWith(s, "function ") OrElse StartsWith(s, "function(")
+	If Not (bFunction OrElse StartsWith(s, "sub ") OrElse StartsWith(s, "sub(")) Then Return 0
+	Dim As Integer iLevel, p = InStr(s, "(")
+	If p = 0 Then Return 0
+	For i As Integer = p To Len(s)
+		If Mid(s, i, 1) = "(" Then
+			iLevel += 1
+		ElseIf Mid(s, i, 1) = ")" Then
+			iLevel -= 1
+			If iLevel = 0 Then p = i: Exit For
+		End If
+	Next
+	If iLevel <> 0 Then Return 0
+	If bFunction Then
+		p = InStr(p, s, "as ")
+		If p = 0 Then Return 0
+		p = InStr(p + 3, s, " ")
+		Do While StartsWith(Mid(s, p), " ptr ") OrElse StartsWith(Mid(s, p), " pointer ")
+			p = InStr(p + 1, s, " ")
+		Loop
+	Else
+		p = InStr(p, s, " ")
+	End If
+	Return IIf(p >= Len(s), 0, p)
+End Function
 
 Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As ProjectElement Ptr, ByRef Content As EditControlContent)
 	Dim As TypeElement Ptr te, te1, tbi, func
@@ -8074,6 +8818,7 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 	Dim As Integer IncludesCount
 	Dim As Boolean IncludesChanged
 	Dim As List Constructs, ConstructBlocks
+	Dim As ParserBranches Branches
 	If IsBas Then
 		WLet(FLine1, ..Left(FileName, Len((FileName)) - 4) & ".bi")
 		WLet(FLine2, GetFileName(*FLine1))
@@ -8102,8 +8847,7 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 				IncludesChanged = True
 			End If
 		Else
-			Dim As TreeNode Ptr ProjectNode
-			Dim As UString MainFile = GetMainFile(, Project, ProjectNode, True, True)
+			Dim As UString MainFile = GetMainFileOfContent(Project)
 			Content.CheckedFiles.Clear
 			Content.ExternalFiles.Clear
 			Content.ExternalFileLines.Clear
@@ -8125,12 +8869,14 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 			Content.FileListsLines.Clear
 			Content.Includes.Clear
 			Content.IncludeLines.Clear
+			Content.IncludeConditions.Clear
 			Content.OldIncludes.Clear
 			Content.OldIncludeLines.Clear
 		End If
 	End If
 	IncludesCount = 0
 	For j As Integer = 0 To Content.Lines.Count - 1
+		If FormClosing Then Exit For
 		'If (Not bFind) AndAlso IsBas AndAlso StartsWith(LTrim(LCase(*Cast(EditControlLine Ptr, Content.Lines.Item(j))->Text), Any !"\t "), "#include once """ & LCase(*FLine2) & """") Then
 		'	sFileName = *FLine1
 		'	If IncludesChanged Then
@@ -8174,7 +8920,7 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 									FileListLines->Add LastFileListLines->Item(i)
 								Next
 								For i As Integer = 0 To Includes.Count - 1
-									AddAllIncludedFiles *FileList, *FileListLines, Includes.Item(i)
+									AddAllIncludedFiles *FileList, *FileListLines, Includes.Item(i), , Content.AnalyzeOptions, IsIncludeNotCompiled(Content, Content.Includes.Count - Includes.Count + i)
 									Content.OldIncludes.Add Includes.Item(i)
 									Content.OldIncludeLines.Add OldIncludeLine
 								Next i
@@ -8272,11 +9018,12 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 				'l = Len(res(jj))
 				l = Len(b2)
 				b = Mid(b1, k, l)
-				b0 = Mid(b2, k, l)
+				b0 = Mid(b1, k, l)
 				bTrim = Trim(b, Any !"\t ")
-				b0Trim = Trim(Mid(b2, k, l))
+				b0Trim = Trim(b0)
 				bTrimLCase = LCase(bTrim)
-				b0TrimLCase = LCase(Trim(b0, Any !"\t "))
+				'The text without strings: " as " in a string is not a declaration
+				b0TrimLCase = LCase(Trim(b2, Any !"\t "))
 				u = k
 				'k = k + Len(res(jj)) + 1
 				k = k + l + 1
@@ -8311,6 +9058,7 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 				'				End If
 				'			End If
 				ECLine->InWithConstruction = WithConstructionLine
+				ECLine->NotCompiled = Branches.Conditions.Inactive
 				If ECLine->ConstructionIndex = C_With Then
 					If ECLine->ConstructionPart = 0 Then
 						OldWithConstructionLine = WithConstructionLine
@@ -8320,30 +9068,33 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 					End If
 				End If
 				If StartsWith(bTrimLCase, "#include ") Then
-					#ifndef __USE_GTK__
-						Pos1 = InStr(b, """")
-						If Pos1 > 0 Then
-							Pos2 = InStr(Pos1 + 1, b, """")
-							If Pos2 - Pos1 - 1 > 0 Then
-								WLet(FPath, ResolvePath(Mid(b, Pos1 + 1, Pos2 - Pos1 - 1), FileName))
-								If bCurrentFile Then
-									If IncludesChanged Then
-										Content.Includes.Add *FPath
-										Content.IncludeLines.Add j
-										Includes.Add *FPath
-									End If
-									OldIncludeLine = j
+					Pos1 = InStr(b, """")
+					If Pos1 > 0 Then
+						Pos2 = InStr(Pos1 + 1, b, """")
+						If Pos2 - Pos1 - 1 > 0 Then
+							WLet(FPath, ResolvePath(Mid(b, Pos1 + 1, Pos2 - Pos1 - 1), FileName))
+							If bCurrentFile Then
+								If IncludesChanged Then
+									Content.Includes.Add *FPath
+									Content.IncludeLines.Add j
+									Content.IncludeConditions.Add Branches.Conditions.Text
+									Includes.Add *FPath
 								End If
-								If Not pLoadPaths->Contains(*FPath) Then
-									Var AddedIndex = pLoadPaths->Add(*FPath)
-									ThreadCounter(ThreadCreate_(@LoadFunctionsSub, @pLoadPaths->Item(AddedIndex), LoadThreadStack))
-								End If
-							Else
-								WLet(FPath, "")
+								OldIncludeLine = j
 							End If
+							Dim As Boolean bPathAdded
+							Dim As WString Ptr LoadPath = AddLoadPath(*FPath, bPathAdded)
+							If bPathAdded Then ThreadCounter(ThreadCreate_(@LoadFunctionsSub, LoadPath, LoadThreadStack))
+						Else
+							WLet(FPath, "")
 						End If
-					#endif
+					End If
 				Else
+					If CBool(ECStatement->ConstructionIndex = C_P_If) AndAlso Branches.AddLine(bTrim, Content.AnalyzeOptions, ConstructBlocks, Constructs, Content.Types, @Project->Globals.Types) Then
+						If ConstructBlocks.Count > 0 Then block = ConstructBlocks.Item(ConstructBlocks.Count - 1) Else block = 0
+						inFunc = Constructs.Count > 0
+						If inFunc Then func = Constructs.Item(Constructs.Count - 1)
+					End If
 					If (ECStatement->ConstructionIndex >= 0) AndAlso (ECStatement->ConstructionIndex <> C_P_If) AndAlso (ECStatement->ConstructionIndex <> C_P_Region) Then
 						If ECStatement->ConstructionPart > 0 Then
 							If ConstructBlocks.Count > 0 Then ConstructBlocks.Remove ConstructBlocks.Count - 1
@@ -8437,6 +9188,8 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 										te->TypeName = Trim(..Left(te->TypeName, Pos4 - 1))
 									End If
 									te->TypeName = WithoutPointers(te->TypeName)
+									'Extends My.Sys.Forms.Control: the types are in the lists without the namespace, except My.Sys.Object
+									If (ECStatement->ConstructionIndex = C_Type OrElse ECStatement->ConstructionIndex = C_Class) AndAlso LCase(te->TypeName) <> "my.sys.object" Then te->TypeName = Mid(te->TypeName, InStrRev(te->TypeName, ".") + 1)
 								End If
 								Select Case ECStatement->ConstructionIndex
 								Case C_P_Macro: te->ElementType = E_Macro
@@ -8470,12 +9223,24 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 								If ConstructBlocks.Count > 1 Then
 									blockprev = ConstructBlocks.Item(ConstructBlocks.Count - 2)
 								End If
-								If blockprev Then
+								If blockprev AndAlso blockprev->ConstructionIndex <> C_Namespace Then
 									Select Case blockprev->ConstructionIndex
 									Case C_Enum, C_Type, C_Union, C_Class
-										blockprev->Construction->Elements.Add te->Name, te
+										If blockprev->Construction Then
+											blockprev->Construction->Elements.Add te->Name, te
+											If ECStatement->ConstructionIndex = C_Enum Then
+												blockprev->Construction->Enums.Add te->Name, te
+											ElseIf ECStatement->ConstructionIndex = C_Type OrElse ECStatement->ConstructionIndex = C_Class OrElse ECStatement->ConstructionIndex = C_Union Then
+												blockprev->Construction->Types.Add te->Name, te
+											End If
+										End If
 									Case Else
 										blockprev->Elements.Add te->Name, te
+										If ECStatement->ConstructionIndex = C_Enum Then
+											blockprev->Enums.Add te->Name, te
+										ElseIf ECStatement->ConstructionIndex = C_Type OrElse ECStatement->ConstructionIndex = C_Class OrElse ECStatement->ConstructionIndex = C_Union Then
+											blockprev->Types.Add te->Name, te
+										End If
 									End Select
 								Else
 									If ECStatement->ConstructionIndex = C_Enum Then
@@ -8790,7 +9555,7 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 						End If
 					Else
 						If CInt(StartsWith(bTrimLCase, "as ")) OrElse _
-							CInt(CInt(InStr(b0TrimLCase, " as ")) AndAlso CInt(InStr(b0TrimLCase, " as #") = 0)) OrElse _
+							CInt(CInt(InStr(b0TrimLCase, " as ")) AndAlso CInt(InStr(b0TrimLCase, " as #") = 0 OrElse IsDeclaration(b0TrimLCase)) AndAlso CInt(Not StartsWith(b0TrimLCase, "select ")) AndAlso CInt(Not IsAssignment(b0TrimLCase))) OrElse _
 							CInt(StartsWith(bTrimLCase, "const ")) OrElse _
 							CInt(StartsWith(bTrimLCase, "common ")) OrElse _
 							CInt(StartsWith(bTrimLCase, "var ")) Then
@@ -8800,9 +9565,11 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 								b2 = Trim(Mid(b0Trim, InStr(b0Trim, " ")))
 								u += Len(b0Trim) - Len(b2)
 							End If
-							Dim As WString * 255  CurType, ElementValue
+							Dim As WString * 2048 CurType, ElementValue
 							Dim As WString Ptr res1(Any)
 							Dim As Boolean bShared, bOldAs
+							'Extern: a variable of all procedures
+							If StartsWith(b0TrimLCase, "extern ") Then bShared = True
 							'Pos1 = InStr(b2, "'")
 							'If Pos1 > 0 Then b2 = Trim(..Left(b2, Pos1 - 1))
 							If StartsWith(LCase(b2), "preserve ") Then u += Len(b2) - Len(Trim(Mid(b2, 9))): b2 = Trim(Mid(b2, 9))
@@ -8820,7 +9587,9 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 								If StartsWith(CurType, "tbrkol") Then
 									bOldAs = True
 								End If
-								If Pos2 > 0 Then
+								If EndOfProcedureType(CurType) > 0 Then
+									Pos1 = EndOfProcedureType(CurType)
+								ElseIf Pos2 > 0 Then
 									Pos1 = Pos2 + 4
 								ElseIf Pos3 > 0 Then
 									Pos1 = Pos2 + 8
@@ -8871,7 +9640,7 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 									u += Len(*res1(n)) - Len(Trim(Mid(*res1(n), 6)))
 									*res1(n) = Trim(Mid(*res1(n), 6))
 								End If
-								Pos1 = InStr(*res1(n), "(")
+								Pos1 = InStr(StartAfterLength(*res1(n)), *res1(n), "(")
 								If Pos1 > 0 Then
 									ct += Len(*res1(n)) - Pos1 + 1
 									*res1(n) = Trim(..Left(*res1(n), Pos1 - 1))
@@ -8972,54 +9741,248 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 	Next
 End Sub
 
+'The files of a project are loaded for the analysis in a thread, the IDE stays usable. The thread changes only the job:
+'its contents and Own, a project with the main file and the declarations. tmrSuggestions gives them to the project in
+'the main thread and starts the analysis
+Type SuggestionsJob
+	Project As ProjectElement Ptr 'only for the main thread
+	Own As ProjectElement Ptr
+	FileNames As WStringList
+	Options As String
+	Contents As List
+	Loaded As Integer
+	AllLoaded As Boolean
+	Cancelled As Boolean
+	Finished As Boolean
+End Type
+
+Dim Shared As SuggestionsJob Ptr CurrentSuggestionsJob
+Dim Shared As List CancelledSuggestionsJobs
+'The project or the tab that waits for its analysis or is analyzed
+Dim Shared As ProjectElement Ptr SuggestionsProject
+Dim Shared As Integer SuggestionsIdle
+Dim Shared As Boolean SuggestionsNewFiles
+
+'The files of the controls libraries are loaded without their includes (LoadParam.OnlyFilePath). The includes in other
+'folders (mff/DarkMode/DarkMode.bi) are loaded here, else their names are not declared
+Private Sub LoadMissingIncludes(ByRef Job As SuggestionsJob)
+	Dim As WStringList Files, Tried
+	Dim As IntegerList FileLines
+	Dim As Boolean bLoaded
+	Tried.Sorted = True
+	Do
+		bLoaded = False
+		Files.Clear
+		FileLines.Clear
+		Files.Sorted = True
+		For i As Integer = 0 To Job.Contents.Count - 1
+			With *Cast(EditControlContent Ptr, Job.Contents.Item(i))
+				For j As Integer = 0 To .Includes.Count - 1
+					AddAllIncludedFiles Files, FileLines, .Includes.Item(j), , Job.Options, IsIncludeNotCompiled(*Cast(EditControlContent Ptr, Job.Contents.Item(i)), j)
+				Next
+			End With
+		Next
+		For i As Integer = 0 To Files.Count - 1
+			If Job.Cancelled OrElse FormClosing Then Exit Sub
+			If IncludeFilesContains(Files.Item(i)) OrElse Tried.Contains(Files.Item(i)) Then Continue For
+			Tried.Add Files.Item(i)
+			If FileLines.Item(i) = -2 OrElse Not FileExists(Files.Item(i)) Then Continue For
+			LoadFunctions Files.Item(i), , Globals.Types, Globals.Enums, Globals.Functions, Globals.TypeProcedures, Globals.Args
+			bLoaded = True
+		Next
+	Loop While bLoaded
+End Sub
+
+Sub LoadSuggestions(Param As Any Ptr)
+	Dim As SuggestionsJob Ptr Job = Param
+	Dim As EditControlContent Ptr ecc
+	With *Job
+		For i As Integer = 0 To .FileNames.Count - 1
+			If .Cancelled OrElse FormClosing Then Exit For
+			ecc = _New(EditControlContent)
+			ecc->FileName = .FileNames.Item(i)
+			ecc->Globals = @.Own->Globals
+			ecc->Tag = .Own
+			ecc->AnalyzeOptions = .Options
+			.Contents.Add ecc
+			LoadContent *ecc, .Own
+			.Loaded += 1
+		Next
+		.AllLoaded = True
+		'The included files are known when the threads of LoadFunctions end
+		Do While LoadFunctionsCount > 0 AndAlso Not (.Cancelled OrElse FormClosing)
+			Sleep 50, 1
+		Loop
+		'tlock, not StartOfLoadFunctions: its status bar waits for the main thread, which waits here for the end in
+		'EndSuggestions
+		MutexLock tlock
+		LoadMissingIncludes *Job
+		MutexUnlock tlock
+		For i As Integer = 0 To .Contents.Count - 1
+			If .Cancelled OrElse FormClosing Then Exit For
+			GetIncludeFiles *Cast(EditControlContent Ptr, .Contents.Item(i)), .Own
+		Next
+		.Finished = True
+	End With
+End Sub
+
+Private Sub MoveSuggestionsGlobals(ByRef FromList As WStringOrStringList, ByRef ToList As WStringOrStringList)
+	For i As Integer = 0 To FromList.Count - 1
+		ToList.Add FromList.Item(i), FromList.Object(i)
+	Next
+End Sub
+
+Private Sub DeleteSuggestionsJob(Job As SuggestionsJob Ptr)
+	If Job->Cancelled Then
+		Dim As EditControlContent Ptr ecc
+		For i As Integer = 0 To Job->Contents.Count - 1
+			ecc = Job->Contents.Item(i)
+			For j As Integer = 0 To ecc->Lines.Count - 1
+				_Delete(Cast(EditControlLine Ptr, ecc->Lines.Item(j)))
+			Next
+			_Delete(ecc)
+		Next
+	End If
+	_Delete(Job->Own)
+	_Delete(Job)
+End Sub
+
+'Project = 0: all
+Sub CancelSuggestions(Project As ProjectElement Ptr = 0)
+	If CurrentSuggestionsJob <> 0 AndAlso (Project = 0 OrElse CurrentSuggestionsJob->Project = Project) Then
+		CurrentSuggestionsJob->Cancelled = True
+		CancelledSuggestionsJobs.Add CurrentSuggestionsJob
+		CurrentSuggestionsJob = 0
+	End If
+	If Project Then
+		QuitThread Project, 0
+		Dim As Integer iCount = SuggestionRows.Count
+		RemoveSuggestionRows Project, True
+		If SuggestionRows.Count <> iCount Then ShowSuggestions
+	End If
+	If Project = 0 OrElse SuggestionsProject = Project Then SuggestionsProject = 0
+	If Project = 0 Then SuggestionsTab = 0
+End Sub
+
+'The IDE is closed (FormClosing): the threads must not use its lists and mutexes any more
+Sub EndSuggestions
+	CancelSuggestions
+	tmrSuggestions.Enabled = False
+	Dim As Double dStart = Timer
+	For i As Integer = 0 To CancelledSuggestionsJobs.Count - 1
+		Do While Cast(SuggestionsJob Ptr, CancelledSuggestionsJobs.Item(i))->Finished = False AndAlso Timer - dStart < 10
+			Sleep 10, 1
+		Loop
+	Next
+End Sub
+
+Private Sub SetSuggestionsStatus(ByRef Text As WString)
+	If pstBar->Panels[0]->Caption <> Text Then pstBar->Panels[0]->Caption = Text
+End Sub
+
+Sub tmrSuggestions_Timer(ByRef Designer As My.Sys.Object, ByRef Sender As My.Sys.Forms.TimerComponent)
+	For i As Integer = CancelledSuggestionsJobs.Count - 1 To 0 Step -1
+		If Cast(SuggestionsJob Ptr, CancelledSuggestionsJobs.Item(i))->Finished Then
+			DeleteSuggestionsJob CancelledSuggestionsJobs.Item(i)
+			CancelledSuggestionsJobs.Remove i
+		End If
+	Next
+	If CurrentSuggestionsJob Then
+		Dim As SuggestionsJob Ptr Job = CurrentSuggestionsJob
+		If Not Job->Finished Then
+			SetSuggestionsStatus ML("Loading project contents ...") & " " & IIf(Job->AllLoaded, "IntelliSense", WStr(Job->Loaded) & " / " & WStr(Job->FileNames.Count))
+			Exit Sub
+		End If
+		CurrentSuggestionsJob = 0
+		SuggestionsProject = Job->Project
+		For i As Integer = 0 To Job->Contents.Count - 1
+			With *Cast(EditControlContent Ptr, Job->Contents.Item(i))
+				.Globals = @SuggestionsProject->Globals
+				.Tag = SuggestionsProject
+			End With
+			SuggestionsProject->Contents.Add Job->Contents.Item(i)
+		Next
+		With Job->Own->Globals
+			MoveSuggestionsGlobals .Namespaces, SuggestionsProject->Globals.Namespaces
+			MoveSuggestionsGlobals .Types, SuggestionsProject->Globals.Types
+			MoveSuggestionsGlobals .Enums, SuggestionsProject->Globals.Enums
+			MoveSuggestionsGlobals .Defines, SuggestionsProject->Globals.Defines
+			MoveSuggestionsGlobals .Functions, SuggestionsProject->Globals.Functions
+			MoveSuggestionsGlobals .TypeProcedures, SuggestionsProject->Globals.TypeProcedures
+			MoveSuggestionsGlobals .Args, SuggestionsProject->Globals.Args
+		End With
+		DeleteSuggestionsJob Job
+		SuggestionsIdle = 1000
+	End If
+	Dim As Any Ptr DoneTarget = SuggestionsDone
+	If DoneTarget Then TakeSuggestionResult
+	If SuggestionsProject <> 0 OrElse SuggestionsTab <> 0 Then
+		Dim As Any Ptr tbOrProject = SuggestionsTab
+		If SuggestionsProject Then tbOrProject = SuggestionsProject
+		If DoneTarget = tbOrProject Then
+			SuggestionsProject = 0
+			SuggestionsTab = 0
+			RestoreStatusText
+		ElseIf GetLastThread(SuggestionsProject, SuggestionsTab) <> 0 Then
+			SuggestionsIdle = 0
+		ElseIf LoadFunctionsCount = 0 Then
+			'An edit stopped the analysis (QuitThread): again after 2 seconds without edits
+			SuggestionsIdle += 1
+			If SuggestionsIdle * Sender.Interval >= 2000 Then
+				SuggestionsIdle = 0
+				SetSuggestionsStatus ML("Analyzing ...")
+				If SuggestionsNewFiles AndAlso CBool(SuggestionsProject <> 0) Then
+					'A tab that was opened before the included files were loaded does not know them
+					For i As Integer = 0 To SuggestionsProject->Contents.Count - 1
+						Dim As TabWindow Ptr tb = GetTab(Cast(EditControlContent Ptr, SuggestionsProject->Contents.Item(i))->FileName)
+						If tb Then GetIncludeFiles tb->txtCode.Content, SuggestionsProject
+					Next
+				End If
+				SuggestionsNewFiles = False
+				StartAnalyzeTab SuggestionsProject, SuggestionsTab
+			End If
+		Else
+			SetSuggestionsStatus ML("IntelliSense is not fully loaded yet!")
+		End If
+	ElseIf CancelledSuggestionsJobs.Count = 0 AndAlso AnalysesCount = 0 AndAlso SuggestionsDone = 0 Then
+		Sender.Enabled = False
+	End If
+End Sub
+
 Sub Suggestions
 	Dim As TabWindow Ptr tb = Cast(TabWindow Ptr, ptabCode->SelectedTab)
 	Dim As ProjectElement Ptr Project
-	Dim As EditControlContent Ptr ecc
 	Dim As TreeNode Ptr ProjectNode
-	Dim As UString MainFile
-	Dim As Object Ptr tbOrProject = tb
-	MainFile = GetMainFile(, Project, ProjectNode)
+	Dim As UString MainFile = GetMainFile(, Project, ProjectNode)
 	If (tb = 0) AndAlso (Project = 0) Then Exit Sub
-	If Project Then
-		tbOrProject = Project
-		If Project->Contents.Count = 0 Then
-			pstBar->Panels[0]->Caption = ML("Loading project contents ...")
-			For i As Integer = 0 To Project->Files_.Count - 1
-				If EndsWith(Project->Files_.Item(i), ".bas") OrElse (EndsWith(Project->Files_.Item(i), ".frm") OrElse EndsWith(Project->Files_.Item(i), ".rpt")) OrElse EndsWith(Project->Files_.Item(i), ".bi") OrElse EndsWith(Project->Files_.Item(i), ".inc") Then
-					ecc = _New(EditControlContent)
-					ecc->FileName = Project->Files_.Item(i)
-					ecc->Globals = @Project->Globals
-					ecc->Tag = Project
-					Project->Contents.Add ecc
-					LoadFunctions ecc->FileName, LoadParam.OnlyFilePathOverwriteWithContent, Globals.Types, Globals.Enums, Globals.Functions, Globals.TypeProcedures, Globals.Args, , , ecc
-					ecc->ExternalIncludesLoaded = LoadFunctionsCount = 0
-					'LoadFunctionsWithContent Project->Files_.Item(i), Project, *ecc
-				End If
-			Next
-			RestoreStatusText
-			If LoadFunctionsCount > 0 Then
-				MsgBox ML("Project content loaded. IntelliSense is not fully loaded yet.")
-				Exit Sub
-			End If
-		End If
-		If LoadFunctionsCount = 0 Then
-			For i As Integer = 0 To Project->Contents.Count - 1
-				ecc = Project->Contents.Item(i)
-				If Not ecc->ExternalIncludesLoaded Then
-					GetIncludeFiles *ecc, Project
-				End If
-			Next
-		End If
-	End If
-	If LoadFunctionsCount > 0 Then
-		MsgBox ML("IntelliSense is not fully loaded yet!")
-		Exit Sub
-	End If
 	tpSuggestions->SelectTab
+	CancelSuggestions
 	QuitThread Project, tb
-	SetQuitThread Project, tb, False
-	SetLastThread Project, tb, StartAnalyzeTab(tbOrProject)
+	TakeSuggestionResult
+	SuggestionsIdle = 1000
+	SuggestionsNewFiles = True
+	If Project = 0 Then
+		SuggestionsTab = tb
+	ElseIf Project->Contents.Count > 0 Then
+		SuggestionsProject = Project
+	Else
+		Dim As SuggestionsJob Ptr Job = _New(SuggestionsJob)
+		Job->Project = Project
+		Job->Own = _New(ProjectElement)
+		Job->Options = GetAnalyzeOptions(Project)
+		WLet(Job->Own->MainFileName, WGet(Project->MainFileName))
+		For i As Integer = 0 To Project->Files_.Count - 1
+			Dim As UString sFile = LCase(Project->Files_.Item(i))
+			If EndsWith(sFile, ".bas") OrElse EndsWith(sFile, ".frm") OrElse EndsWith(sFile, ".rpt") OrElse EndsWith(sFile, ".bi") OrElse EndsWith(sFile, ".inc") Then Job->FileNames.Add Project->Files_.Item(i)
+		Next
+		CurrentSuggestionsJob = Job
+		SetSuggestionsStatus ML("Loading project contents ...")
+		ThreadCounter(ThreadCreate_(@LoadSuggestions, Job, LoadThreadStack))
+	End If
+	tmrSuggestions.OnTimer = @tmrSuggestions_Timer
+	tmrSuggestions.Interval = 200
+	tmrSuggestions.Enabled = True
+	tmrSuggestions_Timer tmrSuggestions, tmrSuggestions
 End Sub
 
 Sub TabWindow.ClearTypes
@@ -9770,6 +10733,12 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 	t = False
 	Var bT = False
 	c = False
+	'Another platform of the project: its files are in other branches of #if
+	Dim As String sAnalyzeOptions = GetAnalyzeOptions(Project)
+	If txtCode.Content.AnalyzeOptions <> sAnalyzeOptions Then
+		txtCode.Content.AnalyzeOptions = sAnalyzeOptions
+		txtCode.Content.ExternalIncludesLoaded = False
+	End If
 	txtCode.GetSelection iSelStartLine, iSelEndLine, iSelStartChar, iSelEndChar
 	Dim As Integer iStart, iEnd, CtrlArrayNum, Pos1, Pos2, Pos3, Pos4, Pos5, l, n, nc, inPubProPri = 0, ConstructionIndex = -1, ConstructionPart, LastIndexFunctions
 	Dim ptxtCode As EditControl Ptr = 0
@@ -9783,6 +10752,7 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 	Dim FileEncoding As FileEncodings, NewLineType As NewLineTypes
 	Dim As Integer WithConstructionLine = -1, OldWithConstructionLine = -1
 	Dim As List Constructs, ConstructBlocks, IfConstructBlocks
+	Dim As ParserBranches Branches
 	Dim As WString Ptr FLine
 	If IsBas Then
 		WLet(FLine1, Mid(sFileName, 1, Len(sFileName) - 4) & ".bi")
@@ -9846,6 +10816,7 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 			txtCode.Content.FileListsLines.Clear
 			txtCode.Content.Includes.Clear
 			txtCode.Content.IncludeLines.Clear
+			txtCode.Content.IncludeConditions.Clear
 			txtCode.Content.OldIncludes.Clear
 			txtCode.Content.OldIncludeLines.Clear
 		End If
@@ -9859,6 +10830,7 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 			If IncludesChanged Then
 				txtCode.Content.Includes.Add sFileName
 				txtCode.Content.IncludeLines.Add j
+				txtCode.Content.IncludeConditions.Add Branches.Conditions.Text
 				Includes.Add sFileName
 			End If
 			OldIncludeLine = j
@@ -9925,7 +10897,7 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 									FileListLines->Add LastFileListLines->Item(jj)
 								Next
 								For jj As Integer = 0 To Includes.Count - 1
-									AddAllIncludedFiles *FileList, *FileListLines, Includes.Item(jj)
+									AddAllIncludedFiles *FileList, *FileListLines, Includes.Item(jj), , txtCode.Content.AnalyzeOptions, IsIncludeNotCompiled(txtCode.Content, txtCode.Content.Includes.Count - Includes.Count + jj)
 									txtCode.Content.OldIncludes.Add Includes.Item(jj)
 									txtCode.Content.OldIncludeLines.Add OldIncludeLine
 								Next
@@ -10036,7 +11008,8 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 				bTrim = Trim(b, Any !"\t ")
 				b0Trim = Trim(Mid(b1, k, l))
 				bTrimLCase = LCase(bTrim)
-				b0TrimLCase = LCase(Trim(b0, Any !"\t "))
+				'The text without strings: " as " in a string is not a declaration
+				b0TrimLCase = LCase(Trim(b2, Any !"\t "))
 				u = k
 				'k = k + Len(res(jj)) + 1
 				k = k + l + 1
@@ -10072,6 +11045,7 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 				''			End If
 				If ptxtCode = @txtCode Then
 					ECLine->InWithConstruction = WithConstructionLine
+					ECLine->NotCompiled = Branches.Conditions.Inactive
 				End If
 				If ECLine->ConstructionIndex = C_With Then
 					If ECLine->ConstructionPart = 0 Then
@@ -10097,19 +11071,24 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 								If IncludesChanged Then
 									txtCode.Content.Includes.Add *FPath
 									txtCode.Content.IncludeLines.Add j
+									txtCode.Content.IncludeConditions.Add Branches.Conditions.Text
 									Includes.Add *FPath
 								End If
 								OldIncludeLine = j
 							End If
-							If Not pLoadPaths->Contains(*FPath) Then
-								Var AddedIndex = pLoadPaths->Add(*FPath)
-								ThreadCounter(ThreadCreate_(@LoadFunctionsSub, @pLoadPaths->Item(AddedIndex), LoadThreadStack))
-							End If
+							Dim As Boolean bPathAdded
+							Dim As WString Ptr LoadPath = AddLoadPath(*FPath, bPathAdded)
+							If bPathAdded Then ThreadCounter(ThreadCreate_(@LoadFunctionsSub, LoadPath, LoadThreadStack))
 						Else
 							WLet(FPath, "")
 						End If
 					End If
 				Else
+					If CBool(ECStatement->ConstructionIndex = C_P_If) AndAlso Branches.AddLine(bTrim, txtCode.Content.AnalyzeOptions, ConstructBlocks, Constructs, txtCode.Content.Types, 0) Then
+						If ConstructBlocks.Count > 0 Then block = ConstructBlocks.Item(ConstructBlocks.Count - 1) Else block = 0
+						inFunc = Constructs.Count > 0
+						If inFunc Then func = Constructs.Item(Constructs.Count - 1)
+					End If
 					If (ECStatement->ConstructionIndex >= 0) AndAlso (ECStatement->ConstructionIndex <> C_P_Region) Then
 						If ECStatement->ConstructionIndex = C_P_If Then
 							If ECStatement->ConstructionPart < 2 Then
@@ -10150,15 +11129,8 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 						Else
 							If ECStatement->ConstructionPart > 0 Then
 								If ConstructBlocks.Count > 0 Then
-									If block AndAlso block->InConstructionBlock AndAlso block->Condition = "Not " & block->InConstructionBlock->Condition Then
-										If ptxtCode = @txtCode Then
-											ECStatement->ConstructionPartCount += 1
-										End If
-										ConstructBlocks.Remove ConstructBlocks.Count - 1
-										If ConstructBlocks.Count > 0 Then ConstructBlocks.Remove ConstructBlocks.Count - 1
-									Else
-										ConstructBlocks.Remove ConstructBlocks.Count - 1
-									End If
+									If CBool(block <> 0) AndAlso CBool(ptxtCode = @txtCode) Then ECStatement->ConstructionPartCount += block->OtherBranches
+									ConstructBlocks.Remove ConstructBlocks.Count - 1
 								End If
 								If ConstructBlocks.Count > 0 Then
 									block = ConstructBlocks.Item(ConstructBlocks.Count - 1)
@@ -10259,6 +11231,8 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 										te->TypeName = Trim(..Left(te->TypeName, Pos4 - 1))
 									End If
 									te->TypeName = WithoutPointers(te->TypeName)
+									'Extends My.Sys.Forms.Control: the types are in the lists without the namespace, except My.Sys.Object
+									If (ECStatement->ConstructionIndex = C_Type OrElse ECStatement->ConstructionIndex = C_Class) AndAlso LCase(te->TypeName) <> "my.sys.object" Then te->TypeName = Mid(te->TypeName, InStrRev(te->TypeName, ".") + 1)
 								End If
 								te->Parameters = TrimAll(te->Parameters)
 								Select Case ECStatement->ConstructionIndex
@@ -10628,7 +11602,7 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 						End If
 					Else
 						If CInt(StartsWith(bTrimLCase, "as ")) OrElse _
-							CInt(CInt(InStr(b0TrimLCase, " as ")) AndAlso CInt(InStr(b0TrimLCase, " as #") = 0)) OrElse _
+							CInt(CInt(InStr(b0TrimLCase, " as ")) AndAlso CInt(InStr(b0TrimLCase, " as #") = 0 OrElse IsDeclaration(b0TrimLCase)) AndAlso CInt(Not StartsWith(b0TrimLCase, "select ")) AndAlso CInt(Not IsAssignment(b0TrimLCase))) OrElse _
 							CInt(StartsWith(bTrimLCase, "const ")) OrElse _
 							CInt(StartsWith(bTrimLCase, "common ")) OrElse _
 							CInt(StartsWith(bTrimLCase, "var ")) Then
@@ -10645,6 +11619,8 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 							Dim As WString * 2048 CurType, ElementValue
 							Dim As WString Ptr res1(Any)
 							Dim As Boolean bShared, bOldAs
+							'Extern: a variable of all procedures
+							If StartsWith(b0TrimLCase, "extern ") Then bShared = True
 							Pos1 = InStr(b2, "'")
 							If Pos1 > 0 Then b2 = Trim(..Left(b2, Pos1 - 1))
 							If StartsWith(LCase(b2), "preserve ") Then u += Len(b2) - Len(Trim(Mid(b2, 9))): b2 = Trim(Mid(b2, 9))
@@ -10659,7 +11635,9 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 								Pos1 = InStr(CurType, " ")
 								Pos2 = InStr(CurType, " Ptr ")
 								Pos3 = InStr(CurType, " Pointer ")
-								If Pos2 > 0 Then
+								If EndOfProcedureType(CurType) > 0 Then
+									Pos1 = EndOfProcedureType(CurType)
+								ElseIf Pos2 > 0 Then
 									Pos1 = Pos2 + 4
 								ElseIf Pos3 > 0 Then
 									Pos1 = Pos2 + 8
@@ -10710,7 +11688,7 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 									u += Len(*res1(n)) - Len(Trim(Mid(*res1(n), 6)))
 									*res1(n) = Trim(Mid(*res1(n), 6))
 								End If
-								Pos1 = InStr(*res1(n), "(")
+								Pos1 = InStr(StartAfterLength(*res1(n)), *res1(n), "(")
 								If Pos1 > 0 Then
 									ct += Len(*res1(n)) - Pos1 + 1
 									*res1(n) = Trim(..Left(*res1(n), Pos1 - 1))
@@ -11363,10 +12341,10 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 		If CBool(Des <> 0) AndAlso CBool(pnlDesign.Handle <> 0) AndAlso pnlForm.Visible Then RedrawWindow pnlDesign.Handle, 0, 0, RDW_INVALIDATE Or RDW_ERASE Or RDW_ALLCHILDREN Or RDW_UPDATENOW
 	#endif
 	SetQuitThread Project, @This, False
-	If AutoSuggestions AndAlso LoadFunctionsCount = 0 Then
+	If AutoSuggestions AndAlso LoadFunctionsCount = 0 AndAlso CurrentSuggestionsJob = 0 Then
 		If (Project = 0) OrElse ProjectAutoSuggestions Then
 			If IsNew Then
-				SetLastThread Project, @This, StartAnalyzeTab(@This)
+				StartAnalyzeTab 0, @This
 			End If
 		End If
 	End If
@@ -11757,6 +12735,7 @@ Constructor TabWindow(ByRef wFileName As WString = "", bNew As Boolean = False, 
 	txtCode.OnKeyDown = @OnKeyDownEdit
 	txtCode.OnKeyPress = @OnKeyPressEdit
 	txtCode.OnUndoing = @OnUndoingEdit
+	txtCode.OnTextChanging = @OnTextChangingEdit
 	txtCode.OnUndo = @OnUndoEdit
 	txtCode.OnRedoing = @OnRedoingEdit
 	txtCode.OnRedo = @OnRedoEdit
@@ -14212,9 +15191,9 @@ End Sub
 		End If
 		ThreadsEnter()
 		Result &= Chr(10) & ToUtf8(WebCompileWebPath(Replace(txtOutput.Text, Chr(13), ""), Folder, WebFolder)) & Chr(10) & "[problems]" & Chr(10)
-		For i As Integer = 0 To lvProblems.ListItems.Count - 1
-			With *lvProblems.ListItems.Item(i)
-				Result &= ToUtf8(.ImageKey & Chr(9) & .Text(1) & Chr(9) & WebCompileWebPath(.Text(2), Folder, WebFolder) & Chr(9) & WebCompileWebPath(.Text(0), Folder, WebFolder)) & Chr(10)
+		For i As Integer = 0 To ProblemsCount() - 1
+			With *ProblemRow(i)
+				Result &= ToUtf8(.ImageKey & Chr(9) & .Texts(1) & Chr(9) & WebCompileWebPath(.Texts(2), Folder, WebFolder) & Chr(9) & WebCompileWebPath(.Texts(0), Folder, WebFolder)) & Chr(10)
 			End With
 		Next
 		ThreadsLeave()

@@ -530,7 +530,7 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 	Case "SetAsMain":                           SetAsMain @Sender = miTabSetAsMain
 	Case "ClearStartUp":                        SetMainNode 0
 	Case "ReloadHistoryCode":                   ReloadHistoryCode
-	Case "ProblemsCopy":                        If lvProblems.ListItems.Count < 1 Then Return Else Clipboard.SetAsText lvProblems.SelectedItem->Text(0)
+	Case "ProblemsCopy":                        If lvProblems.SelectedItem = 0 Then Return Else Clipboard.SetAsText lvProblems.SelectedItem->Text(0)
 	Case "ProblemsCopyAll":
 		Dim As WString Ptr tmpStrPtr
 		If lvProblems.ListItems.Count < 1 Then Return
@@ -1045,7 +1045,7 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 			ptabCode = @ptabPanelNew->tabCode
 			TabPanels.Add ptabPanelNew
 		Case "AITracepointError"
-			If lvProblems.ListItems.Count < 1 Then
+			If lvProblems.SelectedItem = 0 Then
 				ptxtAIRequest->Text =  ML("Explain the selected compiler error message") & !":\r\n" & "```freeBasic" & !"\r\n" & !"\r\n" & "```"
 				ptxtAIRequest->SetFocus
 			Else
@@ -1227,6 +1227,12 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 	Case "EraseOutputWindow":               txtOutput.Text = ""
 	Case "EraseImmediateWindow":            txtImmediate.Text = ""
 	Case "RemoveWatch":                     DbgViewRemoveWatch
+	Case "ShowErrors", "ShowWarnings", "ShowMessages"
+		ShowErrors = tbBottom.Buttons.Item("ShowErrors")->Checked
+		ShowWarnings = tbBottom.Buttons.Item("ShowWarnings")->Checked
+		ShowInfos = tbBottom.Buttons.Item("ShowMessages")->Checked
+		ShowProblems
+		ShowSuggestions
 	Case "DebugListView":                   DbgViewSetList tbBottom.Buttons.Item("DebugListView")->Checked
 	Case "Update":
 		#if Not (defined(__FB_WIN32__) AndAlso defined(__USE_GTK__))

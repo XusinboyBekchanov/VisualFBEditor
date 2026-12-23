@@ -254,6 +254,91 @@ Dim Shared As TreeView tvExplorer, tvVar, tvGlb, tvPrc, tvThd, tvWch
 Dim Shared As TextBox txtOutput, txtImmediate
 Dim Shared As TextBox txtChangeLog ' Add Change Log
 Dim Shared As TabPage Ptr tpProject, tpToolbox, tpProperties, tpEvents, tpOutput, tpProblems, tpSuggestions, tpFind, tpToDo, tpChangeLog, tpImmediate, tpLocals, tpGlobals, tpProcedures, tpThreads, tpWatches, tpMemory, tpProfiler, tpAIAgent
+
+'All lines of Problems and of Suggestions (MessageRow)
+Dim Shared As List ProblemRows, SuggestionRows
+Dim Shared As Any Ptr tlockProblems
+tlockProblems = MutexCreate()
+
+Private Function MessageKindShown(ByRef ImageKey As String) As Boolean
+	Select Case ImageKey
+	Case "Error": Return ShowErrors
+	Case "Warning": Return ShowWarnings
+	Case Else: Return ShowInfos
+	End Select
+End Function
+
+Private Sub AddMessageRow(ByRef lv As ListView, Row As MessageRow Ptr, ColumnsCount As Integer)
+	lv.ListItems.Add Row->Texts(0), Row->ImageKey
+	With *lv.ListItems.Item(lv.ListItems.Count - 1)
+		For i As Integer = 1 To ColumnsCount - 1
+			.Text(i) = Row->Texts(i)
+		Next
+		.Tag = Row->Tag
+	End With
+End Sub
+
+Private Sub ShowMessageRows(ByRef lv As ListView, ByRef Rows As List, ColumnsCount As Integer)
+	#ifdef __USE_WINAPI__
+		If lv.Handle Then SendMessage lv.Handle, WM_SETREDRAW, False, 0
+	#endif
+	lv.ListItems.Clear
+	For i As Integer = 0 To Rows.Count - 1
+		If MessageKindShown(Cast(MessageRow Ptr, Rows.Item(i))->ImageKey) Then AddMessageRow lv, Rows.Item(i), ColumnsCount
+	Next
+	#ifdef __USE_WINAPI__
+		If lv.Handle Then SendMessage lv.Handle, WM_SETREDRAW, True, 0: RedrawWindow lv.Handle, 0, 0, RDW_INVALIDATE Or RDW_ERASE Or RDW_FRAME Or RDW_ALLCHILDREN
+	#endif
+End Sub
+
+'Called by the thread of the compilation: the row is added to the ListView without the lock, the ListView waits for the
+'main thread
+Sub AddProblem(ByRef Text As WString, ByRef ImageKey As WString, ByRef LineNumber As WString, ByRef FileName As WString)
+	Dim As MessageRow Ptr Row = _New(MessageRow)
+	Row->Texts(0) = Text
+	Row->Texts(1) = LineNumber
+	Row->Texts(2) = FileName
+	Row->ImageKey = ImageKey
+	MutexLock tlockProblems
+	ProblemRows.Add Row
+	MutexUnlock tlockProblems
+	If MessageKindShown(Row->ImageKey) Then AddMessageRow lvProblems, Row, 3
+End Sub
+
+Sub ClearProblems
+	lvProblems.ListItems.Clear
+	MutexLock tlockProblems
+	For i As Integer = 0 To ProblemRows.Count - 1
+		_Delete(Cast(MessageRow Ptr, ProblemRows.Item(i)))
+	Next
+	ProblemRows.Clear
+	MutexUnlock tlockProblems
+End Sub
+
+Function ProblemsCount As Integer
+	Return ProblemRows.Count
+End Function
+
+Function ProblemRow(Index As Integer) As MessageRow Ptr
+	Return ProblemRows.Item(Index)
+End Function
+
+Sub ShowProblems
+	Dim As List Rows
+	MutexLock tlockProblems
+	For i As Integer = 0 To ProblemRows.Count - 1
+		Rows.Add ProblemRows.Item(i)
+	Next
+	MutexUnlock tlockProblems
+	ShowMessageRows lvProblems, Rows, 3
+End Sub
+
+Sub ShowSuggestions
+	ShowMessageRows lvSuggestions, SuggestionRows, 5
+	Dim As UString sCaption = ML("Suggestions")
+	If SuggestionRows.Count > 0 Then sCaption &= " (" & SuggestionRows.Count & " " & ML("Pos") & ")"
+	If tpSuggestions->Caption <> sCaption Then tpSuggestions->Caption = sCaption
+End Sub
 Dim Shared As Form frmMain
 Dim Shared As Integer tabItemHeight
 'The top of pnlLeftPin and pnlRightPin with the tabs at the top: the row of the toolbars under the tabs
@@ -443,24 +528,32 @@ End Function
 'Block comments become spaces, so the positions of the code stay the same, and the line ends before a comment.
 'sComment gets the comment at the end of the line, unless the line goes on with " _".
 Function GetLineWithoutComments(ByRef sLine As WString, ByRef sComment As UString) As UString
-	Dim As UString sText = sLine, sChar
+	'Characters are compared as numbers: Mid made a new string for each of them
+	If InStr(sLine, "'") = 0 Then Return sLine
+	Dim As UString sText = sLine
+	Dim As WString Ptr pText = sText.vptr
 	Dim As Boolean bString
-	Dim As Integer j = 1, iEnd
-	Do While j <= Len(sText)
-		sChar = Mid(sText, j, 1)
-		If sChar = Chr(34) Then
+	Dim As Integer j = 1, iEnd, iLen = Len(sText)
+	Do While j <= iLen
+		Select Case (*pText)[j - 1]
+		Case 34
 			bString = Not bString
-		ElseIf bString Then
-		ElseIf Mid(sText, j, 2) = "/'" Then
-			iEnd = InStr(j + 2, sText, "'/")
-			If iEnd = 0 Then Return ..Left(sText, j - 1)
-			sText = ..Left(sText, j - 1) & Space(iEnd + 2 - j) & Mid(sText, iEnd + 2)
-			j = iEnd + 2
-			Continue Do
-		ElseIf sChar = "'" Then
-			If Not EndsWith(RTrim(..Left(sText, j - 1)), " _") Then sComment = Trim(Mid(sText, j + 1))
-			Return ..Left(sText, j - 1)
-		End If
+		Case Asc("/")
+			If (Not bString) AndAlso (*pText)[j] = Asc("'") Then
+				iEnd = InStr(j + 2, *pText, "'/")
+				If iEnd = 0 Then Return ..Left(*pText, j - 1)
+				For i As Integer = j - 1 To iEnd
+					(*pText)[i] = 32
+				Next
+				j = iEnd + 2
+				Continue Do
+			End If
+		Case Asc("'")
+			If Not bString Then
+				If Not EndsWith(RTrim(..Left(*pText, j - 1)), " _") Then sComment = Trim(Mid(*pText, j + 1))
+				Return ..Left(*pText, j - 1)
+			End If
+		End Select
 		j += 1
 	Loop
 	Return sText
@@ -1481,16 +1574,14 @@ End Function
 				If Tab1 > 0 AndAlso Tab2 > 0 AndAlso Tab3 > 0 Then
 					Dim As UString ProblemText = Mid(sLine, Tab3 + 1), ProblemKind = Left(sLine, Tab1 - 1)
 					Dim As UString ProblemLine = Mid(sLine, Tab1 + 1, Tab2 - Tab1 - 1), ProblemFile = Replace(Mid(sLine, Tab2 + 1, Tab3 - Tab2 - 1), "\", "/")
-					lvProblems.ListItems.Add *ProblemText.vptr, *ProblemKind.vptr
-					lvProblems.ListItems.Item(lvProblems.ListItems.Count - 1)->Text(1) = *ProblemLine.vptr
-					lvProblems.ListItems.Item(lvProblems.ListItems.Count - 1)->Text(2) = *ProblemFile.vptr
+					AddProblem ProblemText, ProblemKind, ProblemLine, ProblemFile
 				End If
 			ElseIf sLine <> "" Then
 				ShowMessages(sLine, False)
 			End If
 		Loop
-		If lvProblems.ListItems.Count > 0 Then
-			tpProblems->Caption = ML("Problems") & " (" & WStr(lvProblems.ListItems.Count) & " " & ML("Pos") & ")"
+		If ProblemsCount() > 0 Then
+			tpProblems->Caption = ML("Problems") & " (" & WStr(ProblemsCount()) & " " & ML("Pos") & ")"
 			If Not Result Then tpProblems->SelectTab
 		End If
 		Return Result
@@ -1743,7 +1834,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 	ThreadsEnter()
 	ClearMessages
 	NodesCount = IIf(bAll, tvExplorer.Nodes.Count, 1)
-	lvProblems.ListItems.Clear
+	ClearProblems
 	tpProblems->Caption = ML("Problems") '    'Inits
 	ThreadsLeave()
 	For k As Integer = 0 To NodesCount - 1
@@ -2681,9 +2772,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 							If 	bFlagErr >= 0 Then
 								ThreadsEnter()
 								If *ErrFileName <> "" AndAlso InStr(*ErrFileName, "/") = 0 AndAlso InStr(*ErrFileName, "\") = 0 Then WLetEx(ErrFileName, GetFolderName(*MainFile) & *ErrFileName)
-								lvProblems.ListItems.Add *ErrTitle, IIf(bFlagErr = 1, "Warning", IIf(bFlagErr = 2, "Error", "Info"))
-								lvProblems.ListItems.Item(lvProblems.ListItems.Count - 1)->Text(1) = WStr(iLine)
-								lvProblems.ListItems.Item(lvProblems.ListItems.Count - 1)->Text(2) = *ErrFileName
+								AddProblem *ErrTitle, IIf(bFlagErr = 1, "Warning", IIf(bFlagErr = 2, "Error", "Info")), WStr(iLine), *ErrFileName
 								'ShowMessages(Buff, False)
 								ThreadsLeave()
 							End If
@@ -2803,9 +2892,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 								End If
 								If bFlagErr >= 0 AndAlso *ErrFileName <> "" AndAlso iLine> 0 Then
 									If InStr(*ErrFileName, "/") = 0 AndAlso InStr(*ErrFileName, "\") = 0 Then WLetEx(ErrFileName, GetFolderName(*MainFile) & *ErrFileName)
-									lvProblems.ListItems.Add *ErrTitle, IIf(bFlagErr = 1, "Warning", IIf(bFlagErr = 2, "Error", "Info"))
-									lvProblems.ListItems.Item(lvProblems.ListItems.Count - 1)->Text(1) = WStr(iLine)
-									lvProblems.ListItems.Item(lvProblems.ListItems.Count - 1)->Text(2) = *ErrFileName
+									AddProblem *ErrTitle, IIf(bFlagErr = 1, "Warning", IIf(bFlagErr = 2, "Error", "Info")), WStr(iLine), *ErrFileName
 									FirstErrFlag += 1
 									ShowMessages(*res(i), False)
 								Else
@@ -2939,9 +3026,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 					End If
 					ThreadsEnter()
 					If *ErrFileName <> "" AndAlso InStr(*ErrFileName, "/") = 0 AndAlso InStr(*ErrFileName, "\") = 0 Then WLetEx(ErrFileName, GetFolderName(*MainFile) & *ErrFileName)
-					lvProblems.ListItems.Add *ErrTitle, IIf(InStr(*ErrTitle, "warning"), "Warning", IIf(InStr(LCase(*ErrTitle), "error"), "Error", "Info"))
-					lvProblems.ListItems.Item(lvProblems.ListItems.Count - 1)->Text(1) = WStr(iLine)
-					lvProblems.ListItems.Item(lvProblems.ListItems.Count - 1)->Text(2) = *ErrFileName
+					AddProblem *ErrTitle, IIf(InStr(*ErrTitle, "warning"), "Warning", IIf(InStr(LCase(*ErrTitle), "error"), "Error", "Info")), WStr(iLine), *ErrFileName
 					ShowMessages(Buff, False)
 					ThreadsLeave()
 					'*LogText = *LogText & *Buff & WChr(13) & WChr(10)
@@ -2952,7 +3037,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 		#endif
 		ThreadsEnter()
 		ShowMessages("")
-		If lvProblems.ListItems.Count <> 0 Then
+		If ProblemsCount() <> 0 Then
 			tpProblems->Caption = ML("Problems") & IIf(NumberErr + NumberWarning + NumberInfo > 0, " (" & WStr(NumberErr + NumberWarning + NumberInfo) & " " & ML("Pos") & ")", "")
 			Dim As UString Problems
 			Problems = IIf(NumberErr > 0, ML("Errors") & " (" & WStr(NumberErr) & " " & ML("Pos") & ")", "")
@@ -2972,10 +3057,10 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 			ThreadsEnter()
 			If Parameter <> "Check" Then
 				'Sometimes information is missed when compiling too quickly in less than 1 second.
-				If lvProblems.ListItems.Count < 1 Then ShowMessages(Str(Time) & ": " & MS("Found $1.",  ML("Errors") & " (1) " & ML("Pos")), False)
+				If ProblemsCount() < 1 Then ShowMessages(Str(Time) & ": " & MS("Found $1.",  ML("Errors") & " (1) " & ML("Pos")), False)
 				ShowMessages(Str(Time) & ": " & ML("Do not build file.")) & " "  & ML("Elapsed Time") & ": " & Format(Timer - CompileElapsedTime, "#0.00") & " " & ML("Seconds")
-				If (Not Log2_) AndAlso lvProblems.ListItems.Count <> 0 Then tpProblems->SelectTab
-			ElseIf lvProblems.ListItems.Count <> 0 Then
+				If (Not Log2_) AndAlso ProblemsCount() <> 0 Then tpProblems->SelectTab
+			ElseIf ProblemsCount() <> 0 Then
 				ShowMessages(Str(Time) & ": " & ML("Checking ended.")) & " " & ML("Elapsed Time") & ": " & Format(Timer - CompileElapsedTime, "#0.00") & " " & ML("Seconds")
 				tpProblems->SelectTab
 			Else
@@ -3620,8 +3705,7 @@ Function AddProject(ByRef FileName As WString = "", pFilesList As WStringList Pt
 					End If
 					If EndsWith(LCase(*ee->FileName), ".bas") OrElse (EndsWith(LCase(*ee->FileName), ".frm") OrElse EndsWith(LCase(*ee->FileName), ".rpt")) OrElse EndsWith(LCase(*ee->FileName), ".bi") OrElse EndsWith(LCase(*ee->FileName), ".inc") Then
 						pFiles->Add *ee->FileName, ppe
-						If Not LoadPaths.Contains(*ee->FileName) Then LoadPaths.Add *ee->FileName
-						ThreadCounter(ThreadCreate_(@LoadOnlyFilePath, @LoadPaths.Item(LoadPaths.IndexOf(*ee->FileName)), LoadThreadStack))
+						ThreadCounter(ThreadCreate_(@LoadOnlyFilePath, AddLoadPath(*ee->FileName), LoadThreadStack))
 					End If
 					ppe->Files_.Add *ee->FileName
 					If inFolder Then
@@ -3756,7 +3840,7 @@ Function AddProject(ByRef FileName As WString = "", pFilesList As WStringList Pt
 		CloseFile_(Fn)
 		If pFilesList = 0 Then
 			For i As Integer = 0 To pFiles->Count - 1
-				ThreadCounter(ThreadCreate_(@LoadOnlyIncludeFiles, @LoadPaths.Item(LoadPaths.IndexOf(pFiles->Item(i))), LoadThreadStack))
+				ThreadCounter(ThreadCreate_(@LoadOnlyIncludeFiles, AddLoadPath(pFiles->Item(i)), LoadThreadStack))
 			Next
 			If ProjectAutoSuggestions Then
 				For i As Integer = 0 To pFiles->Count - 1
@@ -3765,7 +3849,6 @@ Function AddProject(ByRef FileName As WString = "", pFilesList As WStringList Pt
 					ecc->Globals = @Cast(ProjectElement Ptr, pFiles->Object(i))->Globals
 					ecc->Tag = pFiles->Object(i)
 					Cast(ProjectElement Ptr, pFiles->Object(i))->Contents.Add ecc
-					If Not LoadPaths.Contains(pFiles->Item(i)) Then LoadPaths.Add pFiles->Item(i)
 					ThreadCounter(ThreadCreate_(@LoadOnlyFilePathOverwriteWithContent, ecc, LoadThreadStack))
 				Next
 			End If
@@ -3884,7 +3967,7 @@ Function AddSession(ByRef FileName As WString) As Boolean
 		WDeAllocate(filn)
 		If MainNode = 0 AndAlso tn > 0 Then SetMainNode tn ' For No MainFIle
 		For i As Integer = 0 To Files.Count - 1
-			ThreadCounter(ThreadCreate_(@LoadOnlyIncludeFiles, @LoadPaths.Item(LoadPaths.IndexOf(Files.Item(i))), LoadThreadStack))
+			ThreadCounter(ThreadCreate_(@LoadOnlyIncludeFiles, AddLoadPath(Files.Item(i)), LoadThreadStack))
 		Next
 		If ProjectAutoSuggestions Then
 			For i As Integer = 0 To Files.Count - 1
@@ -3893,7 +3976,6 @@ Function AddSession(ByRef FileName As WString) As Boolean
 				ecc->Globals = @Cast(ProjectElement Ptr, Files.Object(i))->Globals
 				ecc->Tag = Files.Object(i)
 				Cast(ProjectElement Ptr, Files.Object(i))->Contents.Add ecc
-				If Not LoadPaths.Contains(Files.Item(i)) Then LoadPaths.Add Files.Item(i)
 				ThreadCounter(ThreadCreate_(@LoadOnlyFilePathOverwriteWithContent, ecc, LoadThreadStack))
 			Next
 		End If
@@ -5092,6 +5174,8 @@ Function CloseProject(tn As TreeNode Ptr, WithoutMessage As Boolean = False) As 
 			End If
 		End With
 	End If
+	'Before the project is deleted: its analysis can run also without open tabs
+	If tn->Tag <> 0 AndAlso *Cast(ExplorerElement Ptr, tn->Tag) Is ProjectElement Then CancelSuggestions Cast(ProjectElement Ptr, tn->Tag)
 	For jj As Integer = 0 To TabPanels.Count - 1
 		Var ptabCode = @Cast(TabPanel Ptr, TabPanels.Item(jj))->tabCode
 		For i As Integer = 0 To ptabCode->TabCount - 1
@@ -5709,6 +5793,7 @@ Function GetXY(XorY As Integer) As Integer
 End Function
 
 Function WithoutPointers(ByRef e As String) As String
+	If Len(e) = 0 OrElse (e[Len(e) - 1] Or 32) <> Asc("r") Then Return e
 	If EndsWith(LCase(e), " ptr") Then
 		Return WithoutPointers(Trim(Left(e, Len(e) - 4)))
 	ElseIf EndsWith(LCase(e), " pointer") Then
@@ -5774,9 +5859,47 @@ Private Function GetElementStartChar(ByRef sLine As WString, ByRef sName As WStr
 	Return Len(sLine) - Len(LTrim(sLine, Any !"\t ")) + 1
 End Function
 
+'Reads the lines and the declarations of a closed file into its content. Without tlockSave: only the caller has the content
+Sub LoadContent(ByRef Content As EditControlContent, Project As ProjectElement Ptr)
+	Dim As WString * 2048 b
+	Dim As EditControlLine Ptr FECLine
+	Dim As Integer i, iC, OldiC
+	Dim As Boolean InAsm
+	Dim As Integer ff = FreeFile_
+	Dim As Integer Result = Open(Content.FileName For Input Encoding "utf-32" As #ff)
+	If Result <> 0 Then Result = Open(Content.FileName For Input Encoding "utf-16" As #ff)
+	If Result <> 0 Then Result = Open(Content.FileName For Input Encoding "utf-8" As #ff)
+	If Result <> 0 Then Result = Open(Content.FileName For Input As #ff)
+	If Result = 0 Then
+		Do Until EOF(ff)
+			Line Input #ff, b
+			FECLine = _New(EditControlLine)
+			WLet(FECLine->Text, b)
+			If FECLine->Text = 0 Then _Delete(FECLine): Exit Do
+			Content.Lines.Add(FECLine)
+			iC = FindCommentIndex(b, OldiC)
+			FECLine->CommentIndex = iC
+			FECLine->InAsm = InAsm
+			Content.ChangeCollapsibility i
+			If FECLine->ConstructionIndex = C_Asm Then
+				InAsm = FECLine->ConstructionPart = 0
+			End If
+			FECLine->InAsm = InAsm
+			OldiC = iC
+			i += 1
+		Loop
+	End If
+	CloseFile_(ff)
+	LoadFunctionsWithContent Content.FileName, Project, Content
+End Sub
+
 Sub LoadFunctions(ByRef Path As WString, LoadParameter As LoadParam = FilePathAndIncludeFiles, ByRef Types As WStringOrStringList, ByRef Enums As WStringOrStringList, ByRef Functions As WStringOrStringList, ByRef TypeProcedures As WStringOrStringList, ByRef Args As WStringOrStringList, ec As Control Ptr = 0, CtlLibrary As Library Ptr = 0, CurFileItem As Any Ptr = 0, OldFileItem As Any Ptr = 0)
 	If FormClosing Then Exit Sub
 	Dim As EditControlContent Ptr File = CurFileItem, OldFile = OldFileItem
+	If LoadParameter = LoadParam.OnlyFilePathOverwriteWithContent Then
+		If File Then LoadContent *File, File->Tag
+		Exit Sub
+	End If
 	MutexLock tlockSave 'If LoadParameter <> LoadParam.OnlyFilePathOverwrite Then
 	If LoadParameter <> LoadParam.OnlyIncludeFiles AndAlso LoadParameter <> LoadParam.OnlyFilePathOverwrite AndAlso LoadParameter <> LoadParam.OnlyFilePathOverwriteWithContent Then
 		If ec = 0 Then
@@ -5840,7 +5963,7 @@ Sub LoadFunctions(ByRef Path As WString, LoadParameter As LoadParam = FilePathAn
 	Dim As String t, e, tOrig, bt, CurrentCondition
 	Dim As Integer Pos1, Pos2, Pos3, Pos4, Pos5, l, n, nc, Index, iStart, i, j, iC, OldiC
 	Dim As TypeElement Ptr te, tbi, typ, lastfunctionte
-	Dim As Boolean inType, inUnion, inEnum, InFunc, InNamespace, InAsm, OldInType
+	Dim As Boolean inType, inUnion, inEnum, InFunc, bInFuncOfMacro, InNamespace, InAsm, OldInType
 	Dim As Boolean bTypeIsPointer
 	Dim As Integer inPubProPri = 0
 	Dim As Integer Result
@@ -5849,6 +5972,8 @@ Sub LoadFunctions(ByRef Path As WString, LoadParameter As LoadParam = FilePathAn
 	Dim As Integer LastIndexFunction
 	Dim As WStringList Lines, Namespaces, OldTypes
 	Dim As IntegerList TypesPubProPri
+	Dim As ConditionStack Conditions
+	Dim As String sNoOptions
 	PathFunction = Path
 	If ec <> 0 Then
 		With *Cast(EditControl Ptr, ec)
@@ -5867,33 +5992,10 @@ Sub LoadFunctions(ByRef Path As WString, LoadParameter As LoadParam = FilePathAn
 			i = 0
 			Do Until EOF(ff)
 				Line Input #ff, b
-				If LoadParameter = LoadParam.OnlyFilePathOverwriteWithContent Then
-					FECLine = _New( EditControlLine)
-					If FECLine->Text = 0 Then Return
-					WLet(FECLine->Text, b)
-					If FECLine->Text = 0 Then Return
-					File->Lines.Add(FECLine)
-					iC = FindCommentIndex(b, OldiC)
-					FECLine->CommentIndex = iC
-					FECLine->InAsm = InAsm
-					File->ChangeCollapsibility i
-					If FECLine->ConstructionIndex = C_Asm Then
-						InAsm = FECLine->ConstructionPart = 0
-					End If
-					FECLine->InAsm = InAsm
-					OldiC = iC
-					i += 1
-				Else
-					Lines.Add b
-				End If
+				Lines.Add b
 			Loop
 		End If
 		CloseFile_(ff)
-	End If
-	If LoadParameter = LoadParam.OnlyFilePathOverwriteWithContent Then
-		LoadFunctionsWithContent Path, File->Tag, *File
-		MutexUnlock tlockSave
-		Exit Sub
 	End If
 	For i As Integer = 0 To Lines.Count - 1
 		b1 = Replace(Lines.Item(i), !"\t", " ")
@@ -5963,6 +6065,10 @@ Sub LoadFunctions(ByRef Path As WString, LoadParameter As LoadParam = FilePathAn
 			bTrim = Trim(b, Any !"\t ") 'DeleteSpaces(Trim(b, Any !"\t "))
 			bTrimLCase = LCase(bTrim)
 			k = k + Len(*res(j)) + 1
+			If CBool(j = 0) AndAlso StartsWith(bTrim, "#") Then Conditions.AddLine bTrim, sNoOptions
+			'A macro can open a procedure that another macro closes (glib-object.bi): it is not a procedure of the file
+			If StartsWith(bTrimLCase & " ", "#macro ") Then bInFuncOfMacro = InFunc
+			If StartsWith(bTrimLCase & " ", "#endmacro ") Then InFunc = bInFuncOfMacro
 			If CInt(StartsWith(LTrim(LCase(b)), "#include ")) Then
 				Pos1 = InStr(b, """")
 				If Pos1 > 0 Then
@@ -5976,6 +6082,7 @@ Sub LoadFunctions(ByRef Path As WString, LoadParameter As LoadParam = FilePathAn
 						File->Includes.Add LoadFunctionPath
 					End If
 					File->IncludeLines.Add i
+					File->IncludeConditions.Add Conditions.Text
 					MutexUnlock tlockIncludeFiles
 				End If
 			ElseIf LoadParameter <> LoadParam.OnlyIncludeFiles Then
@@ -6954,7 +7061,7 @@ Sub LoadFunctions(ByRef Path As WString, LoadParameter As LoadParam = FilePathAn
 						Dim As WString * 2048 CurType, ElementValue
 						Dim As Integer ct
 						Dim As WString Ptr res1(Any)
-						Dim As Boolean bShared, bOldAs
+						Dim As Boolean bShared = StartsWith(bTrimLCase, "extern "), bOldAs
 						Pos1 = InStr(b2, "'")
 						If Pos1 > 0 Then b2 = Trim(Left(b2, Pos1 - 1))
 						If StartsWith(LCase(b2), "shared ") Then bShared = True: b2 = Trim(Mid(b2, 7))
@@ -7086,7 +7193,8 @@ Sub LoadFunctions(ByRef Path As WString, LoadParameter As LoadParam = FilePathAn
 		'A copy: tlockSave is not held here, the main thread clears the lists of a changed file (#749)
 		Dim As WStringList Incs
 		Dim As IntegerList IncLines
-		CopyIncludes File, Incs, IncLines
+		Dim As WStringList IncConditions
+		CopyIncludes File, Incs, IncLines, IncConditions
 		If bOwnFile Then _Delete(File)
 		For i As Integer = 0 To Incs.Count - 1
 			LoadFunctions Incs.Item(i), , Types, Enums, Functions, TypeProcedures, Args
@@ -7108,6 +7216,17 @@ tlockIncludeFiles = MutexCreate()
 Dim Shared As Any Ptr tlockCount
 tlockCount = MutexCreate()
 
+tlockLoadPaths = MutexCreate()
+
+'Adds a path to LoadPaths, the threads of LoadFunctions get a pointer to it. Also LoadSuggestions adds from its thread
+Function AddLoadPath(ByRef Path As WString, ByRef bAdded As Boolean = False) As WString Ptr
+	MutexLock tlockLoadPaths
+	bAdded = Not LoadPaths.Contains(Path)
+	If bAdded Then LoadPaths.Add Path
+	Function = @LoadPaths.Item(LoadPaths.IndexOf(Path))
+	MutexUnlock tlockLoadPaths
+End Function
+
 Function IncludeFilesObject(ByRef Path As WString) As Any Ptr
 	Dim As Any Ptr File
 	Dim As Integer Idx = -1
@@ -7123,13 +7242,14 @@ Function IncludeFilesContains(ByRef Path As WString) As Boolean
 	MutexUnlock tlockIncludeFiles
 End Function
 
-Sub CopyIncludes(File As Any Ptr, ByRef Incs As WStringList, ByRef IncLines As IntegerList)
+Sub CopyIncludes(File As Any Ptr, ByRef Incs As WStringList, ByRef IncLines As IntegerList, ByRef IncConditions As WStringList)
 	If File = 0 Then Exit Sub
 	MutexLock tlockIncludeFiles
 	With *Cast(EditControlContent Ptr, File)
 		For i As Integer = 0 To .Includes.Count - 1
 			Incs.Add .Includes.Item(i), .Includes.Object(i)
 			IncLines.Add IIf(i < .IncludeLines.Count, .IncludeLines.Item(i), 0)
+			If i < .IncludeConditions.Count Then IncConditions.Add .IncludeConditions.Item(i) Else IncConditions.Add ""
 		Next
 	End With
 	MutexUnlock tlockIncludeFiles
@@ -12538,7 +12658,7 @@ Sub CheckAndFlushAIRequest()
 	Sleep(300)
 	' 根据实际需求，如果此处需要分段发送，请取消以下注释：
 	If AIThread Then ThreadDetach(AIThread)
-	AIThread = ThreadCreate(@AIRequest)
+	AIThread = ThreadCreate(@AIRequest, 0, LoadThreadStack)
 	AIPostDataSize = 0
 	AIPostData = AIPostDataInitStr ' 重新初始化 JSON
 End Sub
@@ -14535,7 +14655,7 @@ Sub AIClaudeStart()
 	ClearMessages
 	cboAIAgentModels.Enabled = False
 	If AIThread Then ThreadDetach(AIThread)
-	AIThread = ThreadCreate(@AIClaudeRequest)
+	AIThread = ThreadCreate(@AIClaudeRequest, 0, LoadThreadStack)
 End Sub
 
 'Ends the answer of claude (Release the AI Agent)
@@ -14736,7 +14856,7 @@ Sub txtAIRequest_OnKeyDown(ByRef Designer As My.Sys.Object, ByRef Sender As Cont
 	cboAIAgentModels.Enabled = False
 	Sleep(300)
 	If AIThread Then ThreadDetach(AIThread)
-	AIThread = ThreadCreate(@AIRequest)
+	AIThread = ThreadCreate(@AIRequest, 0, LoadThreadStack)
 End Sub
 
 Public Sub AIChatPaste(ByVal IsFBCode As Boolean = False)
@@ -14837,7 +14957,7 @@ Public Sub AIResetContext()
 	If IsClaudeCodeAgent() Then Exit Sub
 	Sleep(300)
 	If AIThread Then ThreadDetach(AIThread)
-	AIThread = ThreadCreate(@AIRequest)
+	AIThread = ThreadCreate(@AIRequest, 0, LoadThreadStack)
 End Sub
 
 'The buttons + and Send of the box of the question: a circle at the bottom of the panel (by the last line of the text)
@@ -18922,6 +19042,9 @@ Sub tabBottom_SelChange(ByRef Designer As My.Sys.Object, ByRef Sender As Control
 	tbBottom.Buttons.Item("RemoveWatch")->Visible = tp = tpWatches
 	tbBottom.Buttons.Item("Update")->Visible = tp = tpGlobals
 	tbBottom.Buttons.Item("DebugListView")->Visible = DbgViewIsPanelTab(tp)
+	tbBottom.Buttons.Item("ShowErrors")->Visible = tp = tpProblems OrElse tp = tpSuggestions
+	tbBottom.Buttons.Item("ShowWarnings")->Visible = tp = tpProblems OrElse tp = tpSuggestions
+	tbBottom.Buttons.Item("ShowMessages")->Visible = tp = tpProblems 'Suggestions has only errors and warnings
 	#ifdef __USE_WINAPI__
 		'The height of the toolbar for the visible buttons (one button in a row)
 		If tbBottom.Handle Then SendMessage(tbBottom.Handle, TB_AUTOSIZE, 0, 0): pnlBottomPin.RequestAlign
@@ -19060,6 +19183,15 @@ tbBottom.Buttons.Add tbsCheck, "List", , @mClick, "DebugListView", "", ML("List 
 tbBottom.Buttons.Add , "Add", , @mClick, "AddWatch", "", ML("Add Watch"), , Cast(ToolButtonState, tstEnabled Or tstWrap)
 tbBottom.Buttons.Add , "Remove", , @mClick, "RemoveWatch", "", ML("Remove Watch"), , tstEnabled
 tbBottom.Buttons.Add tbsCheck, "Update", , @mClick, "Update", "", ML("Update"), , tstEnabled
+ShowErrors = iniSettings.ReadBool("MainWindow", "ShowErrors", True)
+ShowWarnings = iniSettings.ReadBool("MainWindow", "ShowWarnings", True)
+ShowInfos = iniSettings.ReadBool("MainWindow", "ShowMessages", True)
+tbBottom.Buttons.Add tbsCheck, "Error", , @mClick, "ShowErrors", "", ML("Errors"), , Cast(ToolButtonState, tstEnabled Or tstWrap Or IIf(ShowErrors, tstChecked, 0))
+tbBottom.Buttons.Add tbsCheck, "Warning", , @mClick, "ShowWarnings", "", ML("Warnings"), , Cast(ToolButtonState, tstEnabled Or tstWrap Or IIf(ShowWarnings, tstChecked, 0))
+tbBottom.Buttons.Add tbsCheck, "Info", , @mClick, "ShowMessages", "", ML("Messages"), , Cast(ToolButtonState, tstEnabled Or tstWrap Or IIf(ShowInfos, tstChecked, 0))
+tbBottom.Buttons.Item("ShowErrors")->Visible = False
+tbBottom.Buttons.Item("ShowWarnings")->Visible = False
+tbBottom.Buttons.Item("ShowMessages")->Visible = False
 tbBottom.Buttons.Item("EraseImmediateWindow")->Visible = False
 tbBottom.Buttons.Item("AddWatch")->Visible = False
 tbBottom.Buttons.Item("RemoveWatch")->Visible = False
@@ -19971,6 +20103,9 @@ Sub frmMain_Show(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
 		#endif
 		pnlPropertyValue.Visible = False
 		tbBottom.Buttons.Item("EraseImmediateWindow")->Visible = False
+		tbBottom.Buttons.Item("ShowErrors")->Visible = False
+		tbBottom.Buttons.Item("ShowWarnings")->Visible = False
+		tbBottom.Buttons.Item("ShowMessages")->Visible = False
 		tbBottom.Buttons.Item("AddWatch")->Visible = False
 		tbBottom.Buttons.Item("RemoveWatch")->Visible = False
 		tbBottom.Buttons.Item("Update")->Visible = False
@@ -20122,6 +20257,7 @@ Sub frmMain_Close(ByRef Designer As My.Sys.Object, ByRef Sender As Form, ByRef A
 	End If
 	If Not CloseSession Then Action = 0: Return
 	FormClosing = True
+	EndSuggestions
 	If AIMessages.Count > 0 Then
 		Dim As WString * MAX_PATH FileName = IIf(RecentAIChat, *RecentAIChat, Mid(FormatFileName(Left(AIMessages.Item(0)->Key, 50)) & Format(Now, "yyyymmdd_hhmm") & ".md", 16))
 		Dim As UString ChatDirectory = GetAIChatDirectory()
@@ -20174,6 +20310,9 @@ Sub frmMain_Close(ByRef Designer As My.Sys.Object, ByRef Sender As Form, ByRef A
 	iniSettings.WriteInteger("MainWindow", "OutputIndex", tpOutput->Parent->IndexOfTab(tpOutput))
 	iniSettings.WriteString("MainWindow", "ProblemsParent", tpProblems->Parent->Name)
 	iniSettings.WriteInteger("MainWindow", "ProblemsIndex", tpProblems->Parent->IndexOfTab(tpProblems))
+	iniSettings.WriteBool("MainWindow", "ShowErrors", ShowErrors)
+	iniSettings.WriteBool("MainWindow", "ShowWarnings", ShowWarnings)
+	iniSettings.WriteBool("MainWindow", "ShowMessages", ShowInfos)
 	iniSettings.WriteString("MainWindow", "SuggestionsParent", tpSuggestions->Parent->Name)
 	iniSettings.WriteInteger("MainWindow", "SuggestionsIndex", tpSuggestions->Parent->IndexOfTab(tpSuggestions))
 	iniSettings.WriteString("MainWindow", "FindParent", tpFind->Parent->Name)
@@ -20435,6 +20574,7 @@ Sub OnProgramQuit() Destructor
 	MutexDestroy tlock
 	MutexDestroy tlockCount
 	MutexDestroy tlockIncludeFiles
+	MutexDestroy tlockLoadPaths
 	MutexDestroy tlockSave
 	MutexDestroy tlockGDB
 	MutexDestroy tlockSuggestions

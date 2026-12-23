@@ -861,6 +861,7 @@ Namespace My.Sys.Forms
 		Dim As EditControlStatement Ptr FECStatement
 		OlddwClientX = 0
 		If FECLine = 0 OrElse FECLine->Text = 0 Then Return
+		If OnTextChanging Then OnTextChanging(*Designer, This)
 		FECLine->Collapsed = Value
 		If FECLine->Collapsed Then
 			FECLine->CollapsedFully = True
@@ -1539,6 +1540,7 @@ Namespace My.Sys.Forms
 	End Sub
 	
 	Sub EditControl.Changing(ByRef Comment As WString = "")
+		If OnTextChanging Then OnTextChanging(*Designer, This)
 		ChangingStarted = True
 		FOldSelStartLine = FSelStartLine
 		FOldSelEndLine = FSelEndLine
@@ -1613,7 +1615,11 @@ Namespace My.Sys.Forms
 	End Sub
 	
 	Sub EditControl.ChangeText(ByRef Value As WString, CharTo As Integer = 0, ByRef Comment As WString = "", SelStartLine As Integer = -1, SelStartChar As Integer = -1, WithoutShow As Boolean = False)
-		If Not WithoutShow Then Changing Comment
+		If Not WithoutShow Then
+			Changing Comment
+		ElseIf OnTextChanging Then
+			OnTextChanging(*Designer, This)
+		End If
 		ChangePos CharTo
 		Dim As Integer iSelStartLine, iSelEndLine, iSelStartChar, iSelEndChar
 		GetSelection iSelStartLine, iSelEndLine, iSelStartChar, iSelEndChar
@@ -3706,7 +3712,7 @@ Namespace My.Sys.Forms
 		#endif
 	End Sub
 	
-	Function EditControlContent.ContainsIn(ByRef ClassName As String, ByRef ItemText As String, pList As WStringOrStringList Ptr, pFiles As WStringList Ptr, pFileLines As IntegerList Ptr, bLocal As Boolean = False, bAll As Boolean = False, TypesOnly As Boolean = False, ByRef te As TypeElement Ptr = 0, LineIndex As Integer = -1, pList2 As WStringOrStringList Ptr = 0, ByRef teOld As TypeElement Ptr = 0, CheckFile As Boolean = True) As Boolean
+	Function EditControlContent.ContainsIn(ByRef ClassName As String, ByRef ItemText As String, pList As WStringOrStringList Ptr, pFiles As WStringList Ptr, pFileLines As IntegerList Ptr, bLocal As Boolean = False, bAll As Boolean = False, TypesOnly As Boolean = False, ByRef te As TypeElement Ptr = 0, LineIndex As Integer = -1, pList2 As WStringOrStringList Ptr = 0, ByRef teOld As TypeElement Ptr = 0, CheckFile As Boolean = True, ByRef sChain As String = "") As Boolean
 		If ClassName = "" OrElse pList = 0 Then Return False
 		Var Index = -1
 		If pList = @Types OrElse pList = @Enums OrElse pList = @Namespaces OrElse pList = pList2 OrElse CInt(CheckFile = False) Then
@@ -3718,19 +3724,25 @@ Namespace My.Sys.Forms
 		Dim tbi As TypeElement Ptr = pList->Object(Index)
 		te = 0
 		If tbi Then
-			If LineIndex <>-1 AndAlso tbi->StartLine > LineIndex Then Return False
+			'The line is a line of this file: a type of another file is declared before it
+			If LineIndex <> -1 AndAlso tbi->StartLine > LineIndex AndAlso tbi->FileName = FileName Then Return False
 			Index = -1
+			'The types from the first one to this one: types that lead to each other must not be searched for ever
+			Dim As String sNewChain = sChain & "|" & LCase(ClassName) & "|"
 			If tbi->Elements.Contains(ItemText, , , , Index) Then
 				teOld = tbi
 				te = tbi->Elements.Object(Index)
-				'ElseIf ContainsIn(tbi->TypeName, ItemText, pList, bLocal, bAll, TypesOnly, te) Then
-			ElseIf ContainsIn(tbi->TypeName, ItemText, @Types, pFiles, pFileLines, bLocal, bAll, TypesOnly, te, LineIndex) Then
-			ElseIf ContainsIn(tbi->TypeName, ItemText, @Enums, pFiles, pFileLines, bLocal, bAll, TypesOnly, te, LineIndex) Then
-			ElseIf ContainsIn(tbi->TypeName, ItemText, @Namespaces, pFiles, pFileLines, bLocal, bAll, TypesOnly, te, LineIndex) Then
-			ElseIf ContainsIn(tbi->TypeName, ItemText, pComps, pFiles, pFileLines, bLocal, bAll, TypesOnly, te) Then
-			ElseIf ContainsIn(tbi->TypeName, ItemText, pGlobalTypes, pFiles, pFileLines, bLocal, bAll, TypesOnly, te) Then
-			ElseIf ContainsIn(tbi->TypeName, ItemText, pGlobalEnums, pFiles, pFileLines, bLocal, bAll, TypesOnly, te) Then
-			ElseIf ContainsIn(tbi->TypeName, ItemText, pGlobalNamespaces, pFiles, pFileLines, bLocal, bAll, TypesOnly, te) Then
+				'ElseIf ContainsIn(tbi->TypeName, ItemText, pList, bLocal, bAll, TypesOnly, te, -1, , , , sNewChain) Then
+			ElseIf InStr(sNewChain, "|" & LCase(tbi->TypeName) & "|") > 0 Then
+			ElseIf ContainsIn(tbi->TypeName, ItemText, @Types, pFiles, pFileLines, bLocal, bAll, TypesOnly, te, LineIndex, , , , sNewChain) Then
+			ElseIf ContainsIn(tbi->TypeName, ItemText, @Enums, pFiles, pFileLines, bLocal, bAll, TypesOnly, te, LineIndex, , , , sNewChain) Then
+			ElseIf ContainsIn(tbi->TypeName, ItemText, @Namespaces, pFiles, pFileLines, bLocal, bAll, TypesOnly, te, LineIndex, , , , sNewChain) Then
+			ElseIf CBool(Globals <> 0) AndAlso ContainsIn(tbi->TypeName, ItemText, @Globals->Types, pFiles, pFileLines, bLocal, bAll, TypesOnly, te, LineIndex, , , , sNewChain) Then
+			ElseIf CBool(Globals <> 0) AndAlso ContainsIn(tbi->TypeName, ItemText, @Globals->Enums, pFiles, pFileLines, bLocal, bAll, TypesOnly, te, LineIndex, , , , sNewChain) Then
+			ElseIf ContainsIn(tbi->TypeName, ItemText, pComps, pFiles, pFileLines, bLocal, bAll, TypesOnly, te, -1, , , , sNewChain) Then
+			ElseIf ContainsIn(tbi->TypeName, ItemText, pGlobalTypes, pFiles, pFileLines, bLocal, bAll, TypesOnly, te, -1, , , , sNewChain) Then
+			ElseIf ContainsIn(tbi->TypeName, ItemText, pGlobalEnums, pFiles, pFileLines, bLocal, bAll, TypesOnly, te, -1, , , , sNewChain) Then
+			ElseIf ContainsIn(tbi->TypeName, ItemText, pGlobalNamespaces, pFiles, pFileLines, bLocal, bAll, TypesOnly, te, -1, , , , sNewChain) Then
 			End If
 		End If
 		If te > 0 Then Return True Else Return False
@@ -3994,6 +4006,8 @@ Namespace My.Sys.Forms
 			Dim As EditControlLine Ptr ECLine
 			For i As Integer = j - 1 To 0 Step -1
 				ECLine = Lines.Items[i]
+				'With can be opened in more than one branch of #if: the compiled one
+				If ECLine->NotCompiled AndAlso Not Cast(EditControlLine Ptr, Lines.Item(iSelEndLine))->NotCompiled Then Continue For
 				If ECLine->ConstructionIndex > C_P_Region Then
 					bWithoutWith = True
 					Return ""
@@ -4318,20 +4332,25 @@ Namespace My.Sys.Forms
 	Function EditControlContent.IndexOfInListFiles(pList As WStringOrStringList Ptr, ByRef Matn As String, Files As WStringList Ptr, FileLines As IntegerList Ptr) As Integer
 		If pList = 0 OrElse Files = 0 OrElse FileLines = 0 OrElse Trim(Matn, Any !"\t ") = "" Then Return -1
 		Dim As Integer tIndex = pList->IndexOf(Matn)
-		Var Idx = -1, iLine = -1
+		Var Idx = -1, iLine = -1, iNotCompiled = -1
 		If tIndex > -1 Then
 			Dim As TypeElement Ptr te = pList->Object(tIndex)
 			If te->ElementType = E_Namespace Then Return tIndex
 			For i As Integer = tIndex To pList->Count - 1
 				te = pList->Object(i)
-				If LCase(te->Name) <> LCase(Matn) Then Return -1
+				If LCase(te->Name) <> LCase(Matn) Then Exit For
 				If Not Files->Contains(te->FileName, , , , Idx) Then Continue For
 				iLine = FileLines->Item(Idx)
+				'The file is included only in a branch of #if that is not compiled (FileNotCompiled): another file is better
+				If iLine = -2 Then
+					If iNotCompiled = -1 Then iNotCompiled = i
+					Continue For
+				End If
 				If iLine <> -1 AndAlso te->StartLine > iLine Then Continue For
 				Return i
 			Next
 		End If
-		Return -1
+		Return iNotCompiled
 	End Function
 	
 	Function EditControlContent.ContainsInListFiles(pList As WStringOrStringList Ptr, ByRef Matn As String, ByRef Index As Integer, Files As WStringList Ptr, FileLines As IntegerList Ptr) As Boolean

@@ -278,7 +278,7 @@ Common Shared As WString Ptr MakeToolPath1, MakeToolPath2, Debugger32Path, Debug
 Common Shared As WString Ptr LLDBDebugger32, LLDBDebugger64, LLDBDebugger32Path, LLDBDebugger64Path
 Common Shared As Integer GDBInterface, LLDBInterface
 Common Shared As WString Ptr Compiler32Arguments, Compiler64Arguments, Make1Arguments, Make2Arguments, RunArguments, Debug32Arguments, Debug64Arguments
-Common Shared As Any Ptr tlock, tlockSave, tlockToDo, tlockGDB, tlockSuggestions
+Common Shared As Any Ptr tlock, tlockSave, tlockToDo, tlockGDB, tlockSuggestions, tlockLoadPaths
 'IncludeFiles and the lists Includes and IncludeLines of its files: the threads of LoadFunctions add to them while the
 'main thread and AnalyzeTab read them (a list reallocated during a read, heap corruption, #749). Held only for the lists
 Common Shared As Any Ptr tlockIncludeFiles
@@ -390,6 +390,25 @@ Declare Sub SetAutoColors
 Declare Sub StartProgress()
 Declare Sub StopProgress()
 Declare Sub ThreadCounter(Id As Any Ptr)
+
+'A line of Problems or Suggestions. The lists have all lines, the ListViews only the kinds whose buttons are pressed
+'(Errors, Warnings, Messages)
+Type MessageRow
+	Texts(4) As UString
+	ImageKey As String 'Error, Warning, Info
+	Tag As Any Ptr 'the tab of the line
+	Target As Any Ptr 'the analyzed project or tab
+End Type
+
+Common Shared As Boolean ShowErrors, ShowWarnings, ShowInfos
+
+Declare Sub AddProblem(ByRef Text As WString, ByRef ImageKey As WString, ByRef LineNumber As WString, ByRef FileName As WString)
+Declare Sub ClearProblems
+Declare Function ProblemsCount As Integer
+Declare Function ProblemRow(Index As Integer) As MessageRow Ptr
+Declare Sub ShowProblems
+Declare Sub ShowSuggestions
+Declare Function AddLoadPath(ByRef Path As WString, ByRef bAdded As Boolean = False) As WString Ptr
 Declare Function EqualPaths(ByRef a As WString, ByRef b As WString) As Boolean
 Declare Sub ChangeEnabledDebug(bStart As Boolean, bBreak As Boolean, bEnd As Boolean)
 Declare Sub ShowExecutedLine(pEC As Any Ptr, iLine As Integer)
@@ -487,7 +506,7 @@ Declare Sub LoadFunctionsSub(Param As Any Ptr)
 Declare Function IncludeFilesObject(ByRef Path As WString) As Any Ptr
 Declare Function IncludeFilesContains(ByRef Path As WString) As Boolean
 'A copy of Includes and IncludeLines of the file (EditControlContent Ptr) with tlockIncludeFiles
-Declare Sub CopyIncludes(File As Any Ptr, ByRef Incs As WStringList, ByRef IncLines As IntegerList)
+Declare Sub CopyIncludes(File As Any Ptr, ByRef Incs As WStringList, ByRef IncLines As IntegerList, ByRef IncConditions As WStringList)
 'The stack of the threads which parse files with LoadFunctions: a call of it takes about 150 KB of the stack and
 'calls itself for each #include, the headers of GTK (gtk/gtk.bi) overflowed 1 MB and the IDE crashed (issue #886).
 'Linux, macOS: only the address space is reserved, the memory is taken when it is used

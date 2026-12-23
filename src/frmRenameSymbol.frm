@@ -1340,8 +1340,7 @@ Sub frmRenameSymbol.RenameChecked
 	For i As Integer = 0 To iOnDisk - 1
 		If Not IncludeFilesContains(DiskFiles.Item(i)) Then Continue For
 		RemoveGlobalTypeElements DiskFiles.Item(i)
-		If Not pLoadPaths->Contains(DiskFiles.Item(i)) Then pLoadPaths->Add DiskFiles.Item(i)
-		ThreadCounter(ThreadCreate_(@LoadOnlyFilePathOverwrite, @pLoadPaths->Item(pLoadPaths->IndexOf(DiskFiles.Item(i))), LoadThreadStack))
+		ThreadCounter(ThreadCreate_(@LoadOnlyFilePathOverwrite, AddLoadPath(DiskFiles.Item(i)), LoadThreadStack))
 	Next
 	Dim As UString sMessage = ML("Renamed") & ": " & OldName & " -> " & sNew & ", " & WStr(iRenamed) & " " & ML("places") & ", " & WStr(iFiles) & " " & ML("files")
 	If iSkipped > 0 Then sMessage &= ", " & ML("skipped") & ": " & WStr(iSkipped)
