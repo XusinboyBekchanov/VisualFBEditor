@@ -4248,7 +4248,8 @@ End Function
 Sub SetSaveDialogParameters(ByRef FileName As WString)
 	pSaveD->Caption = ML("Save File As")
 	pSaveD->Filter = ML("FreeBasic Module") & " (*.bas)|*.bas|" & ML("FreeBasic Include File") & " (*.bi)|*.bi|" & ML("Other Include File") & " (*.inc)|*.inc|" & ML("Form Module") & " (*.frm)|*.frm|" & ML("Report Module") & " (*.rpt)|*.rpt|" & ML("Resource File") & " (*.rc)|*.rc|" & ML("All Files") & "|*.*|"
-	Dim As WString * MAX_PATH Path = GetFilePath(*ProjectsPath)
+	'GetFullPath: "./Projects" is in the folder of the IDE, not in the current directory
+	Dim As WString * MAX_PATH Path = GetOSPath(GetFullPath(*ProjectsPath))
 	If Not EnsureFolderExists(Path) Then
 		MsgBox "Unable to create projects folder: " & Path
 		Exit Sub
@@ -9305,8 +9306,8 @@ Sub LoadSettings
 	TurnOnEnvironmentVariables = iniSettings.ReadBool("Options", "TurnOnEnvironmentVariables", True)
 	WLet(EnvironmentVariables, iniSettings.ReadString("Options", "EnvironmentVariables"))
 	Dim As UString LoadedProjectsPath = iniSettings.ReadString("Options", "ProjectsPath", "%USERDOCUMENTS%/Visual FB Editor Projects")
-	#if defined(__USE_GTK__) OrElse defined(__USE_APPLE__)
-		'./Projects of the settings of Windows: on macOS it would be in the folder of the IDE (or in its bundle)
+	#if defined(__USE_GTK__) OrElse defined(__USE_APPLE__) OrElse defined(__USE_WINAPI__)
+		'./Projects of the old settings: it would be in the folder of the IDE (on macOS in its bundle)
 		If LoadedProjectsPath = "./Projects" Then LoadedProjectsPath = "%USERDOCUMENTS%/Visual FB Editor Projects"
 	#endif
 	WLet(ProjectsPath, LoadedProjectsPath)
