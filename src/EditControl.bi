@@ -587,6 +587,7 @@ Namespace My.Sys.Forms
 		#endif
 		Declare Sub EC_UpdateDropIndicator(X As Integer, Y As Integer)
 		Declare Sub EC_ClearDropIndicator()
+		Declare Function EC_GetDroppedInclude(ByRef pText As WString Ptr, ByRef dropChar As Integer) As Boolean
 		Declare Sub ProcessMessage(ByRef MSG As Message)
 		Dim CaretPosShowed As Long
 		#ifdef __USE_GTK__
@@ -856,6 +857,8 @@ Namespace My.Sys.Forms
 	Common As EditControl Ptr CurEC, ScrEC, FocusEC, DragEC
 	Common As Integer MiddleScrollIndexX, MiddleScrollIndexY
 	Dim Shared As Any Ptr DragSourceECPtr
+	'The file which is dragged from the project tree: the editor inserts a line with #include instead of the text
+	Dim Shared As UString DragIncludeFile
 	Dim Shared As Integer DragOrigStartLine, DragOrigStartChar, DragOrigEndLine, DragOrigEndChar
 	#if defined(__USE_GTK__) AndAlso Not defined(__USE_GTK4__)
 		Dim Shared ECDragTargets(0) As GtkTargetEntry
@@ -863,6 +866,7 @@ Namespace My.Sys.Forms
 End Namespace
 
 Declare Sub LoadKeyWords
+Declare Function GetIncludeLine(ByRef FileName As WString, ByRef FromFile As WString) As UString
 
 Namespace My.Sys.Forms
 	Declare Function IsArg(j As Integer) As Boolean

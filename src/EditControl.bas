@@ -6720,6 +6720,12 @@ Namespace My.Sys.Forms
 				End If
 			End If
 			
+			If Not EC_GetDroppedInclude(pNormText, dropChar) Then
+				EC_ClearDropIndicator()
+				WDeAllocate(pNormText)
+				Return False
+			End If
+
 			Changing "Drag && Drop: matn qo`yildi"
 			
 			If bSelfDrag AndAlso bIsMove Then
@@ -6805,13 +6811,29 @@ Namespace My.Sys.Forms
 		End Sub
 	#endif
 	
+	'The file from the project tree is dropped: the text is the line with #include before the line of the drop.
+	'False: there is nothing to insert (the file is dropped into itself)
+	Function EditControl.EC_GetDroppedInclude(ByRef pText As WString Ptr, ByRef dropChar As Integer) As Boolean
+		If DragIncludeFile = "" Then Return True
+		Dim As UString IncludeLine = GetIncludeLine(DragIncludeFile, Content.FileName)
+		If IncludeLine = "" Then Return False
+		WLet(pText, IncludeLine & Chr(13))
+		dropChar = 0
+		Return True
+	End Function
+
 	Const DRAG_SCROLL_MARGIN = 24   ' pikselda - chetdan qancha yaqin bo`lsa autoscroll boshlanadi
 	Const DRAG_SCROLL_TIMER_ID = 3
 	
 	Sub EditControl.EC_UpdateDropIndicator(X As Integer, Y As Integer)
+		'A file which cannot be included here (the file itself): the place of the drop is not shown
+		If DragIncludeFile <> "" AndAlso GetIncludeLine(DragIncludeFile, Content.FileName) = "" Then
+			If FDropIndicatorActive Then EC_ClearDropIndicator()
+			Return
+		End If
 		FDropIndicatorActive = True
 		FDropIndicatorLine   = LineIndexFromPoint(X, Y)
-		FDropIndicatorChar   = CharIndexFromPoint(X, Y)
+		FDropIndicatorChar   = IIf(DragIncludeFile = "", CharIndexFromPoint(X, Y), 0)
 		FDropIndicatorPane   = ActiveCodePane
 		
 		FDragScrollDY = 0
@@ -6950,6 +6972,12 @@ Namespace My.Sys.Forms
 				End If
 			End If
 			
+			If Not EC_GetDroppedInclude(pNormText, dropChar) Then
+				EC_ClearDropIndicator()
+				WDeAllocate(pNormText)
+				Return
+			End If
+
 			Changing "Drag && Drop: matn ko`chirildi"
 			
 			If bSelfDrag AndAlso Effect = deMove Then

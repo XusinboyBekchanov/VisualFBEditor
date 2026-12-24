@@ -208,7 +208,7 @@ Dim Shared As TrackBar trLeft
 Dim Shared As MainMenu mnuMain
 Dim Shared As MenuItem Ptr mnuStartWithCompile, mnuStart, mnuBreak, mnuEnd, mnuDetach, mnuRestart, mnuStandardToolBar, mnuEditToolBar, mnuProjectToolBar, mnuFormatToolBar, mnuBuildToolBar, mnuDebugToolBar, mnuRunToolBar, mnuSplit, mnuSplitHorizontally, mnuSplitVertically, mnuWindowSeparator, miRecentProjects, miRecentFiles, miRecentFolders, miRecentSessions, miSetAsMain, miClearStartUp, miTabSetAsMain, miTabReloadHistoryCode, miRemoveFiles, miToolBars
 Dim Shared As MenuItem Ptr miRecentAIChat,  miFileAIChat
-Dim Shared As MenuItem Ptr miSaveProject, miSaveProjectAs, miCloseProject, miCloseFolder, miSave, miSaveAs, miSaveAll, miClose, miCloseAll, miCloseSession, miPrint, miPrintPreview, miPageSetup, miOpenProjectFolder, miProjectProperties, miExplorerOpenProjectFolder, miExplorerRename, miExplorerProjectProperties, miExplorerCloseProject, miRename, miRemoveFileFromProject
+Dim Shared As MenuItem Ptr miSaveProject, miSaveProjectAs, miCloseProject, miCloseFolder, miSave, miSaveAs, miSaveAll, miClose, miCloseAll, miCloseSession, miPrint, miPrintPreview, miPageSetup, miOpenProjectFolder, miProjectProperties, miExplorerOpenProjectFolder, miExplorerRename, miExplorerDeleteFile, miExplorerProjectProperties, miExplorerCloseProject, miRename, miRemoveFileFromProject
 Dim Shared As MenuItem Ptr miUndo, miRedo, miCutCurrentLine, miCut, miCopy, miPaste, miSingleComment, miBlockComment, miUncommentBlock, miDuplicate, miSelectAll, miIndent, miOutdent, miFormat, miUnformat, miFormatProject, miUnformatProject, miAddSpaces, miDeleteBlankLines, miSuggestions, miCompleteWord, miParameterInfo, miStepInto, miStepOver, miStepOut, miRunToCursor, miGDBCommand, miAddWatch, miToggleBreakpoint, miClearAllBreakpoints, miSetNextStatement, miShowNextStatement, miApplyCodeChanges
 Dim Shared As MenuItem Ptr miNumbering, miMacroNumbering, miRemoveNumbering, miProcedureNumbering, miProcedureMacroNumbering, miRemoveProcedureNumbering, miProjectMacroNumbering, miProjectMacroNumberingStartsOfProcedures, miRemoveProjectNumbering, miModuleMacroNumbering, miModuleMacroNumberingStartsOfProcedures, miRemoveModuleNumbering, miPreprocessorNumbering, miRemovePreprocessorNumbering, miProjectPreprocessorNumbering, miRemoveProjectPreprocessorNumbering, miModulePreprocessorNumbering, miRemoveModulePreprocessorNumbering, miOnErrorResumeNext, miOnErrorGoto, miOnErrorGotoResumeNext, miOnLocalErrorGoto, miOnLocalErrorGotoResumeNext, miRemoveErrorHandling
 Dim Shared As MenuItem Ptr dmiNumbering, dmiMacroNumbering, dmiRemoveNumbering, dmiProcedureNumbering, dmiProcedureMacroNumbering, dmiRemoveProcedureNumbering, dmiModuleMacroNumbering, dmiModuleMacroNumberingStartsOfProcedures, dmiRemoveModuleNumbering, dmiPreprocessorNumbering, dmiRemovePreprocessorNumbering, dmiModulePreprocessorNumbering, dmiRemoveModulePreprocessorNumbering, dmiOnErrorResumeNext, dmiOnErrorGoto, dmiOnErrorGotoResumeNext, dmiOnLocalErrorGoto, dmiOnLocalErrorGotoResumeNext, dmiRemoveErrorHandling, dmiMake, dmiMakeClean
@@ -4826,7 +4826,7 @@ Sub AddFromTemplate(ByRef Template As WString)
 			WLet(ee->FileName, NewName)
 			WLet(ee->TemplateFileName, Template)
 			tn3->Tag = ee
-			If Not EndsWith(ptn->Text, "*") Then ptn->Text &= "*"
+			If Not EndsWith(ptn->Text, "*") Then ptn->Text = ptn->Text & "*"
 			If Not ptn->IsExpanded Then ptn->Expand
 			If Not tn1->IsExpanded Then tn1->Expand
 			tn3->SelectItem
@@ -4871,7 +4871,7 @@ Sub AddFilesToProject
 			End If
 		Next
 		If ptn <> 0 Then
-			If Not EndsWith(ptn->Text, "*") Then ptn->Text &= "*"
+			If Not EndsWith(ptn->Text, "*") Then ptn->Text = ptn->Text & "*"
 			If ptn->Nodes.Count > 0 Then
 				If Not ptn->IsExpanded Then ptn->Expand
 				For i As Integer = 0 To ptn->Nodes.Count - 1
@@ -4890,6 +4890,49 @@ Sub RenameFile
 	tvExplorer.SelectedNode->EditLabel
 End Sub
 
+'The path of the file of the node in the project tree, "" for the other nodes (project, folder, Sub) and for a file which is not saved yet
+Function GetNodeFile(tn As TreeNode Ptr) As UString
+	If tn = 0 OrElse tn->Tag = 0 Then Return ""
+	Dim As ExplorerElement Ptr ee = tn->Tag
+	If *ee Is ProjectElement OrElse InStr(" Sub StandartTypes Property Enum EnumItem Type Function Opened ", " " & tn->ImageKey & " ") > 0 Then Return ""
+	If InStr(WGet(ee->FileName), Any "\/") = 0 Then Return ""
+	Dim As UString sFile = GetFullPath(*ee->FileName)
+	If FolderExists(sFile) OrElse Not FileExists(sFile) Then Return ""
+	Return sFile
+End Function
+
+'Deletes the file of the selected node from the disk and removes the node. A copy is kept in the temporary folder
+Sub DeleteFileFromDisk
+	Dim As TreeNode Ptr tn = tvExplorer.SelectedNode
+	Dim As UString sFile = GetNodeFile(tn)
+	If sFile = "" Then Exit Sub
+	If MsgBox(ML("Are you sure you want to delete the file from the disk?") & WChr(13, 10) & sFile & WChr(13, 10, 13, 10) & ML("A copy of the file is kept in the temporary folder."), "Visual FB Editor", mtWarning, btYesNo) <> mrYes Then Exit Sub
+	Dim As TreeNode Ptr ptn = GetParentNode(tn)
+	Dim As Boolean bRoot = tn->ParentNode = 0
+	Dim As TabWindow Ptr tb = GetTabFromTn(tn)
+	If tb <> 0 AndAlso Not CloseTab(tb) Then Exit Sub
+	Dim As UString TempFile = GetUserTempPath(GetFileName(sFile))
+	If TempFile = "" Then Exit Sub
+	If Not CopyFileToPath(sFile, TempFile, True) Then
+		MsgBox "Unable to move file to temporary storage: " & TempFile
+		Exit Sub
+	End If
+	If Not DeleteFileFromPath(sFile) Then
+		MsgBox ML("Unable to delete the file") & ": " & sFile, , mtError
+		Exit Sub
+	End If
+	If bRoot Then
+		'The node of a separate file is removed with its tab
+		If tvExplorer.Nodes.IndexOf(tn) <> -1 Then
+			If MainNode = tn Then MainNode = 0
+			tvExplorer.Nodes.Remove tvExplorer.Nodes.IndexOf(tn)
+		End If
+	Else
+		If ptn->ImageKey = "Project" AndAlso Not EndsWith(ptn->Text, "*") Then ptn->Text = ptn->Text & "*"
+		tn->ParentNode->Nodes.Remove tn->ParentNode->Nodes.IndexOf(tn)
+	End If
+End Sub
+
 Sub RemoveFileFromProject
 	If tvExplorer.SelectedNode = 0 Then Exit Sub
 	'	If tvExplorer.SelectedNode->Tag = 0 Then Exit Sub
@@ -4898,20 +4941,10 @@ Sub RemoveFileFromProject
 	Dim As TreeNode Ptr ptn
 	ptn = GetParentNode(tn)
 	If ptn->ImageKey <> "Project" Then
-		If ptn->ImageKey = "Opened" AndAlso tn->Tag > 0 Then
-			Dim As ExplorerElement Ptr ee
-			ee = _New(ExplorerElement)
-			ee = tn->Tag
-			If ee->FileName> 0 AndAlso Dir(*ee->FileName) <> "" Then
-				'Move the file to temp folds.
-				Dim As UString TempFile = GetUserTempPath(GetFileName(*ee->FileName))
-				If TempFile = "" Then Exit Sub
-				If FileCopy(*ee->FileName, TempFile) <> 0 Then
-					MsgBox "Unable to move file to temporary storage: " & TempFile
-					Exit Sub
-				End If
-				Kill *ee->FileName
-			End If
+		'The files of an opened folder are shown from the disk: they are removed only with the file
+		If ptn->ImageKey = "Opened" AndAlso GetNodeFile(tn) <> "" Then
+			DeleteFileFromDisk
+			Exit Sub
 		End If
 		ptn = 0
 	End If
@@ -4937,7 +4970,7 @@ Sub RemoveFileFromProject
 		Next i
 	Next j
 	If ptn <> 0 Then
-		If Not EndsWith(ptn->Text, "*") Then ptn->Text &= "*"
+		If Not EndsWith(ptn->Text, "*") Then ptn->Text = ptn->Text & "*"
 	End If
 	If tn->ParentNode <> 0 Then
 		If tn->ParentNode->Nodes.IndexOf(tn) <> -1 Then tn->ParentNode->Nodes.Remove tn->ParentNode->Nodes.IndexOf(tn)
@@ -5050,7 +5083,7 @@ Sub SetAsMain(IsTab As Boolean)
 					Dim As TreeNode Ptr tn1, tn2
 					Dim As Integer tIndex
 					Dim As String IconName
-					If Not EndsWith(ptn->Text, "*") Then ptn->Text &= "*"
+					If Not EndsWith(ptn->Text, "*") Then ptn->Text = ptn->Text & "*"
 					If EndsWith(LCase(*ee->FileName), ".rc") Then
 						WLet(ppe->ResourceFileName, *ee->FileName)
 					ElseIf EndsWith(LCase(*ee->FileName), ".xpm") Then
@@ -5839,6 +5872,47 @@ Function MakeRelativePath(ByRef FileName As WString, ByRef FromFolder As WString
 	'Compare whole folder names only: "C:/Foo/" must not match "C:/FooBar/a.bas"
 	If StartsWith(sFile, sFolder) Then Return Mid(FileName, Len(sFolder) + 1)
 	Return FileName
+End Function
+
+'"C:\app\..\shared\b.bi" -> "C:/shared/b.bi"
+Private Function RemoveParentFolders(ByRef FileName As WString) As UString
+	Dim As UString sFile = Replace(FileName, "\", "/")
+	Dim As Integer Posi = InStr(sFile, "/../"), PosiFolder
+	Do While Posi > 1
+		PosiFolder = InStrRev(sFile, "/", Posi - 1)
+		If PosiFolder = 0 OrElse Mid(sFile, PosiFolder + 1, Posi - PosiFolder - 1) = ".." Then Exit Do
+		sFile = Left(sFile, PosiFolder) & Mid(sFile, Posi + 4)
+		Posi = InStr(sFile, "/../")
+	Loop
+	Return sFile
+End Function
+
+'The line with #include for the file FileName in the code of FromFile, "" for the file itself
+Function GetIncludeLine(ByRef FileName As WString, ByRef FromFile As WString) As UString
+	Dim As UString sFile = RemoveParentFolders(FileName), sFromCase = RemoveParentFolders(FromFile)
+	Dim As UString sFolder = GetFolderName(sFromCase)
+	Dim As UString sFileCase = sFile, sFolderCase = sFolder
+	#ifdef __FB_WIN32__
+		'Windows paths are case-insensitive
+		sFileCase = LCase(sFile)
+		sFolderCase = LCase(sFolder)
+		sFromCase = LCase(sFromCase)
+	#endif
+	If sFileCase = sFromCase Then Return ""
+	Dim As UString Up
+	Dim As Integer Posi
+	Do While Len(sFolderCase) > 0
+		If StartsWith(sFileCase, sFolderCase) Then
+			sFile = Up & Mid(sFile, Len(sFolderCase) + 1)
+			Exit Do
+		End If
+		'Up to the parent folder, not above the drive, the share or the root
+		Posi = InStrRev(sFolderCase, "/", Len(sFolderCase) - 1)
+		If Posi <= 1 OrElse (Posi = 2 AndAlso StartsWith(sFolderCase, "//")) Then Exit Do
+		sFolderCase = Left(sFolderCase, Posi)
+		Up &= "../"
+	Loop
+	Return "#include once " & Chr(34) & sFile & Chr(34)
 End Function
 
 Private Function IsIdentifierChar(ByRef s As WString) As Boolean
@@ -10422,6 +10496,7 @@ Sub CreateMenusAndToolBars
 	miAdd->Add(ML("Add Files") & "...", "", "AddFilesToProject", @mClick)
 	miExplorerRename = mnuExplorer.Add(ML("Rename"), "", "Rename", @mClick, , , False)
 	miRemoveFiles = mnuExplorer.Add(ML("&Remove"), "Remove", "RemoveFileFromProject", @mClick)
+	miExplorerDeleteFile = mnuExplorer.Add(ML("Delete File from Disk") & "...", "", "DeleteFileFromDisk", @mClick, , , False)
 	mnuExplorer.Add("-")
 	miExplorerOpenProjectFolder = mnuExplorer.Add(ML("Open Project Folder"), "", "OpenProjectFolder", @mClick, , , False)
 	miExplorerCloseProject = mnuExplorer.Add(ML("Close Project"), "", "CloseProject", @mClick, , , False)
@@ -11075,6 +11150,7 @@ End Function
 Sub tvExplorer_SelChange(ByRef Designer As My.Sys.Object, ByRef Sender As TreeView, ByRef Item As TreeNode)
 	Static OldParentNode As TreeNode Ptr
 	Dim As TreeNode Ptr ptn = tvExplorer.SelectedNode
+	miExplorerDeleteFile->Enabled = GetNodeFile(ptn) <> ""
 	If ptn = 0 Then Exit Sub 'David Change For Safty
 	ptn = GetParentNode(ptn)
 	If ptn > 0 AndAlso OldParentNode <> ptn Then
@@ -11171,6 +11247,21 @@ Sub tvExplorer_MouseUp(ByRef Designer As My.Sys.Object, ByRef Sender As Control,
 		miRemoveFiles->Enabled = True
 		miRemoveFiles->Caption = ML("Remove") & " " & tn->Text
 	End If
+	miExplorerDeleteFile->Enabled = GetNodeFile(tn) <> ""
+End Sub
+
+'A file with code is dragged from the project tree to the code editor: #include (EditControl.EC_GetDroppedInclude)
+Sub tvExplorer_NodeBeginDrag(ByRef Designer As My.Sys.Object, ByRef Sender As TreeView, ByRef Item As TreeNode, ByRef DragText As UString)
+	Dim As UString sFile = GetNodeFile(@Item)
+	Select Case LCase(Mid(sFile, InStrRev(sFile, ".") + 1))
+	Case "bi", "bas", "inc", "frm", "rpt"
+		DragIncludeFile = sFile
+		DragText = GetIncludeLine(sFile, "")
+	End Select
+End Sub
+
+Sub tvExplorer_NodeEndDrag(ByRef Designer As My.Sys.Object, ByRef Sender As TreeView)
+	DragIncludeFile = ""
 End Sub
 
 Sub tvExplorer_BeforeLabelEdit(ByRef Designer As My.Sys.Object, ByRef Sender As TreeView, ByRef Item As TreeNode, ByRef NodeLabel As WString, ByRef Cancel As Boolean)
@@ -11282,6 +11373,8 @@ tvExplorer.OnKeyDown = @tvExplorer_KeyDown
 tvExplorer.OnSelChanged = @tvExplorer_SelChange
 tvExplorer.OnBeforeLabelEdit = @tvExplorer_BeforeLabelEdit
 tvExplorer.OnAfterLabelEdit = @tvExplorer_AfterLabelEdit
+tvExplorer.OnNodeBeginDrag = @tvExplorer_NodeBeginDrag
+tvExplorer.OnNodeEndDrag = @tvExplorer_NodeEndDrag
 tvExplorer.ContextMenu = @mnuExplorer
 
 Sub tabLeft_SelChange(ByRef Designer As My.Sys.Object, ByRef Sender As Control, NewIndex As Integer)

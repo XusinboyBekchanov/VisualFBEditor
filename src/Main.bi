@@ -365,6 +365,8 @@ Declare Sub AddMRUFolder(ByRef FolderName As WString)
 Declare Sub AddMRUSession(ByRef FileName As WString) '
 Declare Sub AddFromTemplates
 Declare Sub AddFilesToProject
+Declare Function GetNodeFile(tn As TreeNode Ptr) As UString
+Declare Sub DeleteFileFromDisk
 Declare Sub RemoveFileFromProject
 Declare Sub SaveMRU
 Declare Sub RestoreStatusText

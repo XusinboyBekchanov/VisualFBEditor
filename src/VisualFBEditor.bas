@@ -525,6 +525,7 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 	Case "AddFilesToProject":                   AddFilesToProject
 	Case "Rename":                              RenameFile
 	Case "RemoveFileFromProject":               RemoveFileFromProject
+	Case "DeleteFileFromDisk":                  DeleteFileFromDisk
 	Case "OpenProjectFolder":                   OpenProjectFolder
 	Case "ProjectProperties":                   pfProjectProperties->ShowModal *pfrmMain : pfProjectProperties->CenterToParent
 	Case "SetAsMain":                           SetAsMain @Sender = miTabSetAsMain

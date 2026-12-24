@@ -1180,7 +1180,7 @@ Private Sub frmProjectProperties.cmdOK_Click(ByRef Designer As My.Sys.Object, By
 			End If
 			CloseFile_(Fn2)
 		End If
-		If Not EndsWith(.ProjectTreeNode->Text, "*") Then .ProjectTreeNode->Text &= "*"
+		If Not EndsWith(.ProjectTreeNode->Text, "*") Then .ProjectTreeNode->Text = .ProjectTreeNode->Text & "*"
 		.CloseForm
 	End With
 End Sub
