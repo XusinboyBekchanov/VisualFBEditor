@@ -12879,8 +12879,8 @@ Function AIClaudeKnownID(ByRef Alias_ As String) As String
 	Dim As String ID = Trim(iniSettings.ReadString("AIAgents", "ClaudeModelID_" & Key, ""))
 	If ID <> "" Then Return ID
 	Select Case Key
-	Case "opus": Return "claude-opus-5-5"
-	Case "sonnet": Return "claude-sonnet-5-5"
+	Case "opus": Return "claude-opus-5-6"
+	Case "sonnet": Return "claude-sonnet-5-6"
 	Case "fable": Return "claude-fable-5-2"
 	Case "haiku": Return "claude-haiku-5-5"
 	End Select
@@ -18811,12 +18811,13 @@ Sub txtImmediate_KeyDown(ByRef Designer As My.Sys.Object, ByRef Sender As Contro
 			For i As Integer =0 To iLine
 				If StartsWith(Trim(LCase(txtImmediate.Lines(i))),"import ") Then Print #Fn, Mid(Trim(txtImmediate.Lines(i)),7)
 			Next
+			Print #Fn, "#include once ""mff/UString.bi""" ' for ToUtf8: Str loses the characters, which are not in the ANSI code page
 			If CInt(StartsWith(Trim(*sLine),"?")) Then  '
-				Print #Fn, "Print Str(" & Trim(Mid(*sLine,2)) & " & Space(1024))" ' space for wstring
+				Print #Fn, "Print ToUtf8(WStr(" & Trim(Mid(Trim(*sLine), 2)) & "))"
 			ElseIf CInt(StartsWith(Trim(LCase(*sLine)),"print ")) Then
-				Print #Fn, "Print Str(" & Trim(Mid(*sLine,6)) & " & Space(1024))" 'space for wstring
+				Print #Fn, "Print ToUtf8(WStr(" & Trim(Mid(Trim(*sLine), 6)) & "))"
 			Else
-				Print #Fn, "Print Str(" & Trim(*sLine) & " & Space(1024))" 'space for wstring
+				Print #Fn, "Print ToUtf8(WStr(" & Trim(*sLine) & "))"
 			End If
 			CloseFile_(Fn)
 			Dim As WString Ptr FbcExe, ExeName
@@ -18874,13 +18875,18 @@ Sub txtImmediate_KeyDown(ByRef Designer As My.Sys.Object, ByRef Sender As Contro
 				#endif
 				PipeCmd "", """" & *ExeName & """"
 				Fn = FreeFile_
-				If Open Pipe("""" & *ExeName & """" For Input Encoding "utf-8" As #Fn) = 0 Then '
+				If Open Pipe("""" & *ExeName & """" For Input As #Fn) = 0 Then ' Encoding has no effect on a pipe
 					Dim As Integer i
+					Dim As String sBuff
+					Dim As WString Ptr pBuff
 					While Not EOF(Fn)
-						Line Input #Fn, Buff
+						Line Input #Fn, sBuff
+						pBuff = 0
+						If sBuff <> "" Then pBuff = FromUtf8(StrPtr(sBuff))
 						i = txtImmediate.GetCharIndexFromLine(iLine) + txtImmediate.GetLineLength(iLine)
 						txtImmediate.SetSel i, i
-						txtImmediate.SelText = WChr(13,10) + Trim(Buff)
+						txtImmediate.SelText = WChr(13,10) + Trim(WGet(pBuff))
+						WDeAllocate(pBuff)
 						ptabBottom->Update
 						txtImmediate.Update
 						frmMain.Update
