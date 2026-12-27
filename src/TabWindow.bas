@@ -446,7 +446,7 @@ Function AddTab(ByRef FileName As WString = "", bNew As Boolean = False, TreeN A
 	#endif
 	TabAdding = True
 	MouseHoverTimerVal = Timer
-	Dim bFind As Boolean
+	Dim As Boolean bFind, bLocked
 	Dim As WString * MAX_PATH FileNameNew
 	Dim As TabWindow Ptr tb
 	FileNameNew = FileName
@@ -482,11 +482,13 @@ Function AddTab(ByRef FileName As WString = "", bNew As Boolean = False, TreeN A
 	End If
 	'ptabCode->UpdateLock
 	frmMain.UpdateLock
+	bLocked = True
 	If Not bFind Then
 		tb = _New( TabWindow(FileNameNew, bNew, TreeN))
 		If tb = 0 Then
-			MsgBox ML("Memory was not allocated")
+			frmMain.UpdateUnLock
 			TabAdding = False
+			MsgBox ML("Memory was not allocated")
 			Return 0
 		End If
 		With *tb
@@ -637,6 +639,7 @@ Function AddTab(ByRef FileName As WString = "", bNew As Boolean = False, TreeN A
 	If Not bNoActivate Then miLockControls->Checked = False
 	tb->txtCode.SetFocus
 	frmMain.UpdateUnLock
+	bLocked = False
 	frmMain.Update
 	'ptabCode->UpdateUnLock
 	'ptabCode->Update
@@ -645,6 +648,10 @@ Function AddTab(ByRef FileName As WString = "", bNew As Boolean = False, TreeN A
 	Return tb
 	Exit Function
 	ErrorHandler:
+	'Without this no other file could be opened after an error
+	TabAdding = False
+	frmMain.Cursor = 0
+	If bLocked Then frmMain.UpdateUnLock
 	MsgBox ErrDescription(Err) & " (" & Err & ") " & _
 	"in line " & Erl() & " (Handler line: " & __LINE__ & ") " & _
 	"in function " & ZGet(Erfn()) & " (Handler function: " & __FUNCTION__ & ") " & _
