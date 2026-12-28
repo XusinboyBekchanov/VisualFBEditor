@@ -12491,6 +12491,7 @@ mnuCode.Add(ML("Split Lines"), "", "SplitLines", @mClick)
 mnuCode.Add(ML("Combine Lines"), "", "CombineLines", @mClick)
 mnuCode.Add("-")
 mnuCode.Add(ML("Sort Lines"), "", "SortLines", @mClick)
+mnuCode.Add(ML("Sort Declarations"), "", "SortDeclarations", @mClick)
 mnuCode.Add(ML("Format With Basis Word"), "", "FormatWithBasisWord", @mClick)
 
 Sub pnlForm_Message(ByRef Designer As My.Sys.Object, ByRef Sender As Control, ByRef msg As Message)
@@ -16559,6 +16560,35 @@ Sub TabWindow.AddTypeDeclares
 			.UpdateUnLock
 		End With
 	Next
+	txtCode.SetFocus
+End Sub
+
+'Sorts the selected lines "Declare" by the names of the procedures, without a selection - the declarations around the caret (#777)
+Sub TabWindow.SortDeclarations
+	Dim As Integer iSelStartLine, iSelEndLine, iSelStartChar, iSelEndChar
+	Dim As WStringList Lines
+	Dim As Boolean bChanged
+	With txtCode
+		.GetSelection iSelStartLine, iSelEndLine, iSelStartChar, iSelEndChar
+		If iSelEndLine > iSelStartLine AndAlso iSelEndChar = 0 Then iSelEndLine -= 1
+		For i As Integer = 0 To .LinesCount - 1
+			Lines.Add .Lines(i)
+		Next
+		If SortDeclares(@Lines, iSelStartLine, iSelEndLine, iSelStartLine = iSelEndLine, bChanged) = 0 Then
+			MsgBox ML("There are no declarations to sort. Select the lines or put the cursor on a declaration.")
+			Exit Sub
+		End If
+		If Not bChanged Then Exit Sub
+		.UpdateLock
+		.Changing "Sort Declarations"
+		For i As Integer = 0 To Lines.Count - 1
+			If .Lines(i) <> Lines.Item(i) Then .ReplaceLine i, Lines.Item(i)
+		Next
+		bNotDesignForms = True
+		.Changed "Sort Declarations"
+		bNotDesignForms = False
+		.UpdateUnLock
+	End With
 	txtCode.SetFocus
 End Sub
 

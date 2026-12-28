@@ -158,8 +158,8 @@ Private Function OneSpace(ByRef s As WString) As UString
 End Function
 
 'Reads a header of a procedure: [words] Sub|Function|... name [attributes] [(parameters)] [result]. False - it is not a header
-Private Function ParseTypeMember(ByRef sCode As WString, ByRef Member As TypeMember) As Boolean
-	Dim As UString s = Trim(sCode, Any !"\t "), w
+Private Function ParseTypeMember(ByRef sStatement As WString, ByRef Member As TypeMember) As Boolean
+	Dim As UString s = Trim(sStatement, Any !"\t "), w
 	Do
 		w = CutWord(s)
 		Select Case LCase(w)
@@ -464,10 +464,10 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 	While i < Lines->Count
 		iNext = i + 1
 		Comment = ""
-		Dim As UString sCode = Trim(CodeOfLine(Lines->Item(i), CommentDepth, Comment), Any !"\t "), sRest = sCode, w
-		If sCode = "" Then i = iNext: Continue While
-		If Left(sCode, 1) = "#" Then
-			sRest = Mid(sCode, 2)
+		Dim As UString sStatement = Trim(CodeOfLine(Lines->Item(i), CommentDepth, Comment), Any !"\t "), sRest = sStatement, w
+		If sStatement = "" Then i = iNext: Continue While
+		If Left(sStatement, 1) = "#" Then
+			sRest = Mid(sStatement, 2)
 			w = LCase(CutWord(sRest))
 			If bMacro Then
 				If w = "endmacro" Then bMacro = False
@@ -481,7 +481,7 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 					CondType(CondCount) = iType
 					CondDepth(CondCount) = InnerDepth
 					CondId(CondCount) = Str(Doc) & "." & Str(i)
-					CondLines(CondCount) = sCode
+					CondLines(CondCount) = sStatement
 					'#ifndef NAME, #define NAME: the file is included once, it is not a condition of the code
 					If w = "ifndef" AndAlso i + 1 < Lines->Count Then
 						Dim As UString sDefine = LTrim(Lines->Item(i + 1), Any !"\t ")
@@ -493,7 +493,7 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 				Case "else", "elseif", "elseifdef", "elseifndef"
 					If CondCount > 0 Then
 						CondId(CondCount) &= "," & Str(i)
-						CondLines(CondCount) &= WChr(10) & sCode
+						CondLines(CondCount) &= WChr(10) & sStatement
 						'"Type A Extends B" in each branch with one "End Type": the last one is the type
 						If iType >= 0 AndAlso iType <> CondType(CondCount) Then Types(iType).FullName = ""
 						iType = CondType(CondCount)
@@ -519,7 +519,7 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 			'"Private Type"
 			Dim As UString sNext = sRest
 			Select Case LCase(CutWord(sNext))
-			Case "type", "union", "class", "namespace": sCode = sRest: w = LCase(CutWord(sRest))
+			Case "type", "union", "class", "namespace": sStatement = sRest: w = LCase(CutWord(sRest))
 			End Select
 		End If
 		Select Case w
@@ -528,15 +528,15 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 		Case Else: i = iNext: Continue While
 		End Select
 		'The next lines after _
-		While iNext < Lines->Count AndAlso Right(sCode, 1) = "_" AndAlso (Len(sCode) = 1 OrElse Not IsNameChar((*sCode.vptr)[Len(sCode) - 2]))
-			sCode = RTrim(Left(sCode, Len(sCode) - 1), Any !"\t ") & " " & Trim(CodeOfLine(Lines->Item(iNext), CommentDepth, Comment), Any !"\t ")
+		While iNext < Lines->Count AndAlso Right(sStatement, 1) = "_" AndAlso (Len(sStatement) = 1 OrElse Not IsNameChar((*sStatement.vptr)[Len(sStatement) - 2]))
+			sStatement = RTrim(Left(sStatement, Len(sStatement) - 1), Any !"\t ") & " " & Trim(CodeOfLine(Lines->Item(iNext), CommentDepth, Comment), Any !"\t ")
 			iNext += 1
 		Wend
 		'Only the first statement of the line
-		Dim As Integer PosColon = FindOutside(sCode, Asc(":"))
+		Dim As Integer PosColon = FindOutside(sStatement, Asc(":"))
 		Dim As UString sOthers
-		If PosColon > 0 Then sOthers = LCase(OneSpace(Mid(sCode, PosColon + 1))): sCode = RTrim(Left(sCode, PosColon - 1), Any !"\t ")
-		sRest = sCode: CutWord(sRest)
+		If PosColon > 0 Then sOthers = LCase(OneSpace(Mid(sStatement, PosColon + 1))): sStatement = RTrim(Left(sStatement, PosColon - 1), Any !"\t ")
+		sRest = sStatement: CutWord(sRest)
 		Dim As UString sLine = Lines->Item(i)
 		Dim As UString sIndent = Left(sLine, Len(sLine) - Len(LTrim(sLine, Any !"\t ")))
 		Dim As Boolean bEndType
@@ -593,7 +593,7 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 				If iType >= 0 AndAlso InnerDepth = 0 Then
 					Dim As TypeMember Member
 					Member.IsDeclare = True
-					If ParseTypeMember(sCode, Member) Then
+					If ParseTypeMember(sStatement, Member) Then
 						Member.Doc = Doc: Member.StartLine = i: Member.EndLine = iNext - 1: Member.Indent = sIndent: Member.Comment = Comment
 						Member.Conditions = Conditions: Member.TypeIndex = iType
 						If sOthers <> "" Then Member.Comment = ": " & sOthers 'it is not changed
@@ -604,7 +604,7 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 				End If
 			ElseIf iType < 0 Then
 				Dim As TypeMember Member
-				If ParseTypeMember(sCode, Member) Then
+				If ParseTypeMember(sStatement, Member) Then
 					Member.Doc = Doc: Member.StartLine = i: Member.EndLine = iNext - 1
 					Member.Owner = LCase(Member.Owner)
 					Member.Conditions = Conditions
@@ -748,3 +748,87 @@ Sub TypeDeclares.Compare
 		End With
 	Next
 End Sub
+
+'Sorts the lines "Declare" from iFirst to iLast by the names of the procedures. A declaration moves with its next lines (_) and
+'with the comments above it. An other line (empty, #if, Private:, a field) ends a group, each group is sorted apart. Virtual and
+'Abstract members stay in their places: their order is the order in the table of the virtual methods.
+'bAroundLine: only the group with the line iFirst. Returns the count of the declarations in the groups; Changed - the order is new
+Function SortDeclares(Lines As WStringList Ptr, iFirst As Integer, iLast As Integer, bAroundLine As Boolean, ByRef Changed As Boolean) As Integer
+	Dim As Integer CommentDepth, i, iNext, iComments = -1, nUnits, Result
+	Dim As Integer UnitStart(Any), UnitEnd(Any)
+	Dim As UString UnitKey(Any), Comment
+	Changed = False
+	While i <= Lines->Count
+		Dim As Boolean bUnit, bComment
+		iNext = i + 1
+		If i < Lines->Count Then
+			Dim As Boolean bInComment = CommentDepth > 0
+			Comment = ""
+			Dim As UString sStatement = Trim(CodeOfLine(Lines->Item(i), CommentDepth, Comment), Any !"\t ")
+			If CommentDepth > 0 Then bInComment = True
+			Dim As Boolean bRange = bAroundLine OrElse CBool(i >= iFirst)
+			If sStatement = "" Then
+				'(a region is not a comment of a declaration)
+				bComment = CBool(Comment <> "") AndAlso bRange AndAlso Not bInComment AndAlso CBool(Left(Comment, 2) <> "'#")
+			ElseIf LCase(Left(sStatement, 7)) = "declare" Then
+				While iNext < Lines->Count AndAlso Right(sStatement, 1) = "_" AndAlso (Len(sStatement) = 1 OrElse Not IsNameChar((*sStatement.vptr)[Len(sStatement) - 2]))
+					sStatement = RTrim(Left(sStatement, Len(sStatement) - 1), Any !"\t ") & " " & Trim(CodeOfLine(Lines->Item(iNext), CommentDepth, Comment), Any !"\t ")
+					iNext += 1
+				Wend
+				Dim As Integer PosColon = FindOutside(sStatement, Asc(":"))
+				If PosColon > 0 Then sStatement = RTrim(Left(sStatement, PosColon - 1), Any !"\t ")
+				Dim As TypeMember Member
+				Member.IsDeclare = True
+				bUnit = bRange AndAlso CBool(CommentDepth = 0) AndAlso Not bInComment
+				If bUnit Then bUnit = CBool(bAroundLine OrElse iNext - 1 <= iLast) AndAlso ParseTypeMember(sStatement, Member)
+				If bUnit AndAlso InStr(LCase(Member.Prefix) & " ", " virtual ") + InStr(LCase(Member.Prefix) & " ", " abstract ") > 0 Then bUnit = False
+				If bUnit Then
+					ReDim Preserve UnitStart(nUnits), UnitEnd(nUnits), UnitKey(nUnits)
+					UnitStart(nUnits) = IIf(iComments >= 0, iComments, i)
+					UnitEnd(nUnits) = iNext - 1
+					'The constructors and the destructor are the first, the operators are the last
+					Select Case LCase(Member.Kind)
+					Case "constructor": UnitKey(nUnits) = "0"
+					Case "destructor": UnitKey(nUnits) = "1"
+					Case "operator": UnitKey(nUnits) = "3" & LCase(Member.MemberName)
+					Case Else: UnitKey(nUnits) = "2" & LCase(Member.MemberName)
+					End Select
+					nUnits += 1
+				End If
+			End If
+		End If
+		If bComment Then
+			If iComments < 0 Then iComments = i
+		ElseIf bUnit Then
+			iComments = -1
+		Else
+			'The end of a group
+			If CBool(nUnits > 0) AndAlso (CBool(bAroundLine = False) OrElse CBool(iFirst >= UnitStart(0) AndAlso iFirst <= UnitEnd(nUnits - 1))) Then
+				Dim As Integer Order(nUnits - 1), j, k
+				'The same names (Overload) keep their order: the first one has the word Overload
+				For j = 0 To nUnits - 1
+					k = j
+					While k > 0 AndAlso UnitKey(Order(k - 1)) > UnitKey(j)
+						Order(k) = Order(k - 1)
+						k -= 1
+						Changed = True
+					Wend
+					Order(k) = j
+				Next
+				Dim As WStringList NewLines
+				For j = 0 To nUnits - 1
+					For k = UnitStart(Order(j)) To UnitEnd(Order(j))
+						NewLines.Add Lines->Item(k)
+					Next
+				Next
+				For k = 0 To NewLines.Count - 1
+					Lines->Item(UnitStart(0) + k) = NewLines.Item(k)
+				Next
+				Result += nUnits
+			End If
+			nUnits = 0: iComments = -1
+		End If
+		i = iNext
+	Wend
+	Return Result
+End Function
