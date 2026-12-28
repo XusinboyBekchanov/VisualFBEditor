@@ -200,6 +200,7 @@ Public:
 	Declare Sub SetGraphicProperty(Ctrl As Any Ptr, PropertyName As String, TypeName As String, ByRef ResName As WString)
 	Dim IsNew As Boolean
 	Dim bNotDesign As Boolean
+	Dim OpenedByDebugger As Boolean 'SelectDebuggerTab of Main.bas
 	'Dim bExternalIncludesLoaded As Boolean
 	Dim As Integer ConstructorStart, ConstructorEnd, lvPropertyWidth, FindFormPosiLeft, FindFormPosiTop, RightSelectedIndex, AutoSaveCharCount
 	ptn As TreeNode Ptr

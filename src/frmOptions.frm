@@ -2056,6 +2056,18 @@ pfOptions = @fOptions
 			.SetBounds 10, 206, 400, 21
 			.Parent = @pnlDebugging
 		End With
+		' chkCloseTabsOpenedByDebugger
+		With chkCloseTabsOpenedByDebugger
+			.Name = "chkCloseTabsOpenedByDebugger"
+			.Text = ML("Close the files opened by the debugger when debugging ends")
+			.ExtraMargins.Top = 0
+			.Align = DockStyle.alTop
+			.TabIndex = 309
+			.Constraints.Height = 21
+			.AutoSize = True
+			.SetBounds 10, 227, 400, 21
+			.Parent = @pnlDebugging
+		End With
 		' chkCreateNonStaticEventHandlers
 		With chkCreateNonStaticEventHandlers
 			.Name = "chkCreateNonStaticEventHandlers"
@@ -3871,6 +3883,7 @@ Sub frmOptions.LoadSettings()
 		.chkDisplayWarningsInDebug.Checked = DisplayWarningsInDebug
 		.chkStopAtFirstLine.Checked = StopAtFirstLine
 		.chkApplyCodeChangesAutomatically.Checked = ApplyCodeChangesAutomatically
+		.chkCloseTabsOpenedByDebugger.Checked = CloseTabsOpenedByDebugger
 		.chkTurnOnEnvironmentVariables.Checked = TurnOnEnvironmentVariables
 		.txtEnvironmentVariables.Text = *EnvironmentVariables
 		.txtTabSize.Text = Str(TabWidth)
@@ -4824,6 +4837,7 @@ Private Sub frmOptions.cmdApply_Click(ByRef Designer As My.Sys.Object, ByRef Sen
 		DisplayWarningsInDebug = .chkDisplayWarningsInDebug.Checked
 		StopAtFirstLine = .chkStopAtFirstLine.Checked
 		ApplyCodeChangesAutomatically = .chkApplyCodeChangesAutomatically.Checked
+		CloseTabsOpenedByDebugger = .chkCloseTabsOpenedByDebugger.Checked
 		TurnOnEnvironmentVariables = .chkTurnOnEnvironmentVariables.Checked
 		WLet(EnvironmentVariables, .txtEnvironmentVariables.Text)
 		AutoIncrement = .CheckBox1.Checked
@@ -5109,6 +5123,7 @@ Private Sub frmOptions.cmdApply_Click(ByRef Designer As My.Sys.Object, ByRef Sen
 		piniSettings->WriteBool "Options", "DisplayWarningsInDebug", DisplayWarningsInDebug
 		piniSettings->WriteBool "Options", "StopAtFirstLine", StopAtFirstLine
 		piniSettings->WriteBool "Options", "ApplyCodeChangesAutomatically", ApplyCodeChangesAutomatically
+		piniSettings->WriteBool "Options", "CloseTabsOpenedByDebugger", CloseTabsOpenedByDebugger
 		piniSettings->WriteBool "Options", "TurnOnEnvironmentVariables", TurnOnEnvironmentVariables
 		piniSettings->WriteString "Options", "EnvironmentVariables", *EnvironmentVariables
 		piniSettings->WriteBool "Options", "AutoIncrement", AutoIncrement

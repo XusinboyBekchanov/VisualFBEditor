@@ -1838,6 +1838,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 	tpProblems->Caption = ML("Problems") '    'Inits
 	ThreadsLeave()
 	For k As Integer = 0 To NodesCount - 1
+		If bAll AndAlso IsDebuggerNode(tvExplorer.Nodes.Item(k)) Then Continue For
 		ThreadsEnter()
 		StartProgress
 		If bAll Then ProjectNode = tvExplorer.Nodes.Item(k) Else ProjectNode = 0
@@ -5422,6 +5423,104 @@ Function TabOfSourceFile(ByRef FileName As WString) As Any Ptr
 	Return tbUntitled
 End Function
 
+Dim Shared As My.Sys.Forms.TimerComponent tmrDebuggerTabs
+Dim Shared As Integer DebuggerTabsIdle
+
+'The next tab opened by the debugger which can be closed: not the start up file, without breakpoints and bookmarks
+Private Function DebuggerTabToClose() As TabWindow Ptr
+	For j As Integer = 0 To TabPanels.Count - 1
+		Var ptabCode = @Cast(TabPanel Ptr, TabPanels.Item(j))->tabCode
+		For i As Integer = 0 To ptabCode->TabCount - 1
+			Dim As TabWindow Ptr tb = Cast(TabWindow Ptr, ptabCode->Tabs[i])
+			If CBool(tb = 0) OrElse Not tb->OpenedByDebugger OrElse tb->Modified OrElse CBool(tb->tn = MainNode) Then Continue For
+			Dim As Boolean bUsed
+			For k As Integer = 0 To tb->txtCode.Content.Lines.Count - 1
+				Dim As EditControlLine Ptr ECLine = tb->txtCode.Content.Lines.Items[k]
+				If ECLine->Breakpoint OrElse ECLine->Bookmark Then bUsed = True: Exit For
+			Next
+			If Not bUsed Then Return tb
+		Next
+	Next
+	Return 0
+End Function
+
+Private Function IsOpenTab(tb As Any Ptr) As Boolean
+	If tb = 0 Then Return False
+	For j As Integer = 0 To TabPanels.Count - 1
+		If Cast(TabPanel Ptr, TabPanels.Item(j))->tabCode.IndexOfTab(Cast(TabWindow Ptr, tb)) <> -1 Then Return True
+	Next
+	Return False
+End Function
+
+Private Sub CloseDebuggerTabs()
+	Dim As TabWindow Ptr tb = Cast(TabWindow Ptr, ptabCode->SelectedTab)
+	Dim As Boolean bSelectStartTab = tb <> 0 AndAlso tb->OpenedByDebugger
+	Do
+		tb = DebuggerTabToClose()
+		If tb = 0 Then Exit Do
+		If CurEC = @tb->txtCode Then CurEC = 0
+		tb->OpenedByDebugger = False 'not found again if it is not closed
+		If bSelectStartTab AndAlso IsOpenTab(DebugStartTab) Then Cast(TabWindow Ptr, DebugStartTab)->SelectTab
+		bSelectStartTab = False
+		CloseTab(tb, True)
+	Loop
+End Sub
+
+'All debuggers: runs from the first tab opened or selected by the debugger to the end of the debugging. The end is waited
+'for here, the debuggers end in different threads (the tabs are closed only in the thread of the windows), and Restart
+'ends the program and starts it again
+Private Sub tmrDebuggerTabs_Timer(ByRef Designer As My.Sys.Object, ByRef Sender As My.Sys.Forms.TimerComponent)
+	If FormClosing Then Sender.Enabled = False: Exit Sub
+	If mnuEnd->Enabled OrElse InDebug OrElse Restarting OrElse CompileRunning Then DebuggerTabsIdle = 0: Exit Sub
+	DebuggerTabsIdle += 1
+	If DebuggerTabsIdle < 2 Then Exit Sub
+	Sender.Enabled = False
+	If Not CloseTabsOpenedByDebugger Then Exit Sub
+	ThreadsEnter
+	CloseDebuggerTabs
+	ThreadsLeave
+End Sub
+
+'The line of the stop: the tab of the file (Untitled.bas of the temporary folder: the tab which was compiled) is selected,
+'otherwise the file is opened as a tab of the debugger
+Function SelectDebuggerTab(ByRef FileName As WString) As Any Ptr
+	Dim As TabWindow Ptr tb = TabOfSourceFile(FileName), tbSelected = Cast(TabWindow Ptr, ptabCode->SelectedTab)
+	If Not tmrDebuggerTabs.Enabled Then
+		If CBool(tbSelected <> 0) AndAlso Not tbSelected->OpenedByDebugger Then DebugStartTab = tbSelected
+		DebuggerTabsIdle = 0
+		tmrDebuggerTabs.OnTimer = @tmrDebuggerTabs_Timer
+		tmrDebuggerTabs.Interval = 300
+		tmrDebuggerTabs.Enabled = True
+	End If
+	If tb <> 0 Then
+		If tbSelected <> tb Then tb->SelectTab
+	Else
+		tb = AddTab(FileName)
+		If tb <> 0 Then tb->OpenedByDebugger = True
+	End If
+	Return tb
+End Function
+
+'Main Project: Automatic: the selected tab is compiled, for a tab opened by the debugger the tab which was debugged
+Function TabToCompile() As Any Ptr
+	Dim As TabWindow Ptr tb = Cast(TabWindow Ptr, ptabCode->SelectedTab)
+	If CBool(tb <> 0) AndAlso tb->OpenedByDebugger AndAlso IsOpenTab(DebugStartTab) Then Return DebugStartTab
+	Return tb
+End Function
+
+'Compile All: the node of a file opened by the debugger
+Function IsDebuggerNode(tn As TreeNode Ptr) As Boolean
+	If tn = 0 OrElse tn = MainNode Then Return False
+	For j As Integer = 0 To TabPanels.Count - 1
+		Var ptabCode = @Cast(TabPanel Ptr, TabPanels.Item(j))->tabCode
+		For i As Integer = 0 To ptabCode->TabCount - 1
+			Dim As TabWindow Ptr tb = Cast(TabWindow Ptr, ptabCode->Tabs[i])
+			If CBool(tb <> 0) AndAlso tb->OpenedByDebugger AndAlso CBool(tb->tn = tn) Then Return True
+		Next
+	Next
+	Return False
+End Function
+
 #ifdef __FB_WIN32__
 	Sub TimerProc(hwnd As HWND, uMsg As UINT, idEvent As UINT_PTR, dwTime As DWORD)
 #else
@@ -5438,14 +5537,7 @@ End Function
 	Dim As String sFile = source(fntab)
 	If srcpath(fntab) <> "" AndAlso LCase(srcpath(fntab)) = LCase(sFile) Then sFile = srcpath(fntab)
 	If tb = 0 OrElse Not EqualPaths(tb->FileName, sFile) Then
-		'The tab of the file (Untitled.bas of the temporary folder: the tab which was compiled), otherwise the file is opened
-		Dim As TabWindow Ptr tbSource = TabOfSourceFile(sFile)
-		If tbSource <> 0 Then
-			tb = tbSource
-			If Cast(TabWindow Ptr, ptabCode->SelectedTab) <> tb Then tb->SelectTab
-		Else
-			tb = AddTab(sFile)
-		End If
+		tb = SelectDebuggerTab(sFile)
 		iShowAgain = 5
 	End If
 	If tb = 0 Then Exit Sub
@@ -5468,7 +5560,7 @@ End Sub
 		If fcurlig <> -2 Then
 			Dim As TabWindow Ptr tb = Cast(TabWindow Ptr, ptabCode->SelectedTab)
 			If tb = 0 OrElse Not EqualPaths(tb->FileName, CurrentFile) Then
-				tb = AddTab(CurrentFile)
+				tb = SelectDebuggerTab(CurrentFile)
 			End If
 			If tb Then
 				CurEC = @tb->txtCode
@@ -9377,6 +9469,7 @@ Sub LoadSettings
 	DisplayWarningsInDebug = iniSettings.ReadBool("Options", "DisplayWarningsInDebug", False)
 	StopAtFirstLine = iniSettings.ReadBool("Options", "StopAtFirstLine", False)
 	ApplyCodeChangesAutomatically = iniSettings.ReadBool("Options", "ApplyCodeChangesAutomatically", True)
+	CloseTabsOpenedByDebugger = iniSettings.ReadBool("Options", "CloseTabsOpenedByDebugger", False)
 	TurnOnEnvironmentVariables = iniSettings.ReadBool("Options", "TurnOnEnvironmentVariables", True)
 	WLet(EnvironmentVariables, iniSettings.ReadString("Options", "EnvironmentVariables"))
 	Dim As UString LoadedProjectsPath = iniSettings.ReadString("Options", "ProjectsPath", "%USERDOCUMENTS%/Visual FB Editor Projects")

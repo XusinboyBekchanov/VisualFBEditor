@@ -414,6 +414,7 @@ Clear All Bookmarks = Удалить все закладки
 Clear All Breakpoints = Удалить все точки останова
 Close All = Закрыть все
 Close Project = Закрыть проект
+Close the files opened by the debugger when debugging ends = Закрывать файлы, открытые отладчиком, по окончании отладки
 Code Editor = 
 Collapse All = Свернуть все
 Column = Колонка

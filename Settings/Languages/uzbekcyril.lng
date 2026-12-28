@@ -684,6 +684,7 @@ Close Folder = Каталогни ёпиш
 Close one window and try again = Битта ойнани ёп ва қайта уриниб кўр
 Close Project = Лойиҳани ёпиш
 Close Session = Сессияни ёпиш
+Close the files opened by the debugger when debugging ends = Тузатиш тугаганда тузатувчи очган файлларни ёпиш
 CLOSING DEBUGGER: Max number of sub/func reached = ТУЗАТУВЧИ ЁПИЛМОҚДА: процедура/функцияларнинг энг катта сонига эришилди
 Code = Код
 Code And Form = Код ва шакл

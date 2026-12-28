@@ -230,6 +230,13 @@ Common Shared As Any Ptr UntitledCompiledTab
 'GetMainFile with saving: the Save As of a new file was cancelled (the compilation is not done)
 Common Shared As Boolean MainFileSaveCancelled
 Declare Function TabOfSourceFile(ByRef FileName As WString) As Any Ptr
+'The tabs opened by a debugger (TabWindow.OpenedByDebugger, #45): not compiled as the main file, closed after the end of
+'the debugging (Options). DebugStartTab: the tab which was selected when the debugger opened or selected its first tab
+Common Shared As Boolean CloseTabsOpenedByDebugger
+Common Shared As Any Ptr DebugStartTab
+Declare Function SelectDebuggerTab(ByRef FileName As WString) As Any Ptr
+Declare Function TabToCompile() As Any Ptr
+Declare Function IsDebuggerNode(tn As TreeNode Ptr) As Boolean
 Common Shared As Any Ptr CompileJob
 Common Shared As Long CompilePid
 #ifdef __USE_COCOA__

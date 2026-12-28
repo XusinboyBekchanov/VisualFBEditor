@@ -684,6 +684,7 @@ Close Folder =
 Close one window and try again = 
 Close Project = 
 Close Session = 
+Close the files opened by the debugger when debugging ends = 
 CLOSING DEBUGGER: Max number of sub/func reached = 
 Code = 
 Code And Form = 

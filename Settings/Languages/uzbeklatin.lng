@@ -684,6 +684,7 @@ Close Folder = Katalogni yopish
 Close one window and try again = Bitta oynani yop va qayta urinib koʻr
 Close Project = Loyihani yopish
 Close Session = Sessiyani yopish
+Close the files opened by the debugger when debugging ends = Tuzatish tugaganda tuzatuvchi ochgan fayllarni yopish
 CLOSING DEBUGGER: Max number of sub/func reached = TUZATUVCHI YOPILMOQDA: protsedura/funksiyalarning eng katta soniga erishildi
 Code = Kod
 Code And Form = Kod va shakl

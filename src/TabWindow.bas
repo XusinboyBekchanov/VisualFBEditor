@@ -466,7 +466,8 @@ Function AddTab(ByRef FileName As WString = "", bNew As Boolean = False, TreeN A
 				If EqualPaths(Cast(TabWindow Ptr, ptabCode->Tabs[i])->FileName, FileNameNew) Then
 					bFind = True
 					tb = Cast(TabWindow Ptr, ptabCode->Tabs[i])
-					If Not bNoActivate Then tb->SelectTab
+					'Opened by the user now: it is not a tab of the debugger any more
+					If Not bNoActivate Then tb->SelectTab: tb->OpenedByDebugger = False
 					TabAdding = False
 					Return tb
 				End If
@@ -781,6 +782,7 @@ End Property
 
 Property TabWindow.Modified(Value As Boolean)
 	If Value Then
+		OpenedByDebugger = False 'edited: a tab of the user
 		If Not EndsWith(Caption, "*") Then
 			Caption = Caption + "*"
 			TabCtl.MoveCloseButtons Cast(TabControl Ptr, This.Parent)
@@ -13842,7 +13844,8 @@ Function GetMainFile(bSaveTab As Boolean = False, ByRef Project As ProjectElemen
 			Return *ee->FileName
 		End If
 	Else
-		tb = Cast(TabWindow Ptr, ptabCode->SelectedTab)
+		'WithoutMainNode: the file of the selected tab itself is needed
+		If WithoutMainNode Then tb = Cast(TabWindow Ptr, ptabCode->SelectedTab) Else tb = TabToCompile()
 		If tb = 0 Then
 			Dim As TreeNode Ptr tn
 			If tvExplorer.SelectedNode = 0 Then
