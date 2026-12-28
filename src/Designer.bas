@@ -1445,11 +1445,23 @@ Namespace My.Sys.Forms
 	End Sub
 	
 	Sub Designer.DeleteControls(Ctrl As Any Ptr, EventOnly As Boolean = False)
+		'Remove the control from the selection before freeing it: OnDeleteControl edits the
+		'source text, which triggers a synchronous WM_PAINT (TabWindow.FormDesign ->
+		'RedrawWindow RDW_UPDATENOW) that calls Designer.DrawThis over SelectedControls.
+		'A freed pointer left there crashes in GetControlHandle -> ReadProperty.
+		If SelectedControls.Contains(Ctrl) Then SelectedControls.Remove SelectedControls.IndexOf(Ctrl)
+		If SelectedControl = Ctrl Then
+			SelectedControl = DesignControl
+			FSelControl = FDialog
+		End If
 		Dim As SymbolsType Ptr st = Symbols(Ctrl)
 		If Controls.Contains(Ctrl) Then
 			If st AndAlso st->ReadPropertyFunc AndAlso st->ControlByIndexFunc Then
-				For i As Integer = 0 To iGet(st->ReadPropertyFunc(Ctrl, "ControlCount")) - 1
-					DeleteControls st->ControlByIndexFunc(Ctrl, i), EventOnly
+				'Children are removed from the parent while they are deleted: iterate backwards
+				'so the remaining indices stay valid and no child is skipped.
+				For i As Integer = iGet(st->ReadPropertyFunc(Ctrl, "ControlCount")) - 1 To 0 Step -1
+					Dim As Any Ptr ChildCtrl = st->ControlByIndexFunc(Ctrl, i)
+					If ChildCtrl Then DeleteControls ChildCtrl, EventOnly
 				Next
 			End If
 		End If
@@ -1516,12 +1528,18 @@ Namespace My.Sys.Forms
 	Sub Designer.DeleteControl()
 		If SelectedControl Then
 			If SelectedControl <> DesignControl Then
+				Dim ToDelete As List
 				For i As Integer = 0 To SelectedControls.Count - 1
-					DeleteControls SelectedControls.Item(i)
+					ToDelete.Add SelectedControls.Item(i)
 				Next
-				FSelControl = FDialog
+				HideDots
 				SelectedControls.Clear
 				SelectedControl = DesignControl
+				FSelControl = FDialog
+				For i As Integer = 0 To ToDelete.Count - 1
+					DeleteControls ToDelete.Item(i)
+				Next
+				ToDelete.Clear
 				SelectedControls.Add SelectedControl
 				MoveDots SelectedControl
 			End If
@@ -1604,12 +1622,20 @@ Namespace My.Sys.Forms
 		#endif
 			If FSelControl <> FDialog Then
 				CopyControl
+				Dim ToDelete As List
 				For j As Integer = 0 To SelectedControls.Count - 1
-					DeleteControls SelectedControls.Items[j], True
+					ToDelete.Add SelectedControls.Items[j]
 				Next
-				'if OnModified then OnModified(this, GetControl(FSelControl))
-				FSelControl = FDialog
+				HideDots
+				SelectedControls.Clear
 				SelectedControl = DesignControl
+				FSelControl = FDialog
+				For j As Integer = 0 To ToDelete.Count - 1
+					DeleteControls ToDelete.Items[j], True
+				Next
+				ToDelete.Clear
+				'if OnModified then OnModified(this, GetControl(FSelControl))
+				SelectedControls.Add SelectedControl
 				MoveDots SelectedControl
 			End If
 		End If
@@ -3160,9 +3186,12 @@ Namespace My.Sys.Forms
 			If DotBrush Then DeleteObject(DotBrush)
 			
 			For j As Integer = 0 To SelectedControls.Count - 1
-				GetWindowRect(GetControlHandle(SelectedControls.Items[j]), @R)
-				MapWindowPoints 0, FDialog, Cast(..Point Ptr, @R), 2
-				DrawFocusRect(FHDC, @Type<..Rect>(R.Left - 2, R.Top - 2, R.Right + 2, R.Bottom + 2))
+				Dim As HWND hSelected = GetControlHandle(SelectedControls.Items[j])
+				If hSelected <> 0 AndAlso IsWindow(hSelected) Then
+					GetWindowRect(hSelected, @R)
+					MapWindowPoints 0, FDialog, Cast(..Point Ptr, @R), 2
+					DrawFocusRect(FHDC, @Type<..Rect>(R.Left - 2, R.Top - 2, R.Right + 2, R.Bottom + 2))
+				End If
 			Next j
 			If ShowAlignmentGrid Then
 				SelectObject(mDc, pBMP)
