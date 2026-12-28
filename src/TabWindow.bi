@@ -276,6 +276,7 @@ Public:
 	Declare Sub SplitLines(ByVal StartLine As Integer = -1, ByVal EndLine As Integer = -1)
 	Declare Sub CombineLines(ByVal StartLine As Integer = -1, ByVal EndLine As Integer = -1)
 	Declare Sub SortLines(ByVal StartLine As Integer = -1, ByVal EndLine As Integer = -1)
+	Declare Sub AddTypeDeclares
 	Declare Sub DeleteBlankLines(ByVal StartLine As Integer = -1, ByVal EndLine As Integer = -1)
 	Declare Sub FormatWithBasisWord(ByVal StartLine As Integer = -1, ByVal EndLine As Integer = -1)
 	Declare Sub ConvertToLowercase(ByVal StartLine As Integer = -1, ByVal EndLine As Integer = -1)

@@ -9,6 +9,7 @@
 #include once "frmImageManager.bi"
 #include once "Debug.bi"
 #include once "FieldDecl.bi"
+#include once "TypeDeclares.bas"
 #include once "vbcompat.bi"  ' for could using format function
 #define TabSpace IIf(TabAsSpaces AndAlso ChoosedTabStyle = 0, WSpace(TabWidth), !"\t")
 
@@ -369,6 +370,7 @@ Sub ChangeMenuItemsEnabled
 	miAddProcedure->Enabled = bEnabledTab
 	miAddType->Enabled = bEnabledTab
 	miAddVariable->Enabled = bEnabledTab
+	miAddTypeDeclares->Enabled = bEnabledTab
 	mnuSplitHorizontally->Enabled = bEnabledTab
 	mnuSplitVertically->Enabled = bEnabledTab
 	miSave->Enabled = bEnabled
@@ -12476,6 +12478,7 @@ mnuCode.Add(ML("Set Next Statement"), "", "SetNextStatement", @mClick)
 mnuCode.Add("-")
 mnuCode.Add(ML("Define"), "", "Define", @mClick)
 mnuCode.Add(ML("Rename Symbol") & "...", "", "RenameSymbol", @mClick)
+mnuCode.Add(ML("Add Declarations of Type Members") & "...", "", "AddTypeDeclares", @mClick)
 mnuCode.Add("-")
 mnuCode.Add(ML("Convert to Lowercase"), "", "ConvertToLowercase", @mClick)
 mnuCode.Add(ML("Convert to Uppercase"), "", "ConvertToUppercase", @mClick)
@@ -16443,6 +16446,120 @@ Sub TabWindow.SortLines(ByVal StartLine As Integer = -1, ByVal EndLine As Intege
 		.UpdateUnLock
 		'.ShowCaretPos True
 	End With
+End Sub
+
+'Adds the declarations of the members ("Sub MyType.Name") to their types after a question, and changes the declarations
+'of the changed headers (#777). The types are in this file or in the .bi file with the same name
+Sub TabWindow.AddTypeDeclares
+	Dim As TypeDeclares Declares
+	Dim As WStringList Lines(1)
+	Dim As UString BiFile
+	For i As Integer = 0 To txtCode.LinesCount - 1
+		Lines(0).Add txtCode.Lines(i)
+	Next
+	Declares.Scan @Lines(0), 0
+	Dim As Integer PosExt = InStrRev(FileName, ".")
+	If PosExt > 0 AndAlso LCase(Mid(FileName, PosExt)) <> ".bi" Then
+		BiFile = ..Left(FileName, PosExt - 1) & ".bi"
+		Dim As Boolean bIncluded
+		If FileExists(BiFile) Then
+			Dim As UString sInclude = LCase(GetFileName(BiFile)) & """"
+			For i As Integer = 0 To Lines(0).Count - 1
+				Dim As UString sLine = LCase(Trim(Lines(0).Item(i), Any !"\t "))
+				If StartsWith(sLine, "#include") AndAlso InStr(sLine, """" & sInclude) + InStr(sLine, "/" & sInclude) + InStr(sLine, "\" & sInclude) > 0 Then bIncluded = True: Exit For
+			Next
+		End If
+		If bIncluded Then
+			Dim As TabWindow Ptr tbBi = GetTab(BiFile)
+			Dim As EditControl txtCodeBi
+			Dim As EditControl Ptr ptxtCodeBi = @txtCodeBi
+			Dim As FileEncodings BiEncoding
+			Dim As NewLineTypes BiNewLine
+			If tbBi Then ptxtCodeBi = @tbBi->txtCode Else txtCodeBi.LoadFromFile(BiFile, BiEncoding, BiNewLine)
+			For i As Integer = 0 To ptxtCodeBi->LinesCount - 1
+				Lines(1).Add ptxtCodeBi->Lines(i)
+			Next
+			Declares.Scan @Lines(1), 1
+		End If
+	End If
+	Declares.Compare
+	Dim As Integer n = UBound(Declares.Edits) + 1
+	Dim As UString sSkipped, sNewLine = WChr(13) & WChr(10)
+	If Declares.SkippedCount > 0 Then sSkipped = sNewLine & sNewLine & ML("Skipped, the type was not found in the file or in its .bi file") & ": " & Declares.SkippedCount
+	If n = 0 Then
+		MsgBox ML("There are no declarations to add or to change.") & sSkipped
+		Exit Sub
+	End If
+	'The question with the list, grouped by the types
+	Dim As UString sList, sTypeName
+	Dim As Integer nShown
+	For i As Integer = 0 To n - 1
+		Dim As Boolean bBefore
+		For j As Integer = 0 To i - 1
+			If Declares.Edits(j).TypeName = Declares.Edits(i).TypeName Then bBefore = True: Exit For
+		Next
+		If bBefore Then Continue For
+		sTypeName = Declares.Edits(i).TypeName
+		For j As Integer = i To n - 1
+			If Declares.Edits(j).TypeName <> sTypeName Then Continue For
+			If nShown = 20 Then Exit For, For
+			If j = i Then sList &= sNewLine & sTypeName & ":" & sNewLine
+			Dim As UString sDeclaration = Declares.Edits(j).Declaration
+			If Len(sDeclaration) > 120 Then sDeclaration = ..Left(sDeclaration, 117) & "..."
+			sList &= IIf(Declares.Edits(j).LinesCount = 0, "   + ", "   * ") & sDeclaration & sNewLine
+			nShown += 1
+		Next
+	Next
+	If nShown < n Then sList &= "   ... (" & (n - nShown) & ")" & sNewLine
+	If MsgBox(ML("Add these declarations to the types? (+ new, * changed)") & sNewLine & sList & sSkipped, , mtQuestion, btYesNo) <> mrYes Then Exit Sub
+	For Doc As Integer = 0 To 1
+		Dim As Boolean bEdit
+		For i As Integer = 0 To n - 1
+			If Declares.Edits(i).Doc = Doc Then bEdit = True: Exit For
+		Next
+		If Not bEdit Then Continue For
+		Dim As EditControl Ptr ptxtCode = @txtCode
+		If Doc = 1 Then
+			Dim As TabWindow Ptr tbBi = GetTab(BiFile)
+			If tbBi = 0 Then
+				tbBi = AddTab(BiFile, , , True)
+				If tbBi = 0 Then Continue For
+				This.SelectTab
+			End If
+			ptxtCode = @tbBi->txtCode
+		End If
+		With *ptxtCode
+			.UpdateLock
+			.Changing "Add declarations"
+			'From the end: the numbers of the lines above do not change. A changed line goes before the lines inserted at it
+			For iLine As Integer = Lines(Doc).Count To 0 Step -1
+				For Pass As Integer = 0 To 1
+					For i As Integer = n - 1 To 0 Step -1
+						If Declares.Edits(i).Doc <> Doc OrElse Declares.Edits(i).StartLine <> iLine OrElse (Pass = 0) <> (Declares.Edits(i).LinesCount > 0) Then Continue For
+						For j As Integer = 2 To Declares.Edits(i).LinesCount
+							.DeleteLine iLine + 1
+						Next
+						If Pass = 0 Then
+							.ReplaceLine iLine, Declares.Edits(i).Text
+						Else
+							Dim As UString s = Declares.Edits(i).Text
+							Dim As Integer iNew = iLine, Pos1
+							Do
+								Pos1 = InStr(s, WChr(10))
+								.InsertLine iNew, IIf(Pos1 = 0, s, ..Left(s, Pos1 - 1))
+								s = Mid(s, Pos1 + 1): iNew += 1
+							Loop While Pos1 > 0
+						End If
+					Next
+				Next
+			Next
+			bNotDesignForms = True
+			.Changed "Add declarations"
+			bNotDesignForms = False
+			.UpdateUnLock
+		End With
+	Next
+	txtCode.SetFocus
 End Sub
 
 Sub TabWindow.DeleteBlankLines(ByVal StartLine As Integer = -1, ByVal EndLine As Integer = -1)
