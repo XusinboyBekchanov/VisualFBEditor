@@ -10995,7 +10995,7 @@ Private Sub process_terminated()
 		MutexUnlock blocker
 		MutexLock blocker
 	#else
-		If flagkill = False AndAlso bDetached = False Then ThreadsEnter: MsgBox(ML("END OF DEBUGGED PROCESS") + " " + ML("afterkilled code=") + Str(afterkilled), App.Title): ThreadsLeave
+		If flagkill = False AndAlso bDetached = False Then ThreadsEnter: MsgBox(ML("END OF DEBUGGED PROCESS"), App.Title): ThreadsLeave
 		Select case As Const afterkilled
 		Case KDONOTHING
 			Exit Sub
@@ -15576,9 +15576,7 @@ End Sub
 			
 			If szCmdParam2 AndAlso Len(*szCmdParam2) Then
 				
-				Dim As String sPath = Replace(*szCmdParam2 , " ", "\ ", , , 1)
-				
-				ChDir(GetPartPath(sPath))
+				ChDir(GetPartPath(*szCmdParam2))
 				
 			End If
 			
@@ -15604,7 +15602,7 @@ End Sub
 				
 				Dim As ZString * 1000 szCmd_ = *szCmd, szCmdParam_ = *szCmdParam, szCmdParam2_ = *szCmdParam2
 				
-				If LCase(szCmd_) = "gdb" Then szCmd_ = "usr/bin/gdb"
+				If LCase(szCmd_) = "gdb" Then szCmd_ = "/usr/bin/gdb"
 				
 				If szCmdParam  Then
 					
@@ -17152,7 +17150,12 @@ End Sub
 		
 		'Updateinfoxserver(10)
 		
-		iGlPid = CreatePipeD(sPathGDB,  "-f" , Chr(34) & sCurentFileExe & Chr(34))
+		#ifdef __FB_WIN32__
+			iGlPid = CreatePipeD(sPathGDB,  "-f" , Chr(34) & sCurentFileExe & Chr(34))
+		#else
+			'An argument of execl, not a command line: with quotes gdb did not find the file
+			iGlPid = CreatePipeD(sPathGDB,  "-f" , sCurentFileExe)
+		#endif
 		
 		'Updateinfoxserver(150)
 		
@@ -17538,6 +17541,7 @@ End Sub
 			'#endif
 			
 			'run_pipe_write(!"r\n" , 300)
+			Dim As Boolean bAttached = AttachPid <> 0
 			If AttachPid <> 0 Then
 				writepipe "attach " & AttachPid & !"\n" 'Attach to Process
 				AttachPid = 0
@@ -17594,7 +17598,9 @@ End Sub
 							End If
 						#endif
 						bGetPid = False
-						If runtype <> RTSTEP Then
+						'The attached process is stopped by gdb: it runs on. A started program is at its first line (if this stop
+						'is wanted) or at the first breakpoint: "c" went past them
+						If bAttached AndAlso runtype <> RTSTEP Then
 							writepipe(!"c\n")
 							Running = True
 							Continue Do
