@@ -896,13 +896,14 @@ Private Function RenameIncludePath(ByRef sPath As WString, ByRef FromFile As WSt
 	Return sFile
 End Function
 
-'Adds the files that the files of the list include, and the ones that these include
-Private Sub RenameAddIncludes(ByRef Files As WStringList, ByRef Keys As WStringList)
+'Adds the files that the files of the list include, and the ones that these include (not the ones of the file SkipIndex)
+Private Sub RenameAddIncludes(ByRef Files As WStringList, ByRef Keys As WStringList, SkipIndex As Integer = -1)
 	Dim As Integer iFile, n, q, q1, q2, qEnd
 	Dim As UString sLine, sFile, sFolder, sPath, sKey
 	Dim As WStringList Seen '"folder|path": the same path from the same folder is one file
 	Seen.Sorted = True
 	Do While iFile < Files.Count
+		If iFile = SkipIndex Then iFile += 1: Continue Do
 		sFile = Files.Item(iFile)
 		sFolder = GetFolderName(sFile)
 		Dim As TabWindow Ptr tb = GetTab(sFile)
@@ -948,6 +949,27 @@ Private Sub RenameAddIncludes(ByRef Files As WStringList, ByRef Keys As WStringL
 		If pText <> 0 Then _Deallocate(pText)
 		iFile += 1
 	Loop
+End Sub
+
+'The files that the file includes, then (from ProjectFrom) the other files of the project with the files that they include.
+'The file itself and SkipFile are not in the list; bFollowSkip - the files that SkipFile includes are
+Sub CollectOtherFiles(tnProject As TreeNode Ptr, ByRef FileName As WString, ByRef SkipFile As WString, bFollowSkip As Boolean, Files As WStringList Ptr, ByRef ProjectFrom As Integer)
+	Dim As WStringList AllFiles, AllKeys
+	Dim As UString sKey = RenameFileKey(FileName), sSkip = RenameFileKey(SkipFile)
+	RenameAddFile FileName, AllFiles, AllKeys
+	If SkipFile <> "" Then RenameAddFile SkipFile, AllFiles, AllKeys
+	RenameAddIncludes AllFiles, AllKeys, IIf(bFollowSkip, -1, 1)
+	Dim As Integer nIncluded = AllFiles.Count
+	If RenameIsProjectNode(tnProject) Then
+		RenameAddNodeFiles tnProject, AllFiles, AllKeys
+		RenameAddIncludes AllFiles, AllKeys
+	End If
+	Files->Clear
+	For i As Integer = 0 To AllFiles.Count - 1
+		If i = nIncluded Then ProjectFrom = Files->Count
+		If AllKeys.Item(i) <> sKey AndAlso AllKeys.Item(i) <> sSkip Then Files->Add AllFiles.Item(i)
+	Next
+	If nIncluded = AllFiles.Count Then ProjectFrom = Files->Count
 End Sub
 
 Function frmRenameSymbol.ScanFile(ByRef FileName As WString, ByRef sWord As WString, bRecord As Boolean, bIncludeText As Boolean) As Integer

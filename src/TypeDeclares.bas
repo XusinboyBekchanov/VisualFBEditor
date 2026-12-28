@@ -3,7 +3,7 @@
 '#  This file is part of VisualFBEditor                  #
 '#########################################################
 'The declarations of the members of types (#777): the bodies "Sub MyType.Name(...)" are compared with the lines "Declare"
-'in "Type MyType". There is no access to the editor here: the input is the lines, the result is the list of the edits.
+'in "Type MyType"; the ordinary procedures are compared with the lines "Declare" outside of types. There is no access to the editor here: the input is the lines, the result is the list of the edits.
 
 #include once "mff/UString.bi"
 #include once "mff/WStringList.bi"
@@ -27,6 +27,17 @@ Type TypeMember
 	Conditions As UString 'the open #if: "id" Chr(2) "lines" Chr(1) ...
 	TypeIndex As Integer = -1
 	Matched As Boolean
+	IsFree As Boolean     'an ordinary procedure is read too (without the owner)
+	IsPrivate As Boolean
+	InExtern As Boolean
+	SpaceText As UString  'the namespace of an ordinary procedure as in the code
+End Type
+
+'A line that the declarations can need: #include, a type, an enumeration, a constant
+Type DeclareHeader
+	Doc As Integer
+	HeaderName As UString 'in lower case; "#" and the path of #include
+	LineAfter As Integer
 End Type
 
 Type TypeOfMembers
@@ -164,7 +175,8 @@ Private Function ParseTypeMember(ByRef sStatement As WString, ByRef Member As Ty
 		w = CutWord(s)
 		Select Case LCase(w)
 		Case "declare": If Not Member.IsDeclare Then Return False
-		Case "private", "public", "protected", "export"
+		Case "private": Member.IsPrivate = True
+		Case "public", "protected", "export"
 		Case "static", "virtual", "abstract", "const": Member.Prefix &= " " & w
 		Case "sub", "function", "property", "operator", "constructor", "destructor": Member.Kind = w: Exit Do
 		Case Else: Return False
@@ -216,7 +228,7 @@ Private Function ParseTypeMember(ByRef sStatement As WString, ByRef Member As Ty
 			If Len(s) > 0 AndAlso InStr("$%&!#", Left(s, 1)) > 0 Then Member.MemberName &= Left(s, 1): s = LTrim(Mid(s, 2), Any !"\t ")
 		End If
 		If Member.MemberName = "" Then Return False
-		If Not Member.IsDeclare AndAlso Member.Owner = "" Then Return False
+		If Not (Member.IsDeclare OrElse Member.IsFree) AndAlso Member.Owner = "" Then Return False
 	End If
 	'The attributes up to the bracket or the result
 	i = 1
@@ -363,7 +375,7 @@ Private Function SameSignature(ByRef a As TypeMember, ByRef b As TypeMember) As 
 	For i As Integer = 0 To pa.Count - 1
 		ParseParameter(pa.Item(i), ModeA, NameA, TypeA, DefA)
 		ParseParameter(pb.Item(i), ModeB, NameB, TypeB, DefB)
-		If Not SameType(TypeA, TypeB) Then Return False
+		If CBool(TypeB <> "any") AndAlso Not SameType(TypeA, TypeB) Then Return False
 		If ModeA <> "" AndAlso ModeB <> "" AndAlso ModeA <> ModeB Then Return False
 	Next
 	If (LCase(a.Kind) = "sub") <> (LCase(b.Kind) = "sub") Then Return False
@@ -447,11 +459,32 @@ Type TypeDeclares
 	Types(Any) As TypeOfMembers
 	Edits(Any) As TypeDeclareEdit
 	SkippedCount As Integer 'the bodies whose type was not found (or found more than once)
+	Procs(Any) As TypeMember 'the ordinary procedures and their declarations
+	Headers(Any) As DeclareHeader
+	Places(0 To 1) As WStringList 'for every line: the namespace where a declaration can be written before it, "?" - it can not
+	LastPlace(0 To 1) As Integer 'the end of #ifndef NAME, #define NAME
 	Declare Sub Scan(Lines As WStringList Ptr, Doc As Integer)
+	Declare Sub AddHeader(Doc As Integer, ByRef sName As WString, LineAfter As Integer)
+	Declare Function PlaceOf(Doc As Integer, iFrom As Integer, iTo As Integer, ByRef sSpace As WString) As Integer
+	SignatureWords As WStringList
+	VisibleTypes As WStringList 'the types that the .bi file and the files that it includes define
+	HiddenTypes As WStringList  'the types of the other files
+	Declare Sub FindTypes(ByRef sText As WString, bVisible As Boolean)
+	Declare Function DeclaresHere(ByRef sText As WString) As Boolean
+	Declare Function CompareProcedures(Lines As WStringList Ptr, HasBi As Boolean, ByRef BasName As WString) As Integer
 	Declare Sub Compare
 	Declare Sub AddEdit(Doc As Integer, StartLine As Integer, LinesCount As Integer, ByRef Text As WString, ByRef sTypeName As WString, ByRef Declaration As WString)
 	Declare Function FindType(ByRef Owner As WString) As Integer
 End Type
+
+Sub TypeDeclares.AddHeader(Doc As Integer, ByRef sName As WString, LineAfter As Integer)
+	If Doc > 1 Then Exit Sub
+	Dim As Integer n = UBound(Headers) + 1
+	ReDim Preserve Headers(n)
+	Headers(n).Doc = Doc
+	Headers(n).HeaderName = LCase(sName)
+	Headers(n).LineAfter = LineAfter
+End Sub
 
 'Finds the types with their declarations and the bodies of the members in the lines of a file
 Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
@@ -459,22 +492,52 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 	Dim As UString Namespaces, Comment
 	Dim As UString CondId(Any), CondLines(Any), Conditions
 	Dim As Integer CondType(Any), CondDepth(Any) 'the open type at #if: the other branch begins with it again
-	Dim As Boolean bMacro, bPublic
+	Dim As Boolean bMacro, bPublic, bExtern, bBody, bAsm
+	Dim As UString SpaceText
+	Dim As UString EnumName
+	Dim As Integer FormRegion 'the depth of the regions in '#Region "Form": the designer writes this part
+	Dim As Integer GuardLevel
+	If Doc < 2 Then Places(Doc).Clear: LastPlace(Doc) = Lines->Count
 	If Doc = 0 Then TypeAliasNames.Clear: TypeAliasTypes.Clear
 	While i < Lines->Count
 		iNext = i + 1
 		Comment = ""
+		If Doc < 2 Then
+			While Places(Doc).Count < i
+				Places(Doc).Add "?"
+			Wend
+			Places(Doc).Add IIf(CBool(CommentDepth > 0) OrElse CBool(FormRegion > 0) OrElse bMacro OrElse bExtern OrElse bBody OrElse CBool(iType >= 0) OrElse CBool(Conditions <> ""), WStr("?"), *Namespaces.vptr)
+		End If
 		Dim As UString sStatement = Trim(CodeOfLine(Lines->Item(i), CommentDepth, Comment), Any !"\t "), sRest = sStatement, w
-		If sStatement = "" Then i = iNext: Continue While
+		If sStatement = "" Then
+			If LCase(Left(Comment, 9)) = "'#region " Then
+				If FormRegion > 0 OrElse LCase(RTrim(Comment, Any !"\t ")) = "'#region ""form""" Then FormRegion += 1
+			ElseIf FormRegion > 0 AndAlso LCase(Left(Comment, 12)) = "'#end region" Then
+				FormRegion -= 1
+			End If
+			i = iNext: Continue While
+		End If
 		If Left(sStatement, 1) = "#" Then
+			'The next lines after _
+			Dim As UString sLast = sStatement
+			While iNext < Lines->Count AndAlso Right(sLast, 1) = "_" AndAlso (Len(sLast) = 1 OrElse Not IsNameChar((*sLast.vptr)[Len(sLast) - 2]))
+				sLast = Trim(CodeOfLine(Lines->Item(iNext), CommentDepth, Comment), Any !"\t ")
+				iNext += 1
+			Wend
 			sRest = Mid(sStatement, 2)
 			w = LCase(CutWord(sRest))
 			If bMacro Then
-				If w = "endmacro" Then bMacro = False
+				If w = "endmacro" Then bMacro = False: AddHeader Doc, "", iNext
 			Else
 				Dim As Boolean bCond = True
 				Select Case w
 				Case "macro": bMacro = True: bCond = False
+				Case "include"
+					bCond = False
+					Dim As Integer Pos1 = InStr(sRest, """"), Pos2 = InStr(Pos1 + 1, sRest, """")
+					If Pos1 > 0 AndAlso Pos2 > 0 Then AddHeader Doc, "#" & Replace(Mid(sRest, Pos1 + 1, Pos2 - Pos1 - 1), "\", "/"), iNext
+				Case "define": bCond = False: AddHeader Doc, CutWord(sRest), iNext
+				Case "pragma": bCond = False: AddHeader Doc, "", iNext
 				Case "if", "ifdef", "ifndef"
 					CondCount += 1
 					ReDim Preserve CondId(CondCount), CondLines(CondCount), CondType(CondCount), CondDepth(CondCount)
@@ -483,11 +546,23 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 					CondId(CondCount) = Str(Doc) & "." & Str(i)
 					CondLines(CondCount) = sStatement
 					'#ifndef NAME, #define NAME: the file is included once, it is not a condition of the code
-					If w = "ifndef" AndAlso i + 1 < Lines->Count Then
-						Dim As UString sDefine = LTrim(Lines->Item(i + 1), Any !"\t ")
+					Dim As Integer iDefine = i + 1
+					While iDefine < Lines->Count
+						Dim As UString sNext = LTrim(Lines->Item(iDefine), Any !"\t ")
+						If sNext <> "" AndAlso Left(sNext, 1) <> "'" Then Exit While
+						iDefine += 1
+					Wend
+					If CBool(w = "ifndef" OrElse w = "if") AndAlso iDefine < Lines->Count Then
+						Dim As UString sDefine = LTrim(Lines->Item(iDefine), Any !"\t ")
 						If LCase(Left(sDefine, 7)) = "#define" Then
 							sDefine = Mid(sDefine, 8)
-							If LCase(CutWord(sDefine)) = LCase(CutWord(sRest)) Then CondLines(CondCount) = ""
+							sDefine = LCase(CutWord(sDefine))
+							Dim As UString sGuard = LCase(OneSpace(sRest))
+							If w = "ifndef" Then sGuard = CutWord(sGuard) Else sGuard = Replace(sGuard, " ", "")
+							If sGuard = IIf(w = "ifndef", sDefine, "notdefined(" & sDefine & ")") Then
+								CondLines(CondCount) = ""
+								If CondCount = 1 Then GuardLevel = 1
+							End If
 						End If
 					End If
 				Case "else", "elseif", "elseifdef", "elseifndef"
@@ -499,7 +574,12 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 						iType = CondType(CondCount)
 						InnerDepth = CondDepth(CondCount)
 					End If
-				Case "endif": If CondCount > 0 Then CondCount -= 1
+				Case "endif"
+					If CondCount > 0 Then CondCount -= 1
+					If CondCount = 0 AndAlso GuardLevel = 1 Then
+						GuardLevel = 0
+						If Doc < 2 Then LastPlace(Doc) = i
+					End If
 				Case Else: bCond = False
 				End Select
 				If bCond Then
@@ -515,16 +595,24 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 		End If
 		If bMacro Then i = iNext: Continue While
 		w = LCase(CutWord(sRest))
+		'"sub eax, 4" is not a procedure
+		If bAsm Then
+			If w = "end" AndAlso LCase(Left(sRest, 3)) = "asm" Then bAsm = False
+			i = iNext: Continue While
+		ElseIf w = "asm" Then
+			bAsm = sRest = ""
+			i = iNext: Continue While
+		End If
 		If w = "private" OrElse w = "public" Then
 			'"Private Type"
 			Dim As UString sNext = sRest
 			Select Case LCase(CutWord(sNext))
-			Case "type", "union", "class", "namespace": sStatement = sRest: w = LCase(CutWord(sRest))
+			Case "type", "union", "class", "namespace", "enum", "const": sStatement = sRest: w = LCase(CutWord(sRest))
 			End Select
 		End If
 		Select Case w
 		Case "type", "union", "class", "end", "namespace", "public", "private", "protected", "__startofclassbody__", _
-			"declare", "static", "virtual", "abstract", "const", "export", "sub", "function", "property", "operator", "constructor", "destructor"
+			"declare", "static", "virtual", "abstract", "const", "export", "sub", "function", "property", "operator", "constructor", "destructor", "extern", "enum"
 		Case Else: i = iNext: Continue While
 		End Select
 		'The next lines after _
@@ -541,6 +629,12 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 		Dim As UString sIndent = Left(sLine, Len(sLine) - Len(LTrim(sLine, Any !"\t ")))
 		Dim As Boolean bEndType
 		Select Case w
+		Case "extern"
+			'Extern "C" (not "Extern a As Integer")
+			If Left(sRest, 1) = """" Then bExtern = InStr(sOthers, "end extern") = 0
+		Case "enum"
+			'(the name of the type; the names of its values are not needed: they are used with the type)
+			If iType < 0 Then EnumName = CutWord(sRest): If LCase(EnumName) = "explicit" Then EnumName = ""
 		Case "type", "union", "class"
 			'Not "Type A As B" and the field "Type As Integer"
 			Dim As UString sName = CutWord(sRest)
@@ -553,6 +647,20 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 				Dim As UString Mode, sParamName, sType, sDefault
 				ParseParameter(sRest, Mode, sParamName, sType, sDefault)
 				If InStr(sType, "(") = 0 AndAlso InStr(" " & sType & " ", " " & LCase(sName) & " ") = 0 Then TypeAliasNames.Add LCase(sName): TypeAliasTypes.Add sType
+			End If
+			If iType < 0 AndAlso sNext = "as" AndAlso LCase(sName) <> "as" AndAlso sName <> "" Then AddHeader Doc, sName, iNext
+			If iType < 0 AndAlso LCase(sName) = "as" Then
+				'Type As Integer A, B
+				Dim As WStringList Names
+				SplitMemberParameters(sRest, @Names)
+				For n As Integer = 0 To Names.Count - 1
+					Dim As UString sAlias = RTrim(Names.Item(n), Any !"\t ")
+					Dim As Integer iStart = Len(sAlias)
+					While iStart > 0 AndAlso IsNameChar((*sAlias.vptr)[iStart - 1])
+						iStart -= 1
+					Wend
+					AddHeader Doc, Mid(sAlias, iStart + 1), iNext
+				Next
 			End If
 			If LCase(sName) = "as" OrElse sNext = "as" OrElse Left(sRest, 1) = "(" OrElse Left(sRest, 1) = "=" OrElse Left(sRest, 1) = "," OrElse InStr(sOthers, "end " & w) > 0 Then
 			ElseIf iType >= 0 Then
@@ -574,15 +682,26 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 			w = LCase(sRest)
 			If w = "type" OrElse w = "union" OrElse w = "class" Then
 				If InnerDepth > 0 Then InnerDepth -= 1 Else bEndType = iType >= 0
+			ElseIf w = "extern" Then
+				bExtern = False
+			ElseIf w = "enum" Then
+				If iType < 0 Then AddHeader Doc, EnumName, iNext
+			ElseIf w = "sub" OrElse w = "function" OrElse w = "property" OrElse w = "operator" OrElse w = "constructor" OrElse w = "destructor" Then
+				bBody = False
 			ElseIf w = "namespace" Then
 				Dim As Integer Pos1 = InStrRev(Namespaces, ".", Len(Namespaces) - 1)
 				Namespaces = Left(Namespaces, Pos1)
+				SpaceText = Left(SpaceText, Pos1)
 			End If
 		Case "__startofclassbody__"
 			bEndType = iType >= 0
 		Case "namespace"
 			'(a namespace A.B is one item, it is closed by one End Namespace)
-			If sRest <> "" AndAlso InStr(sOthers, "end namespace") = 0 Then Namespaces &= Replace(LCase(CutWord(sRest)) & sRest, ".", "|") & "."
+			If sRest <> "" AndAlso InStr(sOthers, "end namespace") = 0 Then
+				Dim As UString sSpace = CutWord(sRest)
+				sSpace = Replace(sSpace & sRest, ".", "|") & "."
+				Namespaces &= LCase(sSpace): SpaceText &= sSpace
+			End If
 		Case Else
 			If PosColon > 0 AndAlso sRest = "" AndAlso (w = "public" OrElse w = "private" OrElse w = "protected") Then
 				If iType >= 0 AndAlso InnerDepth = 0 AndAlso Conditions = Types(iType).Conditions Then
@@ -601,10 +720,43 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 						Members(UBound(Members)) = Member
 						If bPublic AndAlso Conditions = Types(iType).Conditions Then Types(iType).InsertLine = iNext: Types(iType).InsertAfterDeclare = True
 					End If
+				ElseIf iType < 0 AndAlso Not bBody Then
+					Dim As TypeMember Member
+					Member.IsDeclare = True
+					If ParseTypeMember(sStatement, Member) Then
+						Member.Doc = Doc: Member.StartLine = i: Member.EndLine = iNext - 1: Member.Indent = sIndent: Member.Comment = Comment
+						Member.Conditions = Conditions: Member.Owner = Namespaces: Member.SpaceText = SpaceText: Member.InExtern = bExtern
+						If sOthers <> "" Then Member.Comment = ": " & sOthers 'it is not changed
+						ReDim Preserve Procs(UBound(Procs) + 1)
+						Procs(UBound(Procs)) = Member
+						AddHeader Doc, "", iNext
+					End If
+				End If
+			ElseIf w = "const" AndAlso InStr(sRest, "=") > 0 Then
+				'Const a = 1, b As Integer = 2; Const As Integer a = 1
+				If iType < 0 AndAlso Not bBody Then
+					Dim As WStringList Names
+					SplitMemberParameters(sRest, @Names)
+					For n As Integer = 0 To Names.Count - 1
+						Dim As UString sName = Names.Item(n), sWord
+						sName = Left(sName, InStr(sName & "=", "=") - 1)
+						sWord = CutWord(sName)
+						If LCase(sWord) = "as" Then sWord = Mid(RTrim(sName, Any !"\t "), InStrRev(RTrim(sName, Any !"\t "), " ") + 1)
+						AddHeader Doc, sWord, iNext
+					Next
 				End If
 			ElseIf iType < 0 Then
 				Dim As TypeMember Member
-				If ParseTypeMember(sStatement, Member) Then
+				Member.IsFree = True
+				If Not ParseTypeMember(sStatement, Member) Then
+				ElseIf Member.Owner = "" Then
+					bBody = InStr(sOthers, "end " & LCase(Member.Kind)) = 0
+					Member.Doc = Doc: Member.StartLine = i: Member.EndLine = iNext - 1
+					Member.Conditions = Conditions: Member.Owner = Namespaces: Member.SpaceText = SpaceText: Member.InExtern = bExtern
+					ReDim Preserve Procs(UBound(Procs) + 1)
+					Procs(UBound(Procs)) = Member
+				Else
+					bBody = InStr(sOthers, "end " & LCase(Member.Kind)) = 0
 					Member.Doc = Doc: Member.StartLine = i: Member.EndLine = iNext - 1
 					Member.Owner = LCase(Member.Owner)
 					Member.Conditions = Conditions
@@ -617,6 +769,7 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 		End Select
 		If bEndType Then
 			Types(iType).EndLine = i
+			AddHeader Doc, Types(iType).TypeName, iNext
 			If Types(iType).InsertLine = -1 AndAlso bPublic Then Types(iType).InsertLine = i
 			iType = -1
 		End If
@@ -624,6 +777,12 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 	Wend
 	'A type without its end is not changed
 	If iType >= 0 Then Types(iType).FullName = ""
+	If Doc < 2 Then
+		While Places(Doc).Count < Lines->Count
+			Places(Doc).Add "?"
+		Wend
+		Places(Doc).Add IIf(CBool(CommentDepth > 0) OrElse CBool(FormRegion > 0) OrElse bMacro OrElse bExtern OrElse bBody OrElse CBool(iType >= 0) OrElse CBool(Conditions <> ""), WStr("?"), *Namespaces.vptr)
+	End If
 End Sub
 
 'The type of a body, -1 - not found, -2 - there are several
@@ -748,6 +907,248 @@ Sub TypeDeclares.Compare
 		End With
 	Next
 End Sub
+
+'The first line from iFrom to iTo where a declaration of the namespace can be written, -1 - no
+Function TypeDeclares.PlaceOf(Doc As Integer, iFrom As Integer, iTo As Integer, ByRef sSpace As WString) As Integer
+	For i As Integer = iFrom To IIf(iTo < LastPlace(Doc), iTo, LastPlace(Doc))
+		If Places(Doc).Item(i) = sSpace Then Return i
+	Next
+	Return -1
+End Function
+
+'The name without the suffix of the type
+Private Function ProcedureName(ByRef Member As TypeMember) As UString
+	Dim As UString s = LCase(Member.MemberName)
+	If LCase(Member.Kind) <> "operator" AndAlso Len(s) > 1 AndAlso InStr("$%&!#", Right(s, 1)) > 0 Then s = Left(s, Len(s) - 1)
+	Return s
+End Function
+
+'Is there a declaration of a procedure of the file (Doc 0) in the text? (a fast check: most files are not scanned)
+Function TypeDeclares.DeclaresHere(ByRef sText As WString) As Boolean
+	Dim As WStringList Names
+	Names.Sorted = True
+	For i As Integer = 0 To UBound(Procs)
+		If Procs(i).Doc = 0 AndAlso Not Procs(i).IsDeclare Then Names.Add IIf(LCase(Procs(i).Kind) = "operator", WStr("operator"), *ProcedureName(Procs(i)).vptr)
+	Next
+	If Names.Count = 0 Then Return False
+	Dim As UString sLower = LCase(sText)
+	Dim As Integer Pos1 = InStr(sLower, "declare")
+	While Pos1 > 0
+		Dim As UString s = Mid(sLower, Pos1 + 7, 300), w
+		w = CutWord(s)
+		If w = "static" Then w = CutWord(s)
+		If w = "operator" Then
+			If Names.Contains(w) Then Return True
+		ElseIf w = "sub" OrElse w = "function" Then
+			If Names.Contains(CutWord(s)) Then Return True
+		End If
+		Pos1 = InStr(Pos1 + 7, sLower, "declare")
+	Wend
+	Return False
+End Function
+
+'Adds the words of the types and of the default values of the parameters and of the result
+Private Sub AddSignatureWords(ByRef Member As TypeMember, Words As WStringList Ptr)
+	Dim As WStringList Params
+	Dim As UString Mode, sName, sType, sDefault, s, w
+	SplitMemberParameters(Member.Params, @Params)
+	Params.Add Member.Tail
+	For i As Integer = 0 To Params.Count - 1
+		ParseParameter(Params.Item(i), Mode, sName, sType, sDefault)
+		s = sType & " " & LCase(sDefault)
+		Do While s <> ""
+			w = CutWord(s)
+			If w = "" Then s = Mid(s, 2) Else Words->Add w
+		Loop
+	Next
+End Sub
+
+'Finds the types of the parameters that the text of a file defines (after the scan of Doc 0)
+Sub TypeDeclares.FindTypes(ByRef sText As WString, bVisible As Boolean)
+	If SignatureWords.Count = 0 Then
+		SignatureWords.Sorted = True
+		For i As Integer = 0 To UBound(Procs)
+			If Procs(i).Doc = 0 AndAlso Not Procs(i).IsDeclare Then AddSignatureWords Procs(i), @SignatureWords
+		Next
+		SignatureWords.Add "?"
+	End If
+	Dim As UString sLower = LCase(sText), s, w
+	Dim As Integer n = Len(sLower), iStart = 1, iEnd
+	While iStart <= n
+		iEnd = InStr(iStart, sLower, WChr(10))
+		If iEnd = 0 Then iEnd = n + 1
+		While iStart < iEnd AndAlso ((*sLower.vptr)[iStart - 1] = 32 OrElse (*sLower.vptr)[iStart - 1] = 9)
+			iStart += 1
+		Wend
+		Select Case (*sLower.vptr)[iStart - 1]
+		Case Asc("t"), Asc("u"), Asc("e"), Asc("c")
+			s = RTrim(Mid(sLower, iStart, iEnd - iStart), Any !"\t \r")
+			w = CutWord(s)
+			If w = "type" OrElse w = "union" OrElse w = "enum" OrElse w = "class" OrElse w = "const" Then
+				w = CutWord(s)
+				If w = "as" Then w = Mid(s, InStrRev(s, " ") + 1)
+				If w <> "" AndAlso SignatureWords.Contains(w) Then
+					If bVisible Then VisibleTypes.Add w Else HiddenTypes.Add w
+				End If
+			End If
+		End Select
+		iStart = iEnd + 1
+	Wend
+End Sub
+
+'The declarations of the ordinary procedures of the file (Doc 0). A new one is written to the .bi file with the same name (Doc 1),
+'and to the file itself if there is no such file, the procedure is Private or it uses a type that the .bi file does not see. Doc 2 - the files
+'that are included, Doc 3 - the other files of the project: a procedure that is declared there is not declared again.
+'BasName: the name of the file, without the folder. Lines(0 To 1). Returns the count of the new and of the changed ones
+Function TypeDeclares.CompareProcedures(Lines As WStringList Ptr, HasBi As Boolean, ByRef BasName As WString) As Integer
+	Dim As Integer i, j, k, FirstBody = Lines[0].Count, EndOfBi = IIf(HasBi, Lines[1].Count, 0)
+	Dim As Integer NewProcs(Any), NewDocs(Any), NewLines(Any), nNew
+	Dim As Boolean NewWrap(Any)
+	Erase Edits
+	SkippedCount = 0
+	For i = 0 To UBound(Procs)
+		If CBool(Procs(i).Doc = 0) AndAlso Not Procs(i).IsDeclare AndAlso CBool(Procs(i).StartLine < FirstBody) Then FirstBody = Procs(i).StartLine
+	Next
+	For i = 0 To UBound(Members)
+		If CBool(Members(i).Doc = 0) AndAlso Not Members(i).IsDeclare AndAlso CBool(Members(i).StartLine < FirstBody) Then FirstBody = Members(i).StartLine
+	Next
+	'The .bi file includes the .bas file: the declarations are before it
+	For i = 0 To UBound(Headers)
+		If CBool(Headers(i).Doc = 1) AndAlso Right("/" & Mid(Headers(i).HeaderName, 2), Len(BasName) + 1) = "/" & LCase(BasName) AndAlso Headers(i).LineAfter - 1 < EndOfBi Then EndOfBi = Headers(i).LineAfter - 1
+	Next
+	'The right declarations
+	For i = 0 To UBound(Procs)
+		If Procs(i).IsDeclare OrElse CBool(Procs(i).Doc <> 0) Then Continue For
+		For j = 0 To UBound(Procs)
+			If Not Procs(j).IsDeclare OrElse (Procs(i).IsPrivate AndAlso CBool(Procs(j).Doc = 3)) Then Continue For
+			If CBool(Procs(j).Owner = Procs(i).Owner) AndAlso CBool(ProcedureName(Procs(j)) = ProcedureName(Procs(i))) Then
+				If SameSignature(Procs(i), Procs(j)) OrElse CBool(LCase(Procs(j).MemberName) <> LCase(Procs(i).MemberName)) Then Procs(i).Matched = True: Procs(j).Matched = True
+			End If
+		Next
+	Next
+	For i = 0 To UBound(Procs)
+		If Procs(i).IsDeclare OrElse CBool(Procs(i).Doc <> 0) OrElse Procs(i).Matched Then Continue For
+		With Procs(i)
+			'They are called by the program or by Windows, not by the code
+			Dim As UString sWords = LCase(" " & OneSpace(.Attributes) & " " & OneSpace(.Tail) & " "), sName = ProcedureName(Procs(i))
+			If InStr(sWords, " constructor ") + InStr(sWords, " destructor ") > 0 OrElse sName = "winmain" OrElse sName = "dllmain" Then Continue For
+			If CBool(.Conditions <> "") OrElse .InExtern Then SkippedCount += 1: Continue For
+			Dim As Integer iDecl = -1, nDecl, nBody, nOther
+			Dim As Boolean bOverload = InStr(sWords, " overload ") > 0
+			For j = 0 To UBound(Procs)
+				If CBool(Procs(j).Owner <> .Owner) OrElse CBool(ProcedureName(Procs(j)) <> sName) OrElse (.IsPrivate AndAlso CBool(Procs(j).Doc = 3)) Then Continue For
+				If Procs(j).IsDeclare AndAlso InStr(LCase(" " & Procs(j).Attributes & " "), " overload ") > 0 Then bOverload = True
+				If Procs(j).Matched Then Continue For
+				If Not Procs(j).IsDeclare Then
+					If Procs(j).Doc = 0 Then nBody += 1
+				ElseIf Procs(j).Doc > 1 Then
+					nOther += 1
+				Else
+					nDecl += 1: iDecl = j
+				End If
+			Next
+			If CBool(nDecl = 1) AndAlso CBool(nBody = 1) AndAlso CBool(LCase(.Kind) <> "operator") Then
+				If CBool(Left(Procs(iDecl).Comment, 1) = ":") OrElse CBool(Procs(iDecl).Conditions <> "") OrElse Procs(iDecl).InExtern Then SkippedCount += 1: Continue For
+				Dim As UString s = DeclareText(Procs(iDecl).Prefix & MissingPrefix(Procs(i), Procs(iDecl)), .Kind, Procs(iDecl).MemberName, Procs(iDecl).Attributes, .HasParams, MergeParameters(Procs(i), Procs(iDecl)), MergeTail(Procs(i), Procs(iDecl)))
+				AddEdit Procs(iDecl).Doc, Procs(iDecl).StartLine, Procs(iDecl).EndLine - Procs(iDecl).StartLine + 1, Procs(iDecl).Indent & s & IIf(Procs(iDecl).Comment = "", "", " " & Procs(iDecl).Comment), "", s
+				Continue For
+			End If
+			'Declared with other parameters
+			If CBool(nDecl + nOther > 0) AndAlso Not bOverload AndAlso CBool(LCase(.Kind) <> "operator") Then SkippedCount += 1: Continue For
+			'The file and the line
+			Dim As WStringList Words
+			AddSignatureWords Procs(i), @Words
+			Dim As Integer iDoc = IIf(HasBi AndAlso Not .IsPrivate, 1, 0), iLine, iAfterDeclare, iMin
+			Dim As Boolean bWrap
+			If iDoc = 1 Then
+				For j = 0 To UBound(Headers)
+					If CBool(Headers(j).Doc = 0) AndAlso CBool(Headers(j).HeaderName <> "") AndAlso Words.Contains(Headers(j).HeaderName) Then iDoc = 0: Exit For
+				Next
+			End If
+			Dim As Boolean bHidden
+			For j = 0 To Words.Count - 1
+				If HiddenTypes.Contains(Words.Item(j)) AndAlso Not VisibleTypes.Contains(Words.Item(j)) Then iDoc = 0: bHidden = True: Exit For
+			Next
+			Dim As Integer iLast = IIf(iDoc = 1, EndOfBi, .StartLine)
+			For j = 0 To UBound(Headers)
+				If CBool(Headers(j).Doc <> iDoc) OrElse CBool(Headers(j).LineAfter > iLast) Then Continue For
+				If (CBool(iDoc = 1) OrElse CBool(Headers(j).LineAfter <= FirstBody)) AndAlso CBool(Headers(j).LineAfter > iLine) Then iLine = Headers(j).LineAfter
+				'(the file with the type can be included after the first procedure)
+				If bHidden AndAlso CBool(Left(Headers(j).HeaderName, 1) = "#") AndAlso CBool(Headers(j).LineAfter > iMin) Then iMin = Headers(j).LineAfter
+				If CBool(Headers(j).HeaderName <> "") AndAlso CBool(Headers(j).LineAfter > iMin) AndAlso Words.Contains(Headers(j).HeaderName) Then iMin = Headers(j).LineAfter
+			Next
+			If iDoc = 1 Then
+				'After the declarations of the .bi file
+				For j = 0 To UBound(Procs)
+					If Procs(j).IsDeclare AndAlso CBool(Procs(j).Doc = 1) AndAlso CBool(Procs(j).Owner = .Owner) AndAlso CBool(Procs(j).Conditions = "") AndAlso Not Procs(j).InExtern AndAlso CBool(Procs(j).EndLine < iLast) AndAlso CBool(Procs(j).EndLine >= iAfterDeclare) Then iAfterDeclare = Procs(j).EndLine + 1
+				Next
+				If iAfterDeclare > 0 Then iLine = iAfterDeclare
+			End If
+			If iMin > iLine Then iLine = iMin
+			k = PlaceOf(iDoc, iLine, iLast, .Owner)
+			If k = -1 AndAlso CBool(.Owner <> "") Then k = PlaceOf(iDoc, iLine, iLast, ""): bWrap = True
+			If k = -1 Then SkippedCount += 1: Continue For
+			ReDim Preserve NewProcs(nNew), NewDocs(nNew), NewLines(nNew), NewWrap(nNew)
+			'In the order of the files, of the lines and of the names; the same names keep their order (Overload)
+			j = nNew
+			While j > 0
+				Dim As Integer p = NewProcs(j - 1)
+				If NewDocs(j - 1) < iDoc Then Exit While
+				If NewDocs(j - 1) = iDoc Then
+					If NewLines(j - 1) < k Then Exit While
+					If NewLines(j - 1) = k Then
+						Dim As UString a = Procs(p).Owner & WChr(1) & IIf(LCase(Procs(p).Kind) = "operator", "1", "0") & ProcedureName(Procs(p))
+						If a <= .Owner & WChr(1) & IIf(LCase(.Kind) = "operator", "1", "0") & sName Then Exit While
+					End If
+				End If
+				NewProcs(j) = NewProcs(j - 1): NewDocs(j) = NewDocs(j - 1): NewLines(j) = NewLines(j - 1): NewWrap(j) = NewWrap(j - 1)
+				j -= 1
+			Wend
+			NewProcs(j) = i: NewDocs(j) = iDoc: NewLines(j) = k: NewWrap(j) = bWrap
+			nNew += 1
+		End With
+	Next
+	For i = 0 To nNew - 1
+		With Procs(NewProcs(i))
+			Dim As Integer iDoc = NewDocs(i), iLine = NewLines(i)
+			Dim As Boolean bFirst = i = 0, bLast = i = nNew - 1, bFirstOfSpace, bLastOfSpace
+			If Not bFirst Then bFirst = CBool(NewDocs(i - 1) <> iDoc) OrElse CBool(NewLines(i - 1) <> iLine)
+			If Not bLast Then bLast = CBool(NewDocs(i + 1) <> iDoc) OrElse CBool(NewLines(i + 1) <> iLine)
+			bFirstOfSpace = bFirst: bLastOfSpace = bLast
+			If Not bFirst Then bFirstOfSpace = Procs(NewProcs(i - 1)).Owner <> .Owner
+			If Not bLast Then bLastOfSpace = Procs(NewProcs(i + 1)).Owner <> .Owner
+			Dim As UString s = DeclareText(.Prefix, .Kind, .MemberName, .Attributes, .HasParams, OneSpace(.Params), .Tail), sText, sIndent, sLine
+			If bFirst AndAlso CBool(iLine > 0) Then
+				'An empty line, if there is no declaration above
+				sLine = Trim(Lines[iDoc].Item(iLine - 1), Any !"\t ")
+				Dim As Boolean bDeclare
+				For j = 0 To UBound(Procs)
+					If Procs(j).IsDeclare AndAlso CBool(Procs(j).Doc = iDoc) AndAlso CBool(Procs(j).EndLine = iLine - 1) Then bDeclare = True: Exit For
+				Next
+				If CBool(sLine <> "") AndAlso Not bDeclare Then sText = WChr(10)
+			End If
+			If .Owner <> "" Then
+				sIndent = !"\t"
+				If Not NewWrap(i) Then
+					'As the declarations of the namespace
+					For j = 0 To UBound(Procs)
+						If Procs(j).IsDeclare AndAlso CBool(Procs(j).Doc = iDoc) AndAlso CBool(Procs(j).Owner = .Owner) Then sIndent = Procs(j).Indent
+					Next
+				ElseIf bFirstOfSpace Then
+					sText &= "Namespace " & Replace(Left(.SpaceText, Len(.SpaceText) - 1), "|", ".") & WChr(10)
+				End If
+			End If
+			sText &= sIndent & s
+			If NewWrap(i) AndAlso bLastOfSpace Then sText &= WChr(10) & "End Namespace"
+			If bLast AndAlso CBool(iLine < Lines[iDoc].Count) Then
+				sLine = Trim(Lines[iDoc].Item(iLine), Any !"\t ")
+				If CBool(sLine <> "") AndAlso CBool(LCase(Left(sLine, 7)) <> "declare") AndAlso CBool(LCase(Left(sLine, 4)) <> "end ") Then sText &= WChr(10)
+			End If
+			AddEdit iDoc, iLine, 0, sText, "", s
+		End With
+	Next
+	Return UBound(Edits) + 1
+End Function
 
 'Sorts the lines "Declare" from iFirst to iLast by the names of the procedures. A declaration moves with its next lines (_) and
 'with the comments above it. An other line (empty, #if, Private:, a field) ends a group, each group is sorted apart. Virtual and

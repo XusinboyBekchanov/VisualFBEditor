@@ -276,7 +276,9 @@ Public:
 	Declare Sub SplitLines(ByVal StartLine As Integer = -1, ByVal EndLine As Integer = -1)
 	Declare Sub CombineLines(ByVal StartLine As Integer = -1, ByVal EndLine As Integer = -1)
 	Declare Sub SortLines(ByVal StartLine As Integer = -1, ByVal EndLine As Integer = -1)
+	Declare Sub AddDeclares(bProcedures As Boolean)
 	Declare Sub AddTypeDeclares
+	Declare Sub AddProcedureDeclares
 	Declare Sub SortDeclarations
 	Declare Sub DeleteBlankLines(ByVal StartLine As Integer = -1, ByVal EndLine As Integer = -1)
 	Declare Sub FormatWithBasisWord(ByVal StartLine As Integer = -1, ByVal EndLine As Integer = -1)
@@ -316,6 +318,8 @@ Declare Function GetResNamePath(ByRef ResName As WString, ByRef ResourceFile As 
 Declare Function FileNameExists(tn As TreeNode Ptr, ByRef FileName As WString) As TreeNode Ptr
 
 Declare Function GetTab(ByRef FileName As WString) As TabWindow Ptr
+
+Declare Sub CollectOtherFiles(tnProject As TreeNode Ptr, ByRef FileName As WString, ByRef SkipFile As WString, bFollowSkip As Boolean, Files As WStringList Ptr, ByRef ProjectFrom As Integer)
 
 Declare Function GetTabFromTn(tn As TreeNode Ptr) As TabWindow Ptr
 Declare Function SaveNewFileWithProject(tb As TabWindow Ptr) As Boolean

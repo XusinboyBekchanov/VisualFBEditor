@@ -371,6 +371,7 @@ Sub ChangeMenuItemsEnabled
 	miAddType->Enabled = bEnabledTab
 	miAddVariable->Enabled = bEnabledTab
 	miAddTypeDeclares->Enabled = bEnabledTab
+	miAddProcedureDeclares->Enabled = bEnabledTab
 	mnuSplitHorizontally->Enabled = bEnabledTab
 	mnuSplitVertically->Enabled = bEnabledTab
 	miSave->Enabled = bEnabled
@@ -12479,6 +12480,7 @@ mnuCode.Add("-")
 mnuCode.Add(ML("Define"), "", "Define", @mClick)
 mnuCode.Add(ML("Rename Symbol") & "...", "", "RenameSymbol", @mClick)
 mnuCode.Add(ML("Add Declarations of Type Members") & "...", "", "AddTypeDeclares", @mClick)
+mnuCode.Add(ML("Add Declarations of Procedures") & "...", "", "AddProcedureDeclares", @mClick)
 mnuCode.Add("-")
 mnuCode.Add(ML("Convert to Lowercase"), "", "ConvertToLowercase", @mClick)
 mnuCode.Add(ML("Convert to Uppercase"), "", "ConvertToUppercase", @mClick)
@@ -16450,8 +16452,9 @@ Sub TabWindow.SortLines(ByVal StartLine As Integer = -1, ByVal EndLine As Intege
 End Sub
 
 'Adds the declarations of the members ("Sub MyType.Name") to their types after a question, and changes the declarations
-'of the changed headers (#777). The types are in this file or in the .bi file with the same name
-Sub TabWindow.AddTypeDeclares
+'of the changed headers (#777). The types are in this file or in the .bi file with the same name.
+'bProcedures: the declarations of the ordinary procedures, they are written to the .bi file or to this file
+Sub TabWindow.AddDeclares(bProcedures As Boolean)
 	Dim As TypeDeclares Declares
 	Dim As WStringList Lines(1)
 	Dim As UString BiFile
@@ -16469,6 +16472,15 @@ Sub TabWindow.AddTypeDeclares
 				Dim As UString sLine = LCase(Trim(Lines(0).Item(i), Any !"\t "))
 				If StartsWith(sLine, "#include") AndAlso InStr(sLine, """" & sInclude) + InStr(sLine, "/" & sInclude) + InStr(sLine, "\" & sInclude) > 0 Then bIncluded = True: Exit For
 			Next
+			If bProcedures AndAlso Not bIncluded Then
+				'The .bi file includes this file
+				Dim As WString Ptr pText = LoadFromFile(BiFile)
+				If pText <> 0 Then
+					Dim As UString sText = Replace(LCase(*pText), "\", "/"), sName = LCase(GetFileName(FileName)) & """"
+					bIncluded = InStr(sText, """" & sName) + InStr(sText, "/" & sName) > 0
+					_Deallocate(pText)
+				End If
+			End If
 		End If
 		If bIncluded Then
 			Dim As TabWindow Ptr tbBi = GetTab(BiFile)
@@ -16483,10 +16495,53 @@ Sub TabWindow.AddTypeDeclares
 			Declares.Scan @Lines(1), 1
 		End If
 	End If
-	Declares.Compare
+	If bProcedures Then
+		'A procedure can be declared in an other file
+		Dim As WStringList Files
+		Dim As Integer ProjectFrom
+		CollectOtherFiles GetParentNode(tn), FileName, IIf(Lines(1).Count > 0, *BiFile.vptr, WStr("")), True, @Files, ProjectFrom
+		'The files that the .bi file sees: a declaration with a type of an other file is not written to it
+		Dim As WStringList BiFiles
+		If Lines(1).Count > 0 Then
+			Dim As Integer BiProjectFrom
+			CollectOtherFiles 0, BiFile, FileName, False, @BiFiles, BiProjectFrom
+			Dim As UString sText
+			For i As Integer = 0 To Lines(1).Count - 1
+				sText &= Lines(1).Item(i) & WChr(10)
+			Next
+			Declares.FindTypes sText, True
+		End If
+		For i As Integer = 0 To Files.Count - 1
+			Dim As TabWindow Ptr tb = GetTab(Files.Item(i))
+			Dim As UString sText
+			If tb <> 0 Then
+				sText = tb->txtCode.Text
+			Else
+				Dim As WString Ptr pText = LoadFromFile(Files.Item(i))
+				If pText = 0 Then Continue For
+				sText = *pText
+				_Deallocate(pText)
+			End If
+			Declares.FindTypes sText, BiFiles.Contains(Files.Item(i))
+			If Not Declares.DeclaresHere(sText) Then Continue For
+			Dim As WStringList FileLines
+			Dim As UString sLines(Any)
+			Split(Replace(Replace(sText, WChr(13, 10), WChr(10)), WChr(13), WChr(10)), WChr(10), sLines())
+			For j As Integer = 0 To UBound(sLines)
+				FileLines.Add sLines(j)
+			Next
+			Declares.Scan @FileLines, IIf(i < ProjectFrom, 2, 3)
+		Next
+		Declares.CompareProcedures @Lines(0), Lines(1).Count > 0, GetFileName(FileName)
+		For i As Integer = 0 To UBound(Declares.Edits)
+			Declares.Edits(i).TypeName = GetFileName(IIf(Declares.Edits(i).Doc = 1, *BiFile.vptr, FileName))
+		Next
+	Else
+		Declares.Compare
+	End If
 	Dim As Integer n = UBound(Declares.Edits) + 1
 	Dim As UString sSkipped, sNewLine = WChr(13) & WChr(10)
-	If Declares.SkippedCount > 0 Then sSkipped = sNewLine & sNewLine & ML("Skipped, the type was not found in the file or in its .bi file") & ": " & Declares.SkippedCount
+	If Declares.SkippedCount > 0 Then sSkipped = sNewLine & sNewLine & IIf(bProcedures, ML("Skipped, the procedure is in #if or Extern, or it is declared with other parameters"), ML("Skipped, the type was not found in the file or in its .bi file")) & ": " & Declares.SkippedCount
 	If n = 0 Then
 		MsgBox ML("There are no declarations to add or to change.") & sSkipped
 		Exit Sub
@@ -16512,7 +16567,7 @@ Sub TabWindow.AddTypeDeclares
 		Next
 	Next
 	If nShown < n Then sList &= "   ... (" & (n - nShown) & ")" & sNewLine
-	If MsgBox(ML("Add these declarations to the types? (+ new, * changed)") & sNewLine & sList & sSkipped, , mtQuestion, btYesNo) <> mrYes Then Exit Sub
+	If MsgBox(IIf(bProcedures, ML("Add these declarations of procedures? (+ new, * changed)"), ML("Add these declarations to the types? (+ new, * changed)")) & sNewLine & sList & sSkipped, , mtQuestion, btYesNo) <> mrYes Then Exit Sub
 	For Doc As Integer = 0 To 1
 		Dim As Boolean bEdit
 		For i As Integer = 0 To n - 1
@@ -16561,6 +16616,15 @@ Sub TabWindow.AddTypeDeclares
 		End With
 	Next
 	txtCode.SetFocus
+End Sub
+
+Sub TabWindow.AddTypeDeclares
+	AddDeclares False
+End Sub
+
+'Adds the declarations of the ordinary procedures (#777)
+Sub TabWindow.AddProcedureDeclares
+	AddDeclares True
 End Sub
 
 'Sorts the selected lines "Declare" by the names of the procedures, without a selection - the declarations around the caret (#777)
