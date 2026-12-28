@@ -627,6 +627,7 @@ Namespace My.Sys.Forms
 		Dim As String result = Space(n)
 		Dim As UByte Ptr src = StrPtr(subject)
 		Dim As UByte Ptr dst = StrPtr(result)
+		If src = 0 OrElse dst = 0 Then Return ""
 		
 		Dim As Integer i = 0, w = 0
 		Dim As Boolean q = False         ' inside string ""
