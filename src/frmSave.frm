@@ -23,14 +23,23 @@
 			.Designer = @This
 			.OnShow = @Form_Show_
 			.OnCreate = @Form_Create_
-			.SetBounds 0, 0, 400, 300
+			#ifdef __USE_GTK__
+				'The font and the buttons of GTK are bigger: the message has a line of its own over the list and the buttons
+				.SetBounds 0, 0, 540, 300
+			#else
+				.SetBounds 0, 0, 400, 300
+			#endif
 		End With
 		' lstFiles
 		With lstFiles
 			.Name = "lstFiles"
 			.SelectionMode = SelectionModes.smMultiExtended
 			.TabIndex = 1
-			.SetBounds 10, 30, 290, 225
+			#ifdef __USE_GTK__
+				.SetBounds 10, 36, 410, 219
+			#else
+				.SetBounds 10, 30, 290, 225
+			#endif
 			.Parent = @This
 		End With
 		' lblMessage
@@ -38,7 +47,11 @@
 			.Name = "lblMessage"
 			.Text = ML("Save changes to the following files?")
 			.TabIndex = 0
-			.SetBounds 10, 10, 240, 20
+			#ifdef __USE_GTK__
+				.SetBounds 10, 8, 520, 22
+			#else
+				.SetBounds 10, 10, 240, 20
+			#endif
 			.Parent = @This
 		End With
 		' cmdYes
@@ -46,7 +59,11 @@
 			.Name = "cmdYes"
 			.Text = ML("Yes")
 			.TabIndex = 2
-			.SetBounds 315, 10, 70, 24
+			#ifdef __USE_GTK__
+				.SetBounds 430, 36, 100, 34
+			#else
+				.SetBounds 315, 10, 70, 24
+			#endif
 			.Caption = ML("Yes")
 			.Designer = @This
 			.OnClick = @cmdYes_Click_
@@ -58,7 +75,11 @@
 			.Name = "cmdNo"
 			.Text = ML("No")
 			.TabIndex = 3
-			.SetBounds 315, 41, 70, 24
+			#ifdef __USE_GTK__
+				.SetBounds 430, 76, 100, 34
+			#else
+				.SetBounds 315, 41, 70, 24
+			#endif
 			.Caption = ML("No")
 			.Designer = @This
 			.OnClick = @cmdNo_Click_
@@ -69,7 +90,11 @@
 			.Name = "cmdCancel"
 			.Text = ML("Cancel")
 			.TabIndex = 4
-			.SetBounds 315, 73, 70, 24
+			#ifdef __USE_GTK__
+				.SetBounds 430, 116, 100, 34
+			#else
+				.SetBounds 315, 73, 70, 24
+			#endif
 			.Caption = ML("Cancel")
 			.Designer = @This
 			.OnClick = @cmdCancel_Click_
