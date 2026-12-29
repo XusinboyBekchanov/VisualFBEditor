@@ -367,6 +367,7 @@ Sub ChangeMenuItemsEnabled
 	miGoto->Enabled = bEnabledTab
 	miDefine->Enabled = bEnabledTab
 	miRenameSymbol->Enabled = bEnabledTab
+	miListOfNames->Enabled = bEnabledTab
 	miAddProcedure->Enabled = bEnabledTab
 	miAddType->Enabled = bEnabledTab
 	miAddVariable->Enabled = bEnabledTab
@@ -12481,6 +12482,7 @@ mnuCode.Add(ML("Set Next Statement"), "", "SetNextStatement", @mClick)
 mnuCode.Add("-")
 mnuCode.Add(ML("Define"), "", "Define", @mClick)
 mnuCode.Add(ML("Rename Symbol") & "...", "", "RenameSymbol", @mClick)
+mnuCode.Add(ML("List of Names") & "...", "", "ListOfNames", @mClick)
 mnuCode.Add(ML("Add Declarations of Type Members") & "...", "", "AddTypeDeclares", @mClick)
 mnuCode.Add(ML("Add Declarations of Procedures") & "...", "", "AddProcedureDeclares", @mClick)
 mnuCode.Add("-")
