@@ -4897,6 +4897,8 @@ Namespace My.Sys.Forms
 											End If
 											If MatnBoshi = 0 Then MatnBoshi = j
 											If Not (u >= 48 AndAlso u <= 57 OrElse u >= 65 AndAlso u <= 90 OrElse u >= 97 AndAlso u <= 122 OrElse u >= 127 OrElse u = 35 OrElse u = 36 OrElse u = 38 OrElse u = 95) Then
+												'a& = 1, a&"text": & is not a part of the name, but of &hFF and 5&
+												If t = 38 AndAlso j > MatnBoshi AndAlso (*s)[MatnBoshi - 1] <> 38 AndAlso ((*s)[MatnBoshi - 1] < 48 OrElse (*s)[MatnBoshi - 1] > 57) Then j -= 1
 												Matn = Mid(*s, MatnBoshi, j - MatnBoshi + 1)
 												MatnLCase = LCase(Matn)
 												If Trim(MatnLCase, Any !"\t ") = "" Then
@@ -4904,7 +4906,9 @@ Namespace My.Sys.Forms
 													If TrimmedLCasePtr Then _Deallocate(TrimmedLCasePtr)
 													Exit Sub
 												End If
-												If t = 35 OrElse t = 36 Then  ' # or $
+												'# or $ before the name: Print #f, !"", $"". The first word of a line is a directive (#define)
+												Dim As Integer iFirst = (*s)[MatnBoshi - 1]
+												If CBool(iFirst = 35 OrElse iFirst = 36) AndAlso (CBool(Len(Matn) = 1) OrElse CBool(Trim(..Left(*s, MatnBoshi - 1), Any !"\t ") <> "")) Then
 													MatnLCaseWithoutOldSymbol = Mid(MatnLCase, 2)
 													MatnWithoutOldSymbol = Mid(Matn, 2)
 													WithOldSymbol = True
@@ -5231,7 +5235,7 @@ Namespace My.Sys.Forms
 																End If
 															End If
 															
-															If tIndex = -1 AndAlso OldMatnLCase <> "as" Then
+															If tIndex = -1 AndAlso ((OldMatnLCase <> "as") OrElse WithOldSymbol) Then
 																tIndex = Content.IndexOfInListFiles(pGlobalArgs, MatnLCase, pFiles, pFileLines)
 																If tIndex <> -1 Then
 																	te = pGlobalArgs->Object(tIndex)
@@ -5411,6 +5415,23 @@ Namespace My.Sys.Forms
 																End If
 															End If
 														End If
+													End If
+													'Chr$, Left$: the old names of the functions of strings
+													If CBool(tIndex = -1) AndAlso (Not OneDot) AndAlso (Not bInAsm) AndAlso IsStringFunction(MatnLCase) Then
+														For k As Integer = 1 To KeywordLists.Count - 1
+															Dim As WStringOrStringList Ptr pList = KeywordLists.Object(k)
+															tIndex = pList->IndexOf(..Left(MatnLCase, Len(MatnLCase) - 1))
+															If tIndex > -1 Then
+																OriginalCaseWord = pList->Item(tIndex)
+																sc = @Keywords(k)
+																bKeyWord = True
+																If ChangeKeyWordsCase AndAlso FSelEndLine <> z Then
+																	KeyWord = GetKeyWordCase(..Left(Matn, Len(Matn) - 1), 0, OriginalCaseWord) & "$"
+																	If KeyWord <> Matn Then Mid(*FECLine->Text, MatnBoshi, Len(KeyWord)) = KeyWord
+																End If
+																Exit For
+															End If
+														Next
 													End If
 													If bKeyWord AndAlso ChangeKeyWordsCase AndAlso MatnLCase = LCase(OriginalCaseWord) AndAlso FSelEndLine <> z Then
 														KeyWord = GetKeyWordCase(Matn, 0, OriginalCaseWord)
@@ -7621,6 +7642,12 @@ Namespace My.Sys.Forms
 			End Select
 		End If
 		Return IdentifierWord
+	End Function
+	
+	'The functions that can be written with $ at the end, in lower case. name$ is a variable, though Name is a keyword
+	Function IsStringFunction(ByRef sName As String) As Boolean
+		If Not EndsWith(sName, "$") Then Return False
+		Return CBool(InStr("|bin$|chr$|command$|curdir$|date$|dir$|environ$|exepath$|format$|hex$|inkey$|input$|lcase$|left$|ltrim$|mid$|mkd$|mki$|mkl$|mklongint$|mks$|mkshort$|oct$|right$|rtrim$|space$|str$|string$|time$|trim$|ucase$|", "|" & sName & "|") > 0)
 	End Function
 	
 	Function GetKeyWordCase(ByRef KeyWord As String, KeyWordsList As WStringOrStringList Ptr = 0, OriginalCaseWord As String = "") As String

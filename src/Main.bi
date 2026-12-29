@@ -268,6 +268,7 @@ Common Shared As Integer IncludeMFFPath
 Common Shared As Integer gSearchItemIndex
 Common Shared As Integer InterfaceFontSize
 Common Shared As Integer LastOpenedFileType
+Common Shared As Integer LoadFunctionsVersion 'the threads of LoadFunctions came to the end so many times
 Common Shared As Integer LoadFunctionsCount, AIAgentPort, AIAgentContentSize
 Common Shared As Boolean AIAgentStream
 Common Shared As Double  AIAgentTop_P, AIAgentTemperature '介于 0 和 2 之间.
@@ -289,6 +290,7 @@ Common Shared As Any Ptr tlock, tlockSave, tlockToDo, tlockGDB, tlockSuggestions
 'IncludeFiles and the lists Includes and IncludeLines of its files: the threads of LoadFunctions add to them while the
 'main thread and AnalyzeTab read them (a list reallocated during a read, heap corruption, #749). Held only for the lists
 Common Shared As Any Ptr tlockIncludeFiles
+Common Shared As Any Ptr tlockMacroFiles
 
 Type Library
 	Name As UString
@@ -440,6 +442,8 @@ Declare Sub ChangeNewLineType(NewLineType As NewLineTypes)
 	Declare Sub TimerProc()
 #endif
 Declare Function WithoutPointers(ByRef e As String) As String
+Declare Function TakeTypeSuffix(ByRef sName As WString) As String
+Declare Function IsSuffixDeclaration(ByRef s As String) As Boolean
 Declare Function WithoutQuotes(ByRef e As UString) As UString
 Declare Sub ChangeFolderType(Value As ProjectFolderTypes)
 Declare Function FolderCopy(FromDir As UString, ToDir As UString) As Integer
@@ -511,6 +515,27 @@ Declare Function FolderExists(ByRef FolderName As WString) As Boolean
 Declare Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 Declare Sub LoadFunctions(ByRef Path As WString, LoadParameter As LoadParam = FilePathAndIncludeFiles, ByRef Types As WStringOrStringList, ByRef Enums As WStringOrStringList, ByRef Functions As WStringOrStringList, ByRef Args As WStringOrStringList, ByRef TypeProcedures As WStringOrStringList, ec As Control Ptr = 0, CtlLibrary As Library Ptr = 0, CurFile As Any Ptr = 0, OldFile As Any Ptr = 0)
 Declare Sub LoadFunctionsSub(Param As Any Ptr)
+'The macros of a file and the files that it includes, for the macros and the #defines that declare the members of a type
+Type MacroDefinition
+	Name As UString 'in lower case
+	Parameters As UString
+	HasParameters As Boolean
+	StartLine As Integer 'the line of the first line of the body
+	Body As WStringList
+End Type
+Type MacroFile
+	FileName As UString
+	Loaded As Boolean
+	FileTime As Double
+	Checked As Double
+	MacroCount As Integer
+	Macros(Any) As MacroDefinition
+	Includes As WStringList
+End Type
+'The call of a macro in a type: adds the members that the macro declares to the type. File is read from Lines (the lines
+'of FileName) at the first call, the macro is searched in it and in its includes. Visibility is changed by Public: in the macro
+Declare Function IsMacroCall(ByRef sStatement As WString) As Boolean
+Declare Sub AddMacroMembers(typ As Any Ptr, ByRef sCall As WString, ByRef File As MacroFile, ByRef FileName As WString, ByRef Lines As WStringList, ByRef Visibility As Integer, CtlLibrary As Any Ptr = 0)
 'IncludeFiles with tlockIncludeFiles: the file of Path (0 - none) and whether Path is in it
 Declare Function IncludeFilesObject(ByRef Path As WString) As Any Ptr
 Declare Function IncludeFilesContains(ByRef Path As WString) As Boolean

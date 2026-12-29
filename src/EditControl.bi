@@ -208,6 +208,7 @@ Namespace My.Sys.Forms
 		IncludeFile As WString * MAX_PATH
 		TypeIsPointer As Boolean
 		Declaration As Boolean
+		FromMacro As Boolean 'a member of a type that a macro declares, FileName and StartLine are the ones of the macro
 		Locals As Integer
 		StartLine As Integer
 		EndLine As Integer
@@ -886,6 +887,7 @@ Namespace My.Sys.Forms
 	
 	Declare Function GetIdentifierCase(ByRef IdentifierWord As String, ByRef OriginalCaseWord As String) As String
 	
+	Declare Function IsStringFunction(ByRef sName As String) As Boolean
 	Declare Function GetKeyWordCase(ByRef KeyWord As String, KeyWordsList As WStringOrStringList Ptr = 0, OriginalCaseWord As String = "") As String
 	
 	Declare Function TextWithoutQuotesAndComments(subject As String, OldCommentIndex As Integer = 0, WithoutComments As Boolean = True, WithoutBracket As Boolean = False, WithoutDoubleSpaces As Boolean = False) As String

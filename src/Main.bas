@@ -6016,7 +6016,41 @@ End Function
 Private Function IsIdentifierChar(ByRef s As WString) As Boolean
 	If s = "" Then Return False
 	Dim As Integer c = Asc(s)
-	Return c >= Asc("A") AndAlso c <= Asc("Z") OrElse c >= Asc("a") AndAlso c <= Asc("z") OrElse c >= Asc("0") AndAlso c <= Asc("9") OrElse c = Asc("_")
+	'AndAlso and OrElse have the same precedence: without the brackets a letter was not a character of a name
+	Return (c >= Asc("A") AndAlso c <= Asc("Z")) OrElse (c >= Asc("a") AndAlso c <= Asc("z")) OrElse (c >= Asc("0") AndAlso c <= Asc("9")) OrElse c = Asc("_")
+End Function
+
+'The type of a name with a suffix (a$, i%), "" - no suffix. The name loses %, & and !: they are not characters of a word in the editor
+Function TakeTypeSuffix(ByRef sName As WString) As String
+	Dim As Integer n = Len(sName)
+	If CBool(n < 2) OrElse Not IsIdentifierChar(Mid(sName, n - 1, 1)) Then Return ""
+	Select Case sName[n - 1]
+	Case Asc("$"): Return "String"
+	Case Asc("#"): Return "Double"
+	Case Asc("%"): sName[n - 1] = 0: Return "Integer"
+	Case Asc("&"): sName[n - 1] = 0: Return "Long"
+	Case Asc("!"): sName[n - 1] = 0: Return "Single"
+	End Select
+	Return ""
+End Function
+
+'Dim a$, i%: a declaration without As that has a name with a suffix. s: in lower case, without the text of strings
+Function IsSuffixDeclaration(ByRef s As String) As Boolean
+	If Not (StartsWith(s, "dim ") OrElse StartsWith(s, "redim ") OrElse StartsWith(s, "static ")) Then Return False
+	If StartsWith(s, "static sub ") OrElse StartsWith(s, "static function ") Then Return False
+	Dim As Integer iDepth
+	Dim As Boolean bValue
+	For i As Integer = 4 To Len(s) - 1
+		Select Case s[i]
+		Case Asc("("): iDepth += 1
+		Case Asc(")"): iDepth -= 1
+		Case Asc("="): If iDepth = 0 Then bValue = True
+		Case Asc(","): If iDepth = 0 Then bValue = False
+		Case Asc("$"), Asc("%"), Asc("&"), Asc("!"), Asc("#")
+			If CBool(iDepth = 0) AndAlso (Not bValue) AndAlso IsIdentifierChar(Mid(s, i, 1)) AndAlso (Not IsIdentifierChar(Mid(s, i + 2, 1))) Then Return True
+		End Select
+	Next
+	Return False
 End Function
 
 'Returns the 1-based column of the element name in the line (whole word, case-insensitive), or the first non-blank column if not found
@@ -6032,6 +6066,424 @@ Private Function GetElementStartChar(ByRef sLine As WString, ByRef sName As WStr
 	End If
 	Return Len(sLine) - Len(LTrim(sLine, Any !"\t ")) + 1
 End Function
+
+'The files with macros for AddMacroMembers, with tlockMacroFiles
+Dim Shared As WStringList MacroFiles
+
+'The position of the bracket that closes the one at iOpen, 0 - none
+Private Function ClosingBracket(ByRef sText As WString, iOpen As Integer) As Integer
+	Dim As Integer iDepth
+	Dim As Boolean bString
+	For i As Integer = iOpen To Len(sText)
+		Select Case sText[i - 1]
+		Case 34: bString = Not bString
+		Case Asc("("): If Not bString Then iDepth += 1
+		Case Asc(")"): If Not bString Then iDepth -= 1: If iDepth = 0 Then Return i
+		End Select
+	Next
+	Return 0
+End Function
+
+'The statement of a type is a call of a macro or of a #define: Name(...) or Name
+Function IsMacroCall(ByRef sStatement As WString) As Boolean
+	Dim As Integer i = 1
+	Do While IsIdentifierChar(Mid(sStatement, i, 1))
+		i += 1
+	Loop
+	If i = 1 Then Return False
+	Dim As UString sRest = LTrim(Mid(sStatement, i), Any !"\t ")
+	If sRest = "" Then
+		Select Case LCase(..Left(sStatement, i - 1))
+		Case "union", "enum", "type": Return False
+		End Select
+		Return True
+	End If
+	Return StartsWith(sRest, "(") AndAlso CBool(ClosingBracket(sRest, 1) = Len(sRest))
+End Function
+
+'Reads the macros, the #defines that can declare members and the includes of the lines of a file
+Private Sub ReadMacros(ByRef File As MacroFile, ByRef FileName As WString, ByRef Lines As WStringList)
+	Dim As Boolean bMacro
+	Dim As Integer Pos1, Pos2
+	File.FileName = FileName
+	File.Loaded = True
+	File.Includes.Clear
+	Erase File.Macros
+	File.MacroCount = 0
+	For i As Integer = 0 To Lines.Count - 1
+		If CBool(InStr(Lines.Item(i), "#") = 0) AndAlso (Not bMacro) Then Continue For
+		Dim As UString sLine = Trim(Lines.Item(i), Any !"\t "), sLower = LCase(..Left(sLine, 10))
+		If bMacro Then
+			If StartsWith(sLower, "#endmacro") Then
+				bMacro = False
+			Else
+				File.Macros(File.MacroCount - 1).Body.Add Lines.Item(i)
+			End If
+		ElseIf StartsWith(sLower, "#macro ") OrElse StartsWith(sLower, !"#macro\t") Then
+			bMacro = True
+			File.MacroCount += 1
+			ReDim Preserve File.Macros(File.MacroCount - 1)
+			Dim As UString sIgnored
+			sLine = Trim(GetLineWithoutComments(Mid(sLine, 8), sIgnored), Any !"\t ")
+			Pos1 = InStr(sLine, "(")
+			Pos2 = InStrRev(sLine, ")")
+			With File.Macros(File.MacroCount - 1)
+				.StartLine = i + 1
+				.HasParameters = True
+				If Pos1 = 0 Then
+					.Name = LCase(sLine)
+				Else
+					.Name = LCase(Trim(..Left(sLine, Pos1 - 1), Any !"\t ?"))
+					If Pos2 > Pos1 Then .Parameters = Mid(sLine, Pos1 + 1, Pos2 - Pos1 - 1)
+				End If
+			End With
+		ElseIf StartsWith(sLower, "#define ") OrElse StartsWith(sLower, !"#define\t") Then
+			'The head is changed to spaces: the body keeps its columns
+			sLine = Lines.Item(i)
+			Pos1 = InStr(sLine, "#") + 7
+			Do While Mid(sLine, Pos1, 1) = " " OrElse Mid(sLine, Pos1, 1) = !"\t"
+				Pos1 += 1
+			Loop
+			Pos2 = Pos1
+			Do While IsIdentifierChar(Mid(sLine, Pos2, 1))
+				Pos2 += 1
+			Loop
+			Dim As UString sName = LCase(Mid(sLine, Pos1, Pos2 - Pos1)), sParameters
+			Dim As Boolean bParameters = Mid(sLine, Pos2, 1) = "("
+			If bParameters Then
+				Pos1 = Pos2
+				Pos2 = ClosingBracket(sLine, Pos1)
+				If Pos2 = 0 Then Continue For
+				sParameters = Mid(sLine, Pos1 + 1, Pos2 - Pos1 - 1)
+				Pos2 += 1
+			End If
+			Dim As WStringList Body
+			Dim As UString sIgnored, sBody = Mid(sLine, Pos2), sCode = GetLineWithoutComments(sBody, sIgnored)
+			Dim As Integer iStart = i
+			Body.Add Space(Pos2 - 1) & sBody
+			Do While EndsWith(" " & Trim(Replace(sCode, !"\t", " ")), " _") AndAlso CBool(i < Lines.Count - 1)
+				i += 1
+				Body.Add Lines.Item(i)
+				sCode = ..Left(sCode, Len(RTrim(sCode, Any !"\t ")) - 1) & GetLineWithoutComments(Lines.Item(i), sIgnored)
+			Loop
+			'The headers of Windows have thousands of #defines, the most of them are values
+			sLower = " " & LCase(Trim(Replace(sCode, !"\t", " ")))
+			If CBool(InStr(sLower, " as ") = 0) AndAlso CBool(InStr(sLower, "declare ") = 0) AndAlso (Not StartsWith(sLower, " const ")) AndAlso (Not IsMacroCall(Mid(sLower, 2))) Then Continue For
+			File.MacroCount += 1
+			ReDim Preserve File.Macros(File.MacroCount - 1)
+			With File.Macros(File.MacroCount - 1)
+				.StartLine = iStart
+				.Name = sName
+				.HasParameters = bParameters
+				.Parameters = sParameters
+				For n As Integer = 0 To Body.Count - 1
+					.Body.Add Body.Item(n)
+				Next
+			End With
+		ElseIf StartsWith(sLower, "#include ") OrElse StartsWith(sLower, !"#include\t") Then
+			Pos1 = InStr(sLine, """")
+			Pos2 = InStr(Pos1 + 1, sLine, """")
+			If Pos1 > 0 AndAlso Pos2 > Pos1 + 1 Then File.Includes.Add ResolvePath(Mid(sLine, Pos1 + 1, Pos2 - Pos1 - 1), FileName)
+		End If
+	Next
+End Sub
+
+'The macros of a file on the disk. The files are read once, and again when they are changed. With tlockMacroFiles
+Private Function GetMacroFile(ByRef FileName As WString) As MacroFile Ptr
+	Dim As MacroFile Ptr File
+	Dim As Integer Idx = MacroFiles.IndexOf(FileName)
+	If Idx > -1 Then
+		File = MacroFiles.Object(Idx)
+		'Many types ask for the same files in a row
+		If Abs(Timer - File->Checked) < 2 Then Return File
+	Else
+		File = _New(MacroFile)
+		MacroFiles.Add FileName, File
+	End If
+	File->Checked = Timer
+	Dim As Double FileTime
+	If FileExists(FileName) Then FileTime = FileDateTime(FileName)
+	If File->Loaded AndAlso File->FileTime = FileTime Then Return File
+	File->FileTime = FileTime
+	Dim As WStringList Lines
+	If FileTime <> 0 Then
+		Dim As WString * 2048 b
+		Dim As Integer ff = FreeFile_
+		Dim As Integer Result = Open(FileName For Input Encoding "utf-32" As #ff)
+		If Result <> 0 Then Result = Open(FileName For Input Encoding "utf-16" As #ff)
+		If Result <> 0 Then Result = Open(FileName For Input Encoding "utf-8" As #ff)
+		If Result <> 0 Then Result = Open(FileName For Input As #ff)
+		If Result = 0 Then
+			Do Until EOF(ff)
+				Line Input #ff, b
+				Lines.Add b
+			Loop
+		End If
+		CloseFile_(ff)
+	End If
+	ReadMacros *File, FileName, Lines
+	Return File
+End Function
+
+'The macro in the file or in the files that it includes. With tlockMacroFiles
+Private Function FindMacro(File As MacroFile Ptr, ByRef sName As WString, bParameters As Boolean, ByRef Visited As WStringList, ByRef FileName As UString) As MacroDefinition Ptr
+	For i As Integer = 0 To File->MacroCount - 1
+		If File->Macros(i).HasParameters = bParameters AndAlso File->Macros(i).Name = sName Then
+			FileName = File->FileName
+			Return @File->Macros(i)
+		End If
+	Next
+	For i As Integer = 0 To File->Includes.Count - 1
+		If FormClosing Then Return 0
+		If Visited.Contains(File->Includes.Item(i)) Then Continue For
+		Visited.Add File->Includes.Item(i)
+		Dim As MacroDefinition Ptr Macro = FindMacro(GetMacroFile(File->Includes.Item(i)), sName, bParameters, Visited, FileName)
+		If Macro Then Return Macro
+	Next
+	Return 0
+End Function
+
+'Splits the text at the character, not in strings and brackets
+Private Sub SplitCode(ByRef sText As WString, iChar As Integer, Parts() As UString)
+	Dim As Integer iDepth, iStart = 1, n
+	Dim As Boolean bString
+	Erase Parts
+	'An empty UString is a null pointer
+	If Len(sText) = 0 Then ReDim Parts(0): Exit Sub
+	For i As Integer = 0 To Len(sText)
+		Dim As Integer c = sText[i]
+		If c = 34 Then
+			bString = Not bString
+		ElseIf CBool(c = 0) OrElse (CBool(c = iChar) AndAlso CBool(iDepth = 0) AndAlso (Not bString)) Then
+			ReDim Preserve Parts(n)
+			Parts(n) = Trim(Mid(sText, iStart, i + 1 - iStart), Any !"\t ")
+			n += 1
+			iStart = i + 2
+		ElseIf Not bString Then
+			If c = Asc("(") Then iDepth += 1
+			If c = Asc(")") Then iDepth -= 1
+		End If
+	Next
+End Sub
+
+'Puts the arguments of the call into a line of the macro: name, #name and ##
+Private Function ReplaceMacroParameters(ByRef sLine As WString, Names() As UString, Values() As UString) As UString
+	Dim As UString sResult, sWord
+	Dim As Integer i = 1, iStart
+	Dim As Boolean bString
+	Do While i <= Len(sLine)
+		If Not bString AndAlso Mid(sLine, i, 2) = "##" Then i += 2: Continue Do
+		If bString OrElse Not IsIdentifierChar(Mid(sLine, i, 1)) Then
+			If sLine[i - 1] = 34 Then bString = Not bString
+			sResult &= Mid(sLine, i, 1)
+			i += 1
+			Continue Do
+		End If
+		iStart = i
+		Do While i <= Len(sLine) AndAlso IsIdentifierChar(Mid(sLine, i, 1))
+			i += 1
+		Loop
+		sWord = Mid(sLine, iStart, i - iStart)
+		For n As Integer = 0 To UBound(Names)
+			If LCase(sWord) <> Names(n) Then Continue For
+			sWord = Values(n)
+			If EndsWith(sResult, "#") Then
+				sResult = ..Left(sResult, Len(sResult) - 1)
+				sWord = """" & sWord & """"
+			End If
+			Exit For
+		Next
+		sResult &= sWord
+	Loop
+	Return sResult
+End Function
+
+'Adds the member of the statement of a macro to the type, 0 - it is not a declaration of a member
+Private Function AddMacroMember(typ As TypeElement Ptr, ByRef sStatement As WString, Visibility As Integer) As TypeElement Ptr
+	Dim As UString s = sStatement, sLower = LCase(sStatement), sName, sType, sValue
+	Dim As Integer Pos1, Pos2
+	Dim As TypeElement Ptr te
+	If StartsWith(sLower, "declare ") Then
+		Dim As ElementTypes ElementType
+		Do
+			s = LTrim(Mid(s, InStr(s, " ")))
+			sLower = LCase(s)
+		Loop While StartsWith(sLower, "static ") OrElse StartsWith(sLower, "virtual ") OrElse StartsWith(sLower, "abstract ") OrElse StartsWith(sLower, "const ")
+		If StartsWith(sLower, "sub ") Then
+			ElementType = E_Sub
+		ElseIf StartsWith(sLower, "function ") Then
+			ElementType = E_Function
+		ElseIf StartsWith(sLower, "property ") Then
+			ElementType = E_Property
+		Else
+			Return 0
+		End If
+		s = LTrim(Mid(s, InStr(s, " ")))
+		Pos1 = 1
+		Do While IsIdentifierChar(Mid(s, Pos1, 1))
+			Pos1 += 1
+		Loop
+		sName = ..Left(s, Pos1 - 1)
+		If sName = "" Then Return 0
+		Pos2 = InStr(s, "(")
+		If Pos2 > 0 Then Pos2 = ClosingBracket(s, Pos2)
+		Pos1 = InStr(Pos2 + 1, Replace(LCase(s), ")as ", ") as "), " as ")
+		If Pos1 > 0 Then sType = Trim(Mid(Replace(s, ")as ", ") as "), Pos1 + 4))
+		te = _New(TypeElement)
+		te->Declaration = True
+		te->ElementType = ElementType
+		te->DisplayName = typ->Name & "." & sName
+		If ElementType = E_Property Then te->DisplayName &= IIf(sType = "", " [Let]", " [Get]")
+		te->DisplayName &= " [Declare]"
+		te->Parameters = s
+	Else
+		'Name As Type, a list of them is given in parts
+		Dim As Boolean bConstant = StartsWith(sLower, "const ")
+		If bConstant OrElse StartsWith(sLower, "dim ") OrElse StartsWith(sLower, "static ") Then s = LTrim(Mid(s, InStr(s, " ")))
+		Pos1 = InStr(s, "=")
+		If Pos1 > 0 Then sValue = Trim(Mid(s, Pos1 + 1), Any "> "): s = Trim(..Left(s, Pos1 - 1))
+		Pos1 = InStr(LCase(s), " as ")
+		If Pos1 > 0 Then sType = Trim(Mid(s, Pos1 + 4)): s = Trim(..Left(s, Pos1 - 1))
+		If CBool(sType = "") AndAlso (Not bConstant) Then Return 0
+		If StartsWith(LCase(s), "byref ") Then s = LTrim(Mid(s, 7))
+		Pos1 = 1
+		Do While IsIdentifierChar(Mid(s, Pos1, 1))
+			Pos1 += 1
+		Loop
+		sName = ..Left(s, Pos1 - 1)
+		If sName = "" Then Return 0
+		te = _New(TypeElement)
+		te->DisplayName = typ->Name & "." & sName
+		te->ElementType = IIf(bConstant, E_Constant, IIf(StartsWith(LCase(sType), "sub(") OrElse StartsWith(LCase(sType), "function("), E_Event, E_Field))
+		te->Value = sValue
+		te->Parameters = GetVariableParameters(s, sType, sValue, bConstant)
+	End If
+	te->Name = sName
+	te->TypeIsPointer = EndsWith(LCase(sType), " ptr") OrElse EndsWith(LCase(sType), " pointer")
+	te->TypeName = WithoutPointers(sType)
+	If te->ElementType <> E_Event AndAlso LCase(te->TypeName) <> "my.sys.object" Then te->TypeName = Mid(te->TypeName, InStrRev(te->TypeName, ".") + 1)
+	te->Locals = Visibility
+	te->FromMacro = True
+	typ->Elements.Add te->Name, te
+	Return te
+End Function
+
+'Adds the members of the macro of the call sCall to the type. With tlockMacroFiles
+Private Sub ExpandMacro(typ As TypeElement Ptr, ByRef sCall As WString, File As MacroFile Ptr, ByRef Visibility As Integer, CtlLibrary As Any Ptr, iDepth As Integer)
+	If iDepth > 8 OrElse IsMacroCall(sCall) = False Then Exit Sub
+	Dim As Integer Pos1 = InStr(sCall, "("), Pos2
+	If Pos1 > 0 Then Pos2 = ClosingBracket(sCall, Pos1)
+	Dim As UString sName = LCase(Trim(..Left(sCall, IIf(Pos1 > 0, Pos1 - 1, Len(sCall))), Any !"\t ")), FileName
+	Dim As WStringList Visited
+	Visited.Add File->FileName
+	Dim As MacroDefinition Ptr Macro = FindMacro(File, sName, CBool(Pos1 > 0), Visited, FileName)
+	If Macro = 0 Then Exit Sub
+	Dim As UString Names(Any), Values(Any), Statements(Any), Parts(Any)
+	SplitCode Macro->Parameters, Asc(","), Names()
+	Dim As UString sValues
+	If Pos1 > 0 Then sValues = Mid(sCall, Pos1 + 1, Pos2 - Pos1 - 1)
+	SplitCode sValues, Asc(","), Values()
+	If UBound(Values) < UBound(Names) Then ReDim Preserve Values(UBound(Names))
+	Dim As Integer nLast = UBound(Names)
+	For i As Integer = 0 To nLast
+		Names(i) = LCase(Names(i))
+	Next
+	'The last parameter "args..." takes the rest of the arguments
+	If EndsWith(Names(nLast), "...") Then
+		Names(nLast) = RTrim(..Left(Names(nLast), Len(Names(nLast)) - 3))
+		For i As Integer = nLast + 1 To UBound(Values)
+			Values(nLast) &= ", " & Values(i)
+		Next
+	End If
+	Dim As UString Comment
+	Dim As Integer i
+	Do While i < Macro->Body.Count
+		Dim As Integer iLine = i
+		Dim As UString sLine = Trim(Replace(Macro->Body.Item(i), !"\t", " ")), sIgnored
+		i += 1
+		If StartsWith(sLine, "'") Then
+			Comment &= IIf(Comment = "", "", " <br> ") & Mid(sLine, 2)
+			Continue Do
+		ElseIf sLine = "" OrElse StartsWith(sLine, "#") Then
+			Comment = ""
+			Continue Do
+		End If
+		sLine = Trim(GetLineWithoutComments(sLine, sIgnored))
+		Do While EndsWith(sLine, " _") AndAlso i < Macro->Body.Count
+			sLine = ..Left(sLine, Len(sLine) - 1) & Trim(GetLineWithoutComments(Replace(Macro->Body.Item(i), !"\t", " "), sIgnored))
+			i += 1
+		Loop
+		SplitCode ReplaceMacroParameters(sLine, Names(), Values()), Asc(":"), Statements()
+		For j As Integer = 0 To UBound(Statements)
+			Dim As UString sLower = LCase(Statements(j)), sPrefix
+			Select Case sLower
+			Case "": Continue For
+			Case "public": Visibility = 0: Continue For
+			Case "protected": Visibility = 1: Continue For
+			Case "private": Visibility = 2: Continue For
+			End Select
+			If StartsWith(sLower, "declare ") Then
+				ReDim Parts(0)
+				Parts(0) = Statements(j)
+			ElseIf StartsWith(sLower, "as ") OrElse CBool(InStr(sLower, " as ") > 0) OrElse StartsWith(sLower, "const ") Then
+				SplitCode Statements(j), Asc(","), Parts()
+				If StartsWith(sLower, "const ") Then sPrefix = "Const "
+				'As Type a, b
+				Dim As UString sFirst = Parts(0), sType
+				If StartsWith(LCase(sFirst), "dim ") Then sFirst = LTrim(Mid(sFirst, 5))
+				If StartsWith(LCase(sFirst), "static ") Then sFirst = LTrim(Mid(sFirst, 8))
+				If sPrefix <> "" Then sFirst = LTrim(Mid(sFirst, 7))
+				If StartsWith(LCase(sFirst), "as ") Then
+					Dim As Integer iEnd = InStr(sFirst & "=", "=")
+					Dim As UString sHead = RTrim(..Left(sFirst, iEnd - 1))
+					'The name is the last word before the bounds of an array
+					Dim As Integer iName = Len(sHead)
+					If EndsWith(sHead, ")") Then iName = InStrRev(sHead, "(") - 1
+					Do While iName > 0 AndAlso Mid(sHead, iName, 1) = " "
+						iName -= 1
+					Loop
+					Do While iName > 0 AndAlso IsIdentifierChar(Mid(sHead, iName, 1))
+						iName -= 1
+					Loop
+					sType = Trim(Mid(sHead, 4, IIf(iName > 3, iName - 3, 0)))
+					Parts(0) = Mid(sFirst, iName + 1)
+					For n As Integer = 0 To UBound(Parts)
+						iEnd = InStr(Parts(n) & "=", "=")
+						Parts(n) = sPrefix & RTrim(..Left(Parts(n), iEnd - 1)) & " As " & sType & Mid(Parts(n), iEnd)
+					Next
+				ElseIf sPrefix <> "" Then
+					For n As Integer = 1 To UBound(Parts)
+						Parts(n) = sPrefix & Parts(n)
+					Next
+				End If
+			Else
+				ExpandMacro typ, Statements(j), File, Visibility, CtlLibrary, iDepth + 1
+				Continue For
+			End If
+			For n As Integer = 0 To UBound(Parts)
+				Dim As TypeElement Ptr te = AddMacroMember(typ, Parts(n), Visibility)
+				If te = 0 Then Continue For
+				te->FileName = FileName
+				te->StartLine = Macro->StartLine + iLine
+				te->EndLine = te->StartLine
+				te->StartChar = GetElementStartChar(Macro->Body.Item(iLine), te->Name)
+				te->EndChar = te->StartChar + Len(te->Name)
+				te->InCondition = typ->InCondition
+				te->Comment = Comment
+				te->CtlLibrary = CtlLibrary
+			Next
+		Next
+		Comment = ""
+	Loop
+End Sub
+
+Sub AddMacroMembers(typ As Any Ptr, ByRef sCall As WString, ByRef File As MacroFile, ByRef FileName As WString, ByRef Lines As WStringList, ByRef Visibility As Integer, CtlLibrary As Any Ptr = 0)
+	If typ = 0 Then Exit Sub
+	MutexLock tlockMacroFiles
+	If (Not File.Loaded) OrElse CBool(File.FileName <> FileName) Then ReadMacros File, FileName, Lines
+	ExpandMacro typ, sCall, @File, Visibility, CtlLibrary, 0
+	MutexUnlock tlockMacroFiles
+End Sub
 
 'Reads the lines and the declarations of a closed file into its content. Without tlockSave: only the caller has the content
 Sub LoadContent(ByRef Content As EditControlContent, Project As ProjectElement Ptr)
@@ -6145,6 +6597,8 @@ Sub LoadFunctions(ByRef Path As WString, LoadParameter As LoadParam = FilePathAn
 	Dim As EditControlLine Ptr FECLine
 	Dim As Integer LastIndexFunction
 	Dim As WStringList Lines, Namespaces, OldTypes
+	Dim As MacroFile Macros
+	Dim As Boolean bEnumInType 'the items of an enum in a type look like calls of a #define
 	Dim As IntegerList TypesPubProPri
 	Dim As ConditionStack Conditions
 	Dim As String sNoOptions
@@ -6824,6 +7278,14 @@ Sub LoadFunctions(ByRef Path As WString, LoadParameter As LoadParam = FilePathAn
 							_Deallocate(res1(n))
 						Next n
 						Erase res1
+					ElseIf bTrimLCase = "enum" OrElse StartsWith(bTrimLCase, "enum ") Then
+						bEnumInType = True
+					ElseIf StartsWith(bTrimLCase, "end enum") Then
+						bEnumInType = False
+					ElseIf inType AndAlso (Not bEnumInType) AndAlso IsMacroCall(bTrim) Then
+						'A macro or a #define declares members of the type (ComVB6Decl)
+						AddMacroMembers typ, bTrim, Macros, PathFunction, Lines, inPubProPri, CtlLibrary
+						Comment = ""
 					End If
 				ElseIf CInt(StartsWith(Trim(LCase(b)), "enum ")) OrElse CInt(StartsWith(Trim(LCase(b)), "public enum ")) OrElse CInt(StartsWith(Trim(LCase(b)), "private enum ")) OrElse CInt(Trim(LCase(b)) = "enum") Then
 					inEnum = True
@@ -7315,6 +7777,8 @@ Sub LoadFunctions(ByRef Path As WString, LoadParameter As LoadParam = FilePathAn
 								Pos1 = InStrRev(CurType, ".")
 								If Pos1 > 0 Then CurType = Mid(CurType, Pos1 + 1)
 							End If
+							Dim As String sSuffixType = TakeTypeSuffix(*res1(n))
+							If sSuffixType <> "" OrElse InStr(bTrimLCase, " as ") = 0 Then CurType = sSuffixType
 							Var te = _New( TypeElement)
 							te->Name = *res1(n)
 							te->DisplayName = te->Name
@@ -7391,6 +7855,7 @@ Dim Shared As Any Ptr tlockCount
 tlockCount = MutexCreate()
 
 tlockLoadPaths = MutexCreate()
+tlockMacroFiles = MutexCreate()
 
 'Adds a path to LoadPaths, the threads of LoadFunctions get a pointer to it. Also LoadSuggestions adds from its thread
 Function AddLoadPath(ByRef Path As WString, ByRef bAdded As Boolean = False) As WString Ptr
@@ -7438,21 +7903,7 @@ Sub UpdateLoadFunctionsStatus(Finished As Boolean)
 	'Other threads started after it: the last of them shows the end
 	If LoadFunctionsCount <> 0 Then Exit Sub
 	stBar.Panels[2]->Caption = ML("IntelliSense fully loaded")
-	Dim As TabWindow Ptr tb
-	For j As Integer = TabPanels.Count - 1 To 0 Step -1
-		Var ptabCode = @Cast(TabPanel Ptr, TabPanels.Item(j))->tabCode
-		For i As Integer = ptabCode->TabCount - 1 To 0 Step -1
-			tb = Cast(TabWindow Ptr, ptabCode->Tab(i))
-			If tb Then
-				tb->txtCode.Content.ExternalIncludesLoaded = False
-				'If AutoSuggestions Then
-				'	#ifndef __USE_GTK__
-				'		PostMessage tb->Handle, EM_SETMODIFY, 0, 0
-				'	#endif
-				'End If
-			End If
-		Next i
-	Next j
+	'The tabs: tmrIncludedNames_Timer. Here can be a thread, the main thread can close a tab at the same time
 End Sub
 
 #if defined(__USE_GTK__) AndAlso Not defined(__FB_WIN32__)
@@ -7489,6 +7940,7 @@ Sub EndOfLoadFunctions
 	MutexLock tlockCount
 	LoadFunctionsCount -= 1
 	Dim As Boolean Finished = LoadFunctionsCount = 0
+	If Finished Then LoadFunctionsVersion += 1
 	MutexUnlock tlockCount
 	MutexUnlock tlock
 	'After tlock (StartOfLoadFunctions): the status bar and the tabs wait for the main thread

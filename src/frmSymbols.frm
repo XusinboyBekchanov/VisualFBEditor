@@ -531,7 +531,7 @@ Sub frmSymbols.AddMembers(te As TypeElement Ptr, ByRef sOwner As WString, iFile 
 	If te = 0 OrElse iDepth > 8 Then Exit Sub
 	For i As Integer = 0 To te->Elements.Count - 1
 		Dim As TypeElement Ptr te1 = te->Elements.Object(i)
-		If te1 = 0 OrElse te1 = te Then Continue For
+		If CBool(te1 = 0) OrElse CBool(te1 = te) OrElse te1->FromMacro Then Continue For
 		If Not SymbolIsConstructor(te1) Then AddName te1, sOwner, iFile
 		If SymbolIsTypeOrEnum(te1) Then AddMembers te1, IIf(Trim(te1->Name) = "", sOwner, WStr(Trim(te1->Name))), iFile, iDepth + 1
 	Next

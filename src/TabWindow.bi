@@ -200,6 +200,7 @@ Public:
 	Declare Sub SetGraphicProperty(Ctrl As Any Ptr, PropertyName As String, TypeName As String, ByRef ResName As WString)
 	Dim IsNew As Boolean
 	Dim bNotDesign As Boolean
+	Dim IncludedNamesVersion As Integer 'LoadFunctionsVersion of the colors and of the lists of the included files
 	Dim OpenedByDebugger As Boolean 'SelectDebuggerTab of Main.bas
 	'Dim bExternalIncludesLoaded As Boolean
 	Dim As Integer ConstructorStart, ConstructorEnd, lvPropertyWidth, FindFormPosiLeft, FindFormPosiTop, RightSelectedIndex, AutoSaveCharCount
@@ -453,7 +454,8 @@ Declare Sub PipeCmd(ByRef file As WString, ByRef cmd As WString, MainThread As B
 	Declare Function build_create_shellscript(ByRef working_dir As WString, ByRef cmd As WString, autoclose As Boolean, debug As Boolean = False, ByRef Arguments As WString = "") As String
 #endif
 
-Declare Sub GetIncludeFiles(ByRef Content As EditControlContent, Project As ProjectElement Ptr)
+Declare Sub GetIncludeFiles(ByRef Content As EditControlContent, Project As ProjectElement Ptr, pMainFile As WString Ptr = 0)
+Declare Sub StartIncludedNamesTimer
 
 'The open #if blocks of a file
 Type ConditionStack

@@ -607,6 +607,7 @@ Function AddTab(ByRef FileName As WString = "", bNew As Boolean = False, TreeN A
 			pstBar->Panels[1]->Caption = pstBar->Panels[1]->Caption & " FormDesign: " & Format((Timer - timeElapse), "0.000s")
 			timeElapse = Timer
 			.FormDesign '(bNoActivate)
+			StartIncludedNamesTimer
 			pstBar->Panels[1]->Caption = pstBar->Panels[1]->Caption & " / " & Format((Timer - timeElapse), "0.000s")
 			If CBool(FileName <> "") AndAlso CBool(tb->Project <> 0) AndAlso (EndsWith(FileName, "Form.frm") OrElse EndsWith(FileName, "UserControl.bas") OrElse EndsWith(FileName, "Report.rpt")) Then
 				If Not tb->Project->Components.Contains("Controls/MyFbFramework") Then tb->Project->Components.Add "Controls/MyFbFramework"
@@ -1045,7 +1046,7 @@ Sub RemoveGlobalTypeElements(ByRef FileName As WString)
 			Else
 				For j As Integer = te->Elements.Count - 1 To 0 Step -1
 					te1 = te->Elements.Object(j)
-					If te1 = 0 Then Continue For
+					If CBool(te1 = 0) OrElse te1->FromMacro Then Continue For
 					If te1->FileName = FileName Then
 						_Delete(Cast(TypeElement Ptr, te->Elements.Object(j)))
 						te->Elements.Remove j
@@ -8133,6 +8134,19 @@ Private Function AnalyzeContents(Param As Any Ptr, ByRef Rows As List) As Boolea
 											End If
 										End If
 									End If
+									'Chr$, Left$: the old names of the functions of strings
+									If CBool(tIndex = -1) AndAlso (Not OneDot) AndAlso (Not bInAsm) AndAlso IsStringFunction(MatnLCase) Then
+										For k As Integer = 1 To KeywordLists.Count - 1
+											Dim As WStringOrStringList Ptr pList = KeywordLists.Object(k)
+											tIndex = pList->IndexOf(..Left(MatnLCase, Len(MatnLCase) - 1))
+											If tIndex > -1 Then
+												OriginalCaseWord = pList->Item(tIndex)
+												sc = @Keywords(k)
+												bKeyWord = True
+												Exit For
+											End If
+										Next
+									End If
 									If bKeyWord AndAlso ChangeKeyWordsCase AndAlso MatnLCase = LCase(OriginalCaseWord) AndAlso iSelEndLine <> z Then
 										'KeyWord = GetKeyWordCase(Matn, 0, OriginalCaseWord)
 										'If KeyWord <> Matn Then
@@ -8231,6 +8245,8 @@ Private Function AnalyzeContents(Param As Any Ptr, ByRef Rows As List) As Boolea
 			End If
 			For j As Integer = 0 To te->Elements.Count - 1
 				te1 = te->Elements.Object(j)
+				'The members of a macro are for all types that use it
+				If te1->FromMacro Then Continue For
 				If Not IsMemberUsed(ecc->Types, i, j) Then
 					NotUsedIdentifiers.Add te1
 				End If
@@ -8486,10 +8502,11 @@ Private Function GetMainFileOfContent(Project As ProjectElement Ptr) As UString
 	Return GetMainFile(, Project, ProjectNode, True, True)
 End Function
 
-Sub GetIncludeFiles(ByRef Content As EditControlContent, Project As ProjectElement Ptr)
+Sub GetIncludeFiles(ByRef Content As EditControlContent, Project As ProjectElement Ptr, pMainFile As WString Ptr = 0)
 	If SyntaxHighlightingIdentifiers OrElse ChangeIdentifiersCase OrElse AutoSuggestions Then
 		Dim As EditControlLine Ptr ECLine
-		Dim As UString MainFile = GetMainFileOfContent(Project)
+		Dim As UString MainFile
+		If pMainFile Then MainFile = *pMainFile Else MainFile = GetMainFileOfContent(Project)
 		Content.CheckedFiles.Clear
 		Content.ExternalFiles.Clear
 		Content.ExternalFileLines.Clear
@@ -8657,6 +8674,8 @@ Sub SplitParameters(ByRef bTrim As WString, Pos5 As Integer, ByRef Parameters As
 				Pos1 = InStrRev(CurType, ".")
 				If Pos1 > 0 Then CurType = Mid(CurType, Pos1 + 1)
 			End If
+			Dim As String sSuffixType = TakeTypeSuffix(*res1(n))
+			If sSuffixType <> "" Then CurType = sSuffixType
 			te->Name = *res1(n)
 			te->InCondition = InCondition
 			te->Declaration = Declaration
@@ -8840,6 +8859,7 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 	Dim As Boolean IncludesChanged
 	Dim As List Constructs, ConstructBlocks
 	Dim As ParserBranches Branches
+	Dim As MacroFile Macros
 	If IsBas Then
 		WLet(FLine1, ..Left(FileName, Len((FileName)) - 4) & ".bi")
 		WLet(FLine2, GetFileName(*FLine1))
@@ -9579,6 +9599,7 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 							CInt(CInt(InStr(b0TrimLCase, " as ")) AndAlso CInt(InStr(b0TrimLCase, " as #") = 0 OrElse IsDeclaration(b0TrimLCase)) AndAlso CInt(Not StartsWith(b0TrimLCase, "select ")) AndAlso CInt(Not IsAssignment(b0TrimLCase))) OrElse _
 							CInt(StartsWith(bTrimLCase, "const ")) OrElse _
 							CInt(StartsWith(bTrimLCase, "common ")) OrElse _
+							CInt(IsSuffixDeclaration(b0TrimLCase)) OrElse _
 							CInt(StartsWith(bTrimLCase, "var ")) Then
 							Dim As WString * 2048 b2 = b0Trim
 							Dim As Integer uu, ct
@@ -9685,6 +9706,8 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 									Pos1 = InStrRev(CurType, ".")
 									If Pos1 > 0 Then CurType = Mid(CurType, Pos1 + 1)
 								End If
+								Dim As String sSuffixType = TakeTypeSuffix(*res1(n))
+								If CBool(sSuffixType <> "") OrElse (CBool(InStr(b0TrimLCase, " as ") = 0) AndAlso (Not bOldAs)) Then CurType = sSuffixType
 								Var te = _New( TypeElement)
 								te->Name = *res1(n)
 								te->InCondition = CurrentCondition
@@ -9753,6 +9776,16 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 								_Deallocate(res1(n))
 							Next
 							Erase res1
+							Comments = ""
+						ElseIf inFunc AndAlso CBool(func <> 0) AndAlso CBool(func->ElementType = E_Type) AndAlso IsMacroCall(bTrim) Then
+							'A macro or a #define declares members of the type (ComVB6Decl)
+							Dim As WStringList FileLines
+							If (Not Macros.Loaded) OrElse CBool(Macros.FileName <> sFileName) Then
+								For ii As Integer = 0 To Content.Lines.Count - 1
+									FileLines.Add *Cast(EditControlLine Ptr, Content.Lines.Item(ii))->Text
+								Next
+							End If
+							AddMacroMembers func, bTrim, Macros, sFileName, FileLines, inPubProPri
 							Comments = ""
 						End If
 					End If
@@ -9885,10 +9918,61 @@ Sub CancelSuggestions(Project As ProjectElement Ptr = 0)
 	If Project = 0 Then SuggestionsTab = 0
 End Sub
 
+'A tab is analyzed before the threads of LoadFunctions read its included files: their names were painted as unknown, and
+'the colors of the lines are kept (Ends) until the next edit. After the end of the threads the active tab gets them, the
+'others when they become active. Only in the main thread. It never waits for a thread: when busy, the next tick does it
+Dim Shared As My.Sys.Forms.TimerComponent tmrIncludedNames
+
+Private Sub tmrIncludedNames_Timer(ByRef Designer As My.Sys.Object, ByRef Sender As My.Sys.Forms.TimerComponent)
+	Static As Integer TabsVersion
+	If FormClosing OrElse LoadFunctionsCount <> 0 Then Exit Sub
+	Dim As Integer iVersion = LoadFunctionsVersion
+	If TabsVersion <> iVersion Then
+		TabsVersion = iVersion
+		For j As Integer = 0 To TabPanels.Count - 1
+			Var pTabs = @Cast(TabPanel Ptr, TabPanels.Item(j))->tabCode
+			For i As Integer = 0 To pTabs->TabCount - 1
+				Dim As TabWindow Ptr tbItem = Cast(TabWindow Ptr, pTabs->Tab(i))
+				If tbItem Then tbItem->txtCode.Content.ExternalIncludesLoaded = False
+			Next
+		Next
+	End If
+	If ptabCode = 0 Then Exit Sub
+	Dim As TabWindow Ptr tb = Cast(TabWindow Ptr, ptabCode->SelectedTab)
+	If tb = 0 Then Exit Sub
+	If tb->IncludedNamesVersion = iVersion Then Exit Sub
+	'FormDesign works, or comes after the edit of the line
+	If tb->bNotDesign OrElse (TextChanged AndAlso tb->Modified) OrElse tb->ptn = 0 Then Exit Sub
+	'The analysis reads the lists of the lines
+	If AnalysesCount <> 0 OrElse GetLastThread(tb->Project, tb) <> 0 Then Exit Sub
+	tb->IncludedNamesVersion = iVersion
+	If Not (SyntaxHighlightingIdentifiers OrElse ChangeIdentifiersCase OrElse AutoSuggestions) Then Exit Sub
+	If (Not tb->txtCode.SyntaxEdit) OrElse tb->txtCode.LinesCount > 50000 Then Exit Sub
+	Dim As TreeNode Ptr ProjectNode
+	Dim As WString * 1024 MainFile = GetMainFile(, tb->Project, ProjectNode, True, , True)
+	GetIncludeFiles tb->txtCode.Content, tb->Project, @MainFile
+	'FormDesign makes the lists again after the next edit, as before
+	tb->txtCode.Content.ExternalIncludesLoaded = False
+	For i As Integer = 0 To tb->txtCode.Content.Lines.Count - 1
+		Dim As EditControlLine Ptr ECLine = tb->txtCode.Content.Lines.Items[i]
+		ECLine->Ends.Clear
+		ECLine->EndsCompleted = False
+	Next
+	If tb->txtCode.Handle Then tb->txtCode.PaintControl True
+End Sub
+
+Sub StartIncludedNamesTimer
+	If tmrIncludedNames.Enabled Then Exit Sub
+	tmrIncludedNames.OnTimer = @tmrIncludedNames_Timer
+	tmrIncludedNames.Interval = 200
+	tmrIncludedNames.Enabled = True
+End Sub
+
 'The IDE is closed (FormClosing): the threads must not use its lists and mutexes any more
 Sub EndSuggestions
 	CancelSuggestions
 	tmrSuggestions.Enabled = False
+	tmrIncludedNames.Enabled = False
 	Dim As Double dStart = Timer
 	For i As Integer = 0 To CancelledSuggestionsJobs.Count - 1
 		Do While Cast(SuggestionsJob Ptr, CancelledSuggestionsJobs.Item(i))->Finished = False AndAlso Timer - dStart < 10
@@ -10774,6 +10858,7 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 	Dim As Integer WithConstructionLine = -1, OldWithConstructionLine = -1
 	Dim As List Constructs, ConstructBlocks, IfConstructBlocks
 	Dim As ParserBranches Branches
+	Dim As MacroFile Macros
 	Dim As WString Ptr FLine
 	If IsBas Then
 		WLet(FLine1, Mid(sFileName, 1, Len(sFileName) - 4) & ".bi")
@@ -10823,6 +10908,7 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 			AddExternalIncludes txtCode.Content, 0, MainFile, sFileName
 			txtCode.Content.ExternalIncludesLoaded = True
 			IncludesChanged = True
+			If LoadFunctionsCount = 0 Then IncludedNamesVersion = LoadFunctionsVersion
 		End If
 		If IncludesChanged Then
 			For i As Integer = txtCode.Content.FileLists.Count - 1 To 0 Step -1
@@ -11626,6 +11712,7 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 							CInt(CInt(InStr(b0TrimLCase, " as ")) AndAlso CInt(InStr(b0TrimLCase, " as #") = 0 OrElse IsDeclaration(b0TrimLCase)) AndAlso CInt(Not StartsWith(b0TrimLCase, "select ")) AndAlso CInt(Not IsAssignment(b0TrimLCase))) OrElse _
 							CInt(StartsWith(bTrimLCase, "const ")) OrElse _
 							CInt(StartsWith(bTrimLCase, "common ")) OrElse _
+							CInt(IsSuffixDeclaration(b0TrimLCase)) OrElse _
 							CInt(StartsWith(bTrimLCase, "var ")) Then
 							Dim As WString * 2048 b2 = b0Trim
 							Dim As Integer uu, ct
@@ -11733,6 +11820,8 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 									Pos1 = InStrRev(CurType, ".")
 									'If Pos1 > 0 Then CurType = Mid(CurType, Pos1 + 1)
 								End If
+								Dim As String sSuffixType = TakeTypeSuffix(*res1(n))
+								If CBool(sSuffixType <> "") OrElse (CBool(InStr(b0TrimLCase, " as ") = 0) AndAlso (Not bOldAs)) Then CurType = sSuffixType
 								Var te = _New( TypeElement)
 								te->Name = *res1(n)
 								te->InCondition = CurrentCondition
@@ -11806,6 +11895,16 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 								_Deallocate(res1(n))
 							Next n
 							Erase res1
+							Comments = ""
+						ElseIf inFunc AndAlso CBool(func <> 0) AndAlso CBool(func->ElementType = E_Type) AndAlso IsMacroCall(bTrim) Then
+							'A macro or a #define declares members of the type (ComVB6Decl)
+							Dim As WStringList FileLines
+							If (Not Macros.Loaded) OrElse CBool(Macros.FileName <> sFileName) Then
+								For ii As Integer = 0 To ptxtCode->Content.Lines.Count - 1
+									FileLines.Add *Cast(EditControlLine Ptr, ptxtCode->Content.Lines.Item(ii))->Text
+								Next
+							End If
+							AddMacroMembers func, bTrim, Macros, sFileName, FileLines, inPubProPri
 							Comments = ""
 						End If
 					End If
