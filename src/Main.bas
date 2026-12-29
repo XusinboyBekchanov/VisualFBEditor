@@ -10945,10 +10945,49 @@ splLeft.Align = SplitterAlignmentConstants.alLeft
 splRight.Align = SplitterAlignmentConstants.alRight
 splBottom.Align = SplitterAlignmentConstants.alBottom
 
+#ifdef __USE_GTK__
+	'The panels which are not pinned and closed: only the strip of the tabs is seen
+	Dim Shared As Boolean LeftPanelClosed, RightPanelClosed, BottomPanelClosed
+	
+	Function WidgetMinimumSize(w As GtkWidget Ptr, bHeight As Boolean) As Integer
+		#ifdef __USE_GTK4__
+			Dim As gint Size
+			gtk_widget_measure(w, IIf(bHeight, GTK_ORIENTATION_VERTICAL, GTK_ORIENTATION_HORIZONTAL), -1, @Size, NULL, NULL, NULL)
+			Return Size
+		#elseif defined(__USE_GTK2__)
+			Dim As GtkRequisition Requisition
+			gtk_widget_size_request(w, @Requisition)
+			Return IIf(bHeight, Requisition.height, Requisition.width)
+		#else
+			Dim As gint Size
+			If bHeight Then gtk_widget_get_preferred_height(w, @Size, NULL) Else gtk_widget_get_preferred_width(w, @Size, NULL)
+			Return Size
+		#endif
+	End Function
+	
+	'The size of the strip of the tabs, it depends on the theme and on the font: the minimum size of the notebook
+	'without the one of its biggest page. MinSize is returned when the tabs are not shown yet
+	Function TabsStripSize(tc As TabControl Ptr, bHeight As Boolean, MinSize As Integer) As Integer
+		Dim As GtkWidget Ptr nb = tc->Handle
+		If nb = 0 OrElse GTK_IS_NOTEBOOK(nb) = 0 Then Return MinSize
+		Dim As gint RequestWidth, RequestHeight
+		gtk_widget_get_size_request(nb, @RequestWidth, @RequestHeight)
+		If RequestWidth <> -1 OrElse RequestHeight <> -1 Then gtk_widget_set_size_request(nb, -1, -1)
+		Dim As Integer PageSize, StripSize = WidgetMinimumSize(nb, bHeight)
+		For i As Integer = 0 To gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb)) - 1
+			PageSize = Max(PageSize, WidgetMinimumSize(gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), i), bHeight))
+		Next
+		If RequestWidth <> -1 OrElse RequestHeight <> -1 Then gtk_widget_set_size_request(nb, RequestWidth, RequestHeight)
+		StripSize -= PageSize
+		Return Max(MinSize, CInt(IIf(bHeight, tc->UnScaleY(StripSize), tc->UnScaleX(StripSize))))
+	End Function
+#endif
+
 Sub CloseLeft()
 	splLeft.Visible = False
 	#ifdef __USE_GTK__
-		pnlLeft.Width = 30
+		LeftPanelClosed = True
+		pnlLeft.Width = TabsStripSize(@tabLeft, False, 30)
 	#else
 		tabLeft.SelectedTabIndex = -1
 		pnlLeft.Width = tabLeft.ItemWidth(0) + 2
@@ -10958,6 +10997,9 @@ Sub CloseLeft()
 End Sub
 
 Sub ShowLeft()
+	#ifdef __USE_GTK__
+		LeftPanelClosed = False
+	#endif
 	tabLeft.SetFocus
 	pnlLeft.Width = tabLeftWidth
 	pnlLeft.RequestAlign
@@ -10972,7 +11014,8 @@ End Sub
 Sub CloseRight()
 	splRight.Visible = False
 	#ifdef __USE_GTK__
-		pnlRight.Width = 30
+		RightPanelClosed = True
+		pnlRight.Width = TabsStripSize(@tabRight, False, 30)
 	#else
 		tabRight.SelectedTabIndex = -1
 		pnlRight.Width = tabRight.ItemWidth(0) + 2
@@ -10982,6 +11025,9 @@ Sub CloseRight()
 End Sub
 
 Sub ShowRight()
+	#ifdef __USE_GTK__
+		RightPanelClosed = False
+	#endif
 	tabRight.SetFocus
 	pnlRight.Width = tabRightWidth
 	pnlRight.RequestAlign
@@ -10994,7 +11040,8 @@ End Sub
 Sub CloseBottom()
 	splBottom.Visible = False
 	#ifdef __USE_GTK__
-		pnlBottom.Height = 25
+		BottomPanelClosed = True
+		pnlBottom.Height = TabsStripSize(ptabBottom, True, 25)
 	#else
 		ptabBottom->SelectedTabIndex = -1
 		pnlBottom.Height = ptabBottom->ItemHeight(0) + 2
@@ -11004,6 +11051,9 @@ Sub CloseBottom()
 End Sub
 
 Sub ShowBottom()
+	#ifdef __USE_GTK__
+		BottomPanelClosed = False
+	#endif
 	ptabBottom->SetFocus
 	pnlBottom.Height = tabBottomHeight
 	pnlBottom.RequestAlign
@@ -11035,6 +11085,9 @@ Sub SetLeftClosedStyle(Value As Boolean, WithClose As Boolean = True)
 			#endif
 			If WithClose Then CloseLeft
 		Else
+			#ifdef __USE_GTK__
+				LeftPanelClosed = False
+			#endif
 			pnlLeft.Width = tabLeftWidth
 			tabLeft.TabPosition = tpTop
 			splLeft.Visible = True
@@ -11475,7 +11528,7 @@ tvExplorer.ContextMenu = @mnuExplorer
 
 Sub tabLeft_SelChange(ByRef Designer As My.Sys.Object, ByRef Sender As Control, NewIndex As Integer)
 	#ifdef __USE_GTK__
-		If tabLeft.TabPosition = tpLeft And pnlLeft.Width = 30 Then
+		If tabLeft.TabPosition = tpLeft And LeftPanelClosed Then
 	#else
 		If tabLeft.TabPosition = tpLeft And tabLeft.SelectedTabIndex <> -1 Then
 	#endif
@@ -11492,7 +11545,11 @@ Sub tabLeft_SelChange(ByRef Designer As My.Sys.Object, ByRef Sender As Control, 
 End Sub
 
 Sub tabLeft_Click(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
-	If tabLeft.TabPosition = tpLeft And pnlLeft.Width = 30 Then
+	#ifdef __USE_GTK__
+		If tabLeft.TabPosition = tpLeft And LeftPanelClosed Then
+	#else
+		If tabLeft.TabPosition = tpLeft And pnlLeft.Width = 30 Then
+	#endif
 		ShowLeft
 		'		tabLeft.SetFocus
 		'		pnlLeft.Width = tabLeftWidth
@@ -11508,7 +11565,7 @@ Sub pnlLeft_Resize(ByRef Designer As My.Sys.Object, ByRef Sender As Control, New
 		tabLeftWidth = NewWidth
 	Else
 		#ifdef __USE_GTK__
-			If pnlLeft.Width <> 30 Then tabLeftWidth = NewWidth ': tabLeft.Width = pnlLeft.Width
+			If Not LeftPanelClosed Then tabLeftWidth = NewWidth ': tabLeft.Width = pnlLeft.Width
 		#else
 			If tabLeft.SelectedTabIndex <> -1 Then tabLeftWidth = pnlLeft.Width
 		#endif
@@ -18279,6 +18336,9 @@ Sub SetRightClosedStyle(Value As Boolean, WithClose As Boolean = True)
 			pnlRightPin.Left = tabRightWidth - pnlRightPin.Width - PinClosedRightGap(tabRight)
 			If WithClose Then CloseRight
 		Else
+			#ifdef __USE_GTK__
+				RightPanelClosed = False
+			#endif
 			tabRight.TabPosition = tpTop
 			tabRight.Width = tabRightWidth
 			pnlRight.Width = tabRightWidth
@@ -18301,7 +18361,7 @@ End Sub
 
 Sub tabRight_SelChange(ByRef Designer As My.Sys.Object, ByRef Sender As Control, NewIndex As Integer)
 	#ifdef __USE_GTK__
-		If tabRight.TabPosition = tpRight And pnlRight.Width = 30 Then
+		If tabRight.TabPosition = tpRight And RightPanelClosed Then
 	#else
 		If tabRight.TabPosition = tpRight And tabRight.SelectedTabIndex <> -1 Then
 	#endif
@@ -18644,7 +18704,11 @@ lvProfiler.OnItemExpanding = @lvProfiler_ItemExpanding
 lvProfiler.OnItemActivate = @lvProfiler_ItemActivate
 
 Sub tabRight_Click(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
-	If tabRight.TabPosition = tpRight And pnlRight.Width = 30 Then
+	#ifdef __USE_GTK__
+		If tabRight.TabPosition = tpRight And RightPanelClosed Then
+	#else
+		If tabRight.TabPosition = tpRight And pnlRight.Width = 30 Then
+	#endif
 		ShowRight
 		'		tabRight.SetFocus
 		'		pnlRight.Width = tabRightWidth
@@ -18659,7 +18723,7 @@ Sub pnlRight_Resize(ByRef Designer As My.Sys.Object, ByRef Sender As Control, Ne
 		tabRightWidth = NewWidth
 	Else
 		#ifdef __USE_GTK__
-			If pnlRight.Width <> 30 Then tabRightWidth = NewWidth: tabRight.SetBounds(0, 0, tabRightWidth, NewHeight)
+			If Not RightPanelClosed Then tabRightWidth = NewWidth: tabRight.SetBounds(0, 0, tabRightWidth, NewHeight)
 		#else
 			If tabRight.SelectedTabIndex <> -1 Then tabRightWidth = tabRight.Width: If GetRightClosedStyle Then pnlRightPin.Left = tabRightWidth - pnlRightPin.Width - PinClosedRightGap(tabRight)
 		#endif
@@ -19195,6 +19259,9 @@ Sub SetBottomClosedStyle(Value As Boolean, WithClose As Boolean = True)
 			If WithClose Then CloseBottom
 			'pnlBottom.RequestAlign
 		Else
+			#ifdef __USE_GTK__
+				BottomPanelClosed = False
+			#endif
 			ptabBottom->TabPosition = tpTop
 			ptabBottom->Height = tabBottomHeight
 			pnlBottom.Height = tabBottomHeight
@@ -19218,7 +19285,7 @@ End Sub
 
 Sub tabBottom_SelChange(ByRef Designer As My.Sys.Object, ByRef Sender As Control, newIndex As Integer)
 	#ifdef __USE_GTK__
-		If ptabBottom->TabPosition = tpBottom And pnlBottom.Height = 25 Then
+		If ptabBottom->TabPosition = tpBottom And BottomPanelClosed Then
 	#else
 		If ptabBottom->TabPosition = tpBottom And ptabBottom->SelectedTabIndex <> -1 Then
 	#endif
@@ -19277,7 +19344,7 @@ End Sub
 
 Sub tabBottom_Click(ByRef Designer As My.Sys.Object, ByRef Sender As Control) '<...>
 	#ifdef __USE_GTK__
-		If ptabBottom->TabPosition = tpBottom And pnlBottom.Height = 25 Then
+		If ptabBottom->TabPosition = tpBottom And BottomPanelClosed Then
 	#else
 		If ptabBottom->TabPosition = tpBottom And ptabBottom->SelectedTabIndex <> -1 Then
 	#endif
@@ -19356,7 +19423,7 @@ Sub pnlBottom_Resize(ByRef Designer As My.Sys.Object, ByRef Sender As Control, N
 		tabBottomHeight = NewHeight
 	Else
 		#ifdef __USE_GTK__
-			If pnlBottom.Height <> 25 Then tabBottomHeight = NewHeight: ptabBottom->SetBounds 0, 0, NewWidth, tabBottomHeight
+			If Not BottomPanelClosed Then tabBottomHeight = NewHeight: ptabBottom->SetBounds 0, 0, NewWidth, tabBottomHeight
 		#else
 			If ptabBottom->SelectedTabIndex <> -1 Then tabBottomHeight = ptabBottom->Height
 		#endif
@@ -20282,6 +20349,10 @@ Sub frmMain_Show(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
 		tabPinTop = tabItemHeight
 		If Not GetLeftClosedStyle Then pnlLeftPin.Top = tabPinTop
 		If Not GetRightClosedStyle Then pnlRightPin.Top = tabPinTop
+		'The panels were closed in OnCreate, before the tabs were shown: the size of their strip is known now
+		If LeftPanelClosed Then CloseLeft
+		If RightPanelClosed Then CloseRight
+		If BottomPanelClosed Then CloseBottom
 		pnlBottomPin.Width = tabItemHeight
 		#ifndef __USE_GTK2__
 			' The buttons of GTK3 and GTK4 (with the padding of the toolbar) are wider than the tab height:
