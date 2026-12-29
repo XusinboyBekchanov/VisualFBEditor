@@ -802,7 +802,7 @@ Private Function frmFind.FindAll(ByRef lvSearchResult As ListView Ptr, tTab As T
 			If ee > 0 AndAlso *ee->FileName <> "" Then
 				lvSearchResult->ListItems.Clear
 				gSearchItemIndex = 0
-				ThreadCreate_(@FindSubProj, tn)
+				ThreadCounter(ThreadCreate_(@FindSubProj, tn))
 				WLet(gSearchSave, *Search)
 			End If
 		End If
@@ -961,7 +961,7 @@ Private Sub frmFind.btnReplaceAll_Click(ByRef Sender As Control)
 				Case mrYes:
 				Case mrNo: Return
 				End Select
-				ThreadCreate_(@ReplaceSubProj,Tn)
+				ThreadCounter(ThreadCreate_(@ReplaceSubProj, Tn))
 			End If
 		End If
 	Else

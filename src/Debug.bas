@@ -1722,7 +1722,7 @@ Private Sub attach_ok()
 	If dbgprocid<>0 Then
 		reinit()
 		SetTimer(hmain,GTIMER001,100,Cast(Any Ptr,@debug_event))
-		ThreadCreate(@attach_debuggee, , DBG_THREAD_STACK)
+		ThreadDetach ThreadCreate(@attach_debuggee, , DBG_THREAD_STACK)
 	End If
 	'freegadget(GATTCHEDIT)
 	'freegadget(GATTCHTXT)
@@ -1754,7 +1754,11 @@ Private Sub external_launch()
 	'exe_sav(exename,cmdline)
 	SetTimer(hmain,GTIMER001,100,Cast(Any Ptr,@debug_event))
 	
-	If ThreadCreate(@start_pgm, , DBG_THREAD_STACK)=0 Then
+	'Detached: nobody waits for the thread, its stack is released at its end
+	Dim As Any Ptr DbgThread = ThreadCreate(@start_pgm, , DBG_THREAD_STACK)
+	If DbgThread Then
+		ThreadDetach DbgThread
+	Else
 		KillTimer(hmain, GTIMER001)
 		ThreadsEnter
 		MsgBox("Debuggee not running", "ERROR unable to start the thread managing the debuggee")
@@ -1789,7 +1793,11 @@ Private Sub restart_exe(ByVal idx As Integer)
 	
 	SetTimer(hmain,GTIMER001,100,Cast(Any Ptr,@debug_event))
 	
-	If ThreadCreate(@start_pgm, , DBG_THREAD_STACK)=0 Then
+	'Detached: nobody waits for the thread, its stack is released at its end
+	Dim As Any Ptr DbgThread = ThreadCreate(@start_pgm, , DBG_THREAD_STACK)
+	If DbgThread Then
+		ThreadDetach DbgThread
+	Else
 		KillTimer(hmain, GTIMER001)
 		ThreadsEnter
 		MsgBox("Debuggee not running", "ERROR unable to start the thread managing the debuggee")
@@ -18208,7 +18216,10 @@ Sub RunWithDebug(Debugger As String = "", ByRef ProjectFileName As WString, ByRe
 				tpLocals->SelectTab
 				ThreadsLeave()
 				
-				If ThreadCreate(@dbg_thread, Cast(Any Ptr, IIf(AttachPid <> 0, 1, 0)), DBG_THREAD_STACK) = 0 Then
+				Dim As Any Ptr DbgThread = ThreadCreate(@dbg_thread, Cast(Any Ptr, IIf(AttachPid <> 0, 1, 0)), DBG_THREAD_STACK)
+				If DbgThread Then
+					ThreadDetach DbgThread
+				Else
 					KillTimer(0, GTIMER001)
 					ThreadsEnter: MsgBox("Debuggee not running", "ERROR unable to start the thread managing the debuggee"): ThreadsLeave
 				EndIf
@@ -18271,7 +18282,10 @@ Sub RunWithDebug(Debugger As String = "", ByRef ProjectFileName As WString, ByRe
 				tpLocals->SelectTab
 				
 				'Attach to Process (AttachPid): attach_pgm, otherwise the program is started
-				If ThreadCreate(IIf(AttachPid <> 0, Cast(Any Ptr, @attach_pgm), Cast(Any Ptr, @start_pgm)), , DBG_THREAD_STACK) = 0 Then
+				Dim As Any Ptr DbgThread = ThreadCreate(IIf(AttachPid <> 0, Cast(Any Ptr, @attach_pgm), Cast(Any Ptr, @start_pgm)), , DBG_THREAD_STACK)
+				If DbgThread Then
+					ThreadDetach DbgThread
+				Else
 					KillTimer(0, GTIMER001)
 					MsgBox(ML("Debuggee not running"), ML("ERROR unable to start the thread managing the debuggee"))
 				EndIf

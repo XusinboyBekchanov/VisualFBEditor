@@ -3556,7 +3556,12 @@ End Function
 
 Dim Shared As PointerList Threads
 Sub ThreadCounter(Id As Any Ptr)
-	Threads.Add Id
+	#ifdef __USE_WINAPI__
+		Threads.Add Id 'OnProgramQuit waits for them
+	#else
+		'Nobody waits for the thread: without this its stack (LoadThreadStack: 16 MB of the address space) stays reserved after its end
+		If Id Then ThreadDetach Id
+	#endif
 End Sub
 
 Function AddProject(ByRef FileName As WString = "", pFilesList As WStringList Ptr = 0, tn1 As TreeNode Ptr = 0, bNew As Boolean = False) As TreeNode Ptr
@@ -5222,6 +5227,7 @@ Function CloseProject(tn As TreeNode Ptr, WithoutMessage As Boolean = False) As 
 			End If
 		Next i
 	Next jj
+	'Tag is set to 0: GTK selects the next node when the selected one is removed, and tvExplorer_SelChange reads the Tag of it
 	For j As Integer = tn->Nodes.Count - 1 To 0 Step -1
 		If tn->Nodes.Item(j)->Nodes.Count = 0 Then
 			'For jj As Integer = 0 To TabPanels.Count - 1
@@ -5234,7 +5240,7 @@ Function CloseProject(tn As TreeNode Ptr, WithoutMessage As Boolean = False) As 
 			'		End If
 			'	Next i
 			'Next jj
-			If tn->Nodes.Item(j)->Tag <> 0 Then _Delete(Cast(ExplorerElement Ptr, tn->Nodes.Item(j)->Tag))
+			If tn->Nodes.Item(j)->Tag <> 0 Then _Delete(Cast(ExplorerElement Ptr, tn->Nodes.Item(j)->Tag)): tn->Nodes.Item(j)->Tag = 0
 		Else
 			For k As Integer = tn->Nodes.Item(j)->Nodes.Count - 1 To 0 Step - 1 '
 				'For jj As Integer = 0 To TabPanels.Count - 1
@@ -5247,7 +5253,7 @@ Function CloseProject(tn As TreeNode Ptr, WithoutMessage As Boolean = False) As 
 				'		End If
 				'	Next i
 				'Next jj
-				If tn->Nodes.Item(j)->Nodes.Item(k)->Tag <> 0 Then _Delete(Cast(ExplorerElement Ptr, tn->Nodes.Item(j)->Nodes.Item(k)->Tag))
+				If tn->Nodes.Item(j)->Nodes.Item(k)->Tag <> 0 Then _Delete(Cast(ExplorerElement Ptr, tn->Nodes.Item(j)->Nodes.Item(k)->Tag)): tn->Nodes.Item(j)->Nodes.Item(k)->Tag = 0
 			Next k
 		End If
 	Next
@@ -5259,7 +5265,7 @@ Function CloseProject(tn As TreeNode Ptr, WithoutMessage As Boolean = False) As 
 	'		End Select
 	'	End If
 	If tn = MainNode Then SetMainNode 0
-	If tn->Tag <> 0 Then _Delete(Cast(ProjectElement Ptr, tn->Tag))
+	If tn->Tag <> 0 Then _Delete(Cast(ProjectElement Ptr, tn->Tag)): tn->Tag = 0
 	'miSaveProject->Enabled = False
 	'miSaveProjectAs->Enabled = False
 	'miCloseProject->Enabled = False
@@ -20736,35 +20742,34 @@ Sub OnProgramStart() Constructor
 	'	pfSplash->Show
 End Sub
 
+#ifdef __USE_WINAPI__
+	'Waits until the end of the thread, but not after WaitEnd (Timer). ThreadCreate returns a pointer to FBTHREAD
+	'of the runtime library, not a handle: the handle of Windows is its first field
+	Sub WaitThreadEnd(Thread As Any Ptr, WaitEnd As Double)
+		If Thread = 0 Then Exit Sub
+		Dim As HANDLE hThread = *Cast(HANDLE Ptr, Thread)
+		Do
+			Dim As Double Remaining = WaitEnd - Timer
+			'The messages are handled: the thread can send them to the controls and wait for the answer
+			If MsgWaitForMultipleObjects(1, @hThread, False, IIf(Remaining > 0, CInt(Remaining * 1000), 0), QS_ALLINPUT) <> WAIT_OBJECT_0 + 1 Then Exit Do
+			pApp->DoEvents
+		Loop While Timer < WaitEnd
+	End Sub
+#endif
+
 Sub OnProgramQuit() Destructor
 	If bQuitting Then Exit Sub
 	#ifdef __USE_WINAPI__
 		'等待仍在运行的后台工作线程结束后再继续退出：
 		'进程退出时 LdrShutdownProcess 会逐一卸载 DLL（如 ntmarta），若仍有线程（文件加载、
 		'智能提示加载、AI 请求等）在使用这些 DLL，DLL 卸载会与线程竞争导致退出时崩溃
+		'All together at most 3 seconds: a thread can wait for a program that is still running (RunProgram, RunCmd)
+		Dim As Double WaitEnd = Timer + 3
 		For i As Integer = 0 To Threads.Count - 1
-			Dim As Any Ptr tid = Threads.Item(i)
-			If tid <> 0 Then
-				Dim As Integer t = 0
-				Do
-					Dim As UInteger w = MsgWaitForMultipleObjects(1, @tid, 0, 100, &H00FF) 'QS_ALLINPUT
-					If w = 0 Then Exit Do '线程句柄已触发，线程已结束
-					If w = 1 Then pApp->DoEvents '泵消息，避免工作线程向 UI 线程发送消息时互相等待
-					t += 1
-				Loop While t < 100 '每线程最多约 10 秒，防止个别线程卡住导致无法退出
-			End If
+			WaitThreadEnd Threads.Item(i), WaitEnd
 		Next
-		If AIThread <> 0 Then
-			Dim As Any Ptr aitid = AIThread
-			AIThread = 0
-			Dim As Integer t = 0
-			Do
-				Dim As UInteger w = MsgWaitForMultipleObjects(1, @aitid, 0, 100, &H00FF)
-				If w = 0 Then Exit Do
-				If w = 1 Then pApp->DoEvents
-				t += 1
-			Loop While t < 100
-		End If
+		WaitThreadEnd AIThread, WaitEnd
+		AIThread = 0
 	#endif
 	WDeAllocate(ProjectsPath)
 	WDeAllocate(LastOpenPath)

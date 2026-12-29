@@ -1313,7 +1313,7 @@ Function TabWindow.CloseTab(WithoutMessage As Boolean = False) As Boolean
 	ptabCode->DeleteTab(This.Index)
 	If tn <> 0 AndAlso tn->ImageKey <> "Project" Then ', Will remove all project from tree
 		If ptvExplorer->Nodes.IndexOf(tn) <> -1 Then
-			If tn->Tag <> 0 Then _Delete(Cast(ExplorerElement Ptr, tn->Tag))
+			If tn->Tag <> 0 Then _Delete(Cast(ExplorerElement Ptr, tn->Tag)): tn->Tag = 0
 			ptvExplorer->Nodes.Remove ptvExplorer->Nodes.IndexOf(tn)
 			If MainNode = tn Then
 				MainNode = 0
@@ -15529,8 +15529,8 @@ Sub RunPr(Debugger As String = "", ByRef ProjectFileName As WString, ByRef Proje
 						For n As Integer = 0 To UBound(res1)
 							ShowMessages(*res1(n), False)
 							If StartsWith(*res1(n), "- waiting for device -") Then
-								ThreadCreate_(@RunEmulator, SDKDir.vptr)
-								ThreadCreate_(@RunLogCat, SDKDir.vptr)
+								ThreadDetach ThreadCreate_(@RunEmulator, SDKDir.vptr)
+								ThreadDetach ThreadCreate_(@RunLogCat, SDKDir.vptr)
 							End If
 							_Deallocate(res1(n))
 						Next n
