@@ -6818,13 +6818,15 @@ Sub HistoryCodeClean()
 	While Len(Trim(f)) > 0
 		If FormClosing OrElse bStop Then Exit Sub
 		f1 = Mid(f, Len(f) - 16)
-		If Len(f1) > 16 Then
-			d2 = DateValue(Mid(f1, 1, 4) & "/" & Mid(f1, 5, 2) & "/" & Mid(f1, 7, 2))
+		If Len(f1) > 16 AndAlso Mid(f1, 9, 1) = "_" AndAlso ValInt(Mid(f1, 1, 4)) > 2000 Then
+			'Not DateValue: it reads the date with the format of the system, "2026/12/31" gave 0 with dd.mm.yyyy and all
+			'files were deleted
+			d2 = DateSerial(ValInt(Mid(f1, 1, 4)), ValInt(Mid(f1, 5, 2)), ValInt(Mid(f1, 7, 2)))
 			If DateDiff( "d", d2, Now()) > HistoryCodeDays Then Kill Path & Slash & f
 		End If
 		f = Dir()
 	Wend
-	HistoryCodeCleanDay = DateValue(Format(Now, "yyyy/mm/dd"))
+	HistoryCodeCleanDay = Int(Now)
 End Sub
 
 Private Sub frmOptions.cmdFindCompilers_Click_(ByRef Designer As My.Sys.Object, ByRef Sender As Control)

@@ -5052,32 +5052,6 @@ Sub SetMainNode(tn As TreeNode Ptr)
 	End If
 End Sub
 
-Sub ReloadHistoryCode()
-	Dim tb As TabWindow Ptr = Cast(TabWindow Ptr, ptabCode->SelectedTab)
-	If tb = 0 Then Exit Sub
-	If tb->txtCode.Modified Then
-		tb->Save
-	End If
-	Dim As WString * MAX_PATH Path = GetOSPath(GetSpecialPath("USERDOCUMENTS") + APP_TITLE + " Projects/Backups/")
-	?Path
-	If Not FolderExists(Path) Then
-		MkDir Path
-	End If
-	Dim As OpenFileDialog OpenD
-	OpenD.InitialDir = Path
-	OpenD.Filter = ML("Backup Files") & " (*.bak)|" & GetFileName(tb->FileName) & "*.bak|" & ML("All Files") & "|*.*|"
-	If OpenD.Execute AndAlso Trim(OpenD.FileName) <> "" Then
-		tb->txtCode.Changing "Reload"
-		tb->txtCode.LoadFromFile(OpenD.FileName, tb->FileEncoding, tb->NewLineType)
-		tb->txtCode.Changed "Reload"
-		#ifdef __USE_WINAPI__
-			tb->DateFileTime = GetFileLastWriteTime(tb->FileName)
-		#endif
-		tb->txtCode.Modified = True
-	End If
-	
-End Sub
-
 Sub SetAsMain(IsTab As Boolean)
 	Dim As TreeNode Ptr tn, ptn
 	If IsTab AndAlso ptabCode->SelectedTab <> 0 Then
@@ -10019,8 +9993,8 @@ Sub LoadSettings
 	HistoryLimit = iniSettings.ReadInteger("Options", "HistoryLimit", 20)
 	IntellisenseLimit = iniSettings.ReadInteger("Options", "IntellisenseLimit", 100)
 	HistoryCodeDays = iniSettings.ReadInteger("Options", "HistoryCodeDays", 100)
-	HistoryCodeCleanDay = iniSettings.ReadInteger("Options", "HistoryCodeCleanDay", DateValue(Format(Now, "yyyy/mm/dd")))
-	If HistoryCodeCleanDay <> DateValue(Format(Now, "yyyy/mm/dd")) Then HistoryCodeClean()
+	HistoryCodeCleanDay = iniSettings.ReadInteger("Options", "HistoryCodeCleanDay", Int(Now))
+	If HistoryCodeCleanDay <> Int(Now) Then HistoryCodeClean()
 	SyntaxHighlightingIdentifiers = iniSettings.ReadBool("Options", "SyntaxHighlightingIdentifiers", True)
 	ChangeIdentifiersCase = iniSettings.ReadBool("Options", "ChangeIdentifiersCase", True)
 	ChangeKeyWordsCase = iniSettings.ReadBool("Options", "ChangeKeyWordsCase", True)

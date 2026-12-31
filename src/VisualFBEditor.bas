@@ -142,6 +142,7 @@ Declare Sub DebugPrint_(ByRef MSG As WString)
 #include once "frmRenameSymbol.bi"
 #include once "frmSymbols.bi"
 #include once "frmMoveProcedures.bi"
+#include once "frmHistory.bi"
 #include once "frmProjectProperties.bi"
 #include once "frmImageManager.bi"
 #include once "frmParameters.bi"
