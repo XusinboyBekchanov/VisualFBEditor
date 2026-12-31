@@ -1,7 +1,8 @@
 name: nightly
 
 # The newest sources as ready packages with the compiler in the pre-release "nightly" (the links of README.md):
-#   VisualFBEditor-nightly-setup.exe, VisualFBEditor-nightly-windows.7z, VisualFBEditor-nightly-linux-x86_64-gtk3.tar.xz
+#   VisualFBEditor-nightly-setup.exe, VisualFBEditor-nightly-windows.7z, VisualFBEditor-nightly-linux-x86_64-gtk3.tar.xz,
+#   VisualFBEditor-nightly-GTK2-x86_64.AppImage, ...-GTK3-..., ...-GTK4-...
 # Once a day, only if VisualFBEditor, MyFbFramework or fbc has new commits; "Run workflow" always builds.
 on:
   schedule:
@@ -128,7 +129,8 @@ jobs:
         run: |
           VERSION=$(sed -nE 's/^#define VER_FILEVERSION +([0-9,]+).*/\1/p' src/VisualFBEditor.rc | tr , .)
           mkdir out
-          7z a -mx=7 out/VisualFBEditor-nightly-windows.7z VisualFBEditor > /dev/null &
+          # BCJ: the newest 7-Zip would use a filter for ARM64 files that older versions cannot unpack
+          7z a -mx=7 -mf=BCJ out/VisualFBEditor-nightly-windows.7z VisualFBEditor > /dev/null &
           MSYS_NO_PATHCONV=1 innosetup/ISCC.exe /Q "/DStage=$(cygpath -w "$PWD/VisualFBEditor")" "/DAppVersion=$VERSION" \
             "/DAppVerName=Visual FB Editor $VERSION nightly ${GITHUB_SHA:0:7}" "/O$(cygpath -w "$PWD/out")" \
             /FVisualFBEditor-nightly-setup "$(cygpath -w "$PWD/Installer/VisualFBEditor.iss")"
@@ -151,24 +153,25 @@ jobs:
           path: out/*
           retention-days: 3
 
-  linux:
+  fbc-linux:
     needs: check
     if: needs.check.outputs.build == 'true'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install the packages for fbc and GTK3
-        run: |
-          sudo apt-get -qq update
-          sudo apt-get -y -qq --no-install-recommends install gcc make libgtk-3-dev libncurses-dev libffi-dev \
-            libgl1-mesa-dev libgpm-dev libx11-dev libxext-dev libxpm-dev libxrender-dev libxrandr-dev
-
       - uses: actions/cache@v6
         id: cache
         with:
           path: fbc
           key: fbc-linux-${{ needs.check.outputs.fbc }}
+
+      - name: Install the packages for fbc
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -y -qq --no-install-recommends install gcc make libncurses-dev libffi-dev \
+            libgl1-mesa-dev libgpm-dev libx11-dev libxext-dev libxpm-dev libxrender-dev libxrandr-dev
 
       - name: Build fbc
         if: steps.cache.outputs.cache-hit != 'true'
@@ -189,6 +192,44 @@ jobs:
           cp -r inc ../fbc/include/freebasic
           cp -r lib/freebasic/linux-x86_64 ../fbc/lib/freebasic/
 
+      - run: tar -cf fbc-linux.tar -C fbc .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fbc-linux
+          path: fbc-linux.tar
+          retention-days: 1
+
+  linux:
+    needs: [check, fbc-linux]
+    strategy:
+      matrix:
+        include:
+          - { gtk: 2, os: ubuntu-22.04, dev: libgtk2.0-dev }
+          - { gtk: 3, os: ubuntu-22.04, dev: libgtk-3-dev }
+          - { gtk: 4, os: ubuntu-24.04, dev: libgtk-4-dev }
+    runs-on: ${{ matrix.os }}
+    env:
+      GTK: ${{ matrix.gtk }}
+      RUNTIME: "20251108"
+      RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: fbc-linux
+
+      - name: GTK and the runtime of AppImage
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -y -qq --no-install-recommends install gcc ${{ matrix.dev }} libncurses-dev libffi-dev \
+            libgl1-mesa-dev libgpm-dev libx11-dev libxext-dev libxpm-dev libxrender-dev libxrandr-dev squashfs-tools xvfb xdotool
+          curl -fsSL --retry 5 -o runtime "https://github.com/AppImage/type2-runtime/releases/download/$RUNTIME/runtime-x86_64"
+          echo "$RUNTIME_SHA256  runtime" | sha256sum -c
+          mkdir fbc
+          tar -xf fbc-linux.tar -C fbc
+
       - name: Package
         run: |
           git init -q Controls/MyFbFramework
@@ -196,11 +237,26 @@ jobs:
           git -C Controls/MyFbFramework checkout -q FETCH_HEAD
           bash Installer/package.sh linux VisualFBEditor fbc
           mkdir out
-          tar -cJf out/VisualFBEditor-nightly-linux-x86_64-gtk3.tar.xz VisualFBEditor
+          bash Installer/appimage.sh VisualFBEditor $GTK runtime out/VisualFBEditor-nightly-GTK$GTK-x86_64.AppImage
+          if [ $GTK = 3 ]; then tar -cJf out/VisualFBEditor-nightly-linux-x86_64-gtk3.tar.xz VisualFBEditor; fi
+
+      - name: Start the AppImage
+        run: |
+          cat > start.sh <<'EOF'
+          out/VisualFBEditor-nightly-GTK$GTK-x86_64.AppImage > ide.log 2>&1 &
+          for i in $(seq 60); do
+            sleep 1
+            if xdotool search --onlyvisible --name 'Visual FB Editor \(64-bit\)' > /dev/null 2>&1; then echo "Started in $i s"; exit 0; fi
+          done
+          cat ide.log
+          echo "The window of the IDE did not appear"
+          exit 1
+          EOF
+          APPIMAGE_EXTRACT_AND_RUN=1 GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -s "-screen 0 1400x900x24" bash start.sh
 
       - uses: actions/upload-artifact@v7
         with:
-          name: package-linux
+          name: package-linux-gtk${{ matrix.gtk }}
           path: out/*
           retention-days: 3
 
@@ -224,6 +280,7 @@ jobs:
           - \`VisualFBEditor-nightly-setup.exe\`: installer for Windows (32-bit and 64-bit), no administrator rights needed
           - \`VisualFBEditor-nightly-windows.7z\`: the same without an installer: unpack and run
           - \`VisualFBEditor-nightly-linux-x86_64-gtk3.tar.xz\`: Linux 64-bit, GTK3 (gcc and the development files of GTK3 are needed to compile programs)
+          - \`VisualFBEditor-nightly-GTK2-x86_64.AppImage\`, \`GTK3\`, \`GTK4\`: Linux 64-bit, one file: make it executable and run (GTK4: Ubuntu 24.04 or newer)
 
           The FreeBASIC compiler is included in all of them, GDB in the packages for Windows.
 

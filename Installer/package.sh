@@ -6,6 +6,7 @@
 #
 # <fbc>: windows - fbc32.exe, fbc64.exe, bin, inc, lib (build-fbc-windows.sh);
 #        linux   - bin/fbc, include/freebasic, lib/freebasic/linux-x86_64
+# The variable GTK (Linux): 2, 3 (default) or 4
 set -e
 export LC_ALL=C.UTF-8
 SYSTEM=$1
@@ -35,6 +36,7 @@ compile() {
 	"$@"
 }
 ide() { (cd "$DEST/src" && compile "$@" -i ../Controls/MyFbFramework -i ../Controls/MariaDBBox -i ../Controls/SQLite3); }
+control() { (cd "$DEST/Controls/$1" && compile "$F" -gen gas64 -b Main.bas -i ../MyFbFramework $DEFINES); }
 mff() { (cd "$DEST/Controls/MyFbFramework/mff" && compile "$@"); }
 
 # The IDE and the library at the same time (32-bit and 64-bit of one source share the names of the temporary files)
@@ -48,11 +50,15 @@ if [ "$SYSTEM" = windows ]; then
 	RESULTS="VisualFBEditor32.exe VisualFBEditor64.exe Controls/MyFbFramework/mff32.dll Controls/MyFbFramework/mff64.dll"
 else
 	F="$DEST/Compilers/fbc/bin/fbc"
-	ide "$F" -gen gas64 -b VisualFBEditor.bas -d __USE_GTK3__ &
+	GTK=${GTK:-3}
+	DEFINES="-d __USE_GTK${GTK}__"
+	if [ "$GTK" = 4 ]; then DEFINES="-d __USE_GTK__ $DEFINES"; fi
+	ide "$F" -gen gas64 -b VisualFBEditor.bas $DEFINES &
 	P1=$!
-	mff "$F" -gen gas64 -b mff.bi -dll -d __USE_GTK3__ &
+	# The library, then the libraries of the controls that are not in it
+	{ mff "$F" -gen gas64 -b mff.bi -dll $DEFINES && control SQLite3 && control MariaDBBox; } &
 	P2=$!
-	RESULTS="VisualFBEditor64_gtk3 Controls/MyFbFramework/libmff64_gtk3.so"
+	RESULTS="VisualFBEditor64_gtk$GTK Controls/MyFbFramework/libmff64_gtk$GTK.so Controls/SQLite3/SQLite3Component_x64_gtk$GTK.so Controls/MariaDBBox/MariaDBBox_x64_gtk$GTK.so"
 fi
 wait $P1
 wait $P2
@@ -77,12 +83,15 @@ if [ "$SYSTEM" = windows ]; then
 			s/^Path_2=[^\r]*/Path_2=.\\Compilers\\fbc\\fbc32.exe/
 			s/^Version_3=[^\r]*/Version_3=FreeBASIC x64/
 			s/^Path_3=[^\r]*/Path_3=.\\Compilers\\fbc\\fbc64.exe/'
+		# The debuggers and the last files of the computer of the author
+		sed -b -i -E -e '/\[Debuggers\]/,/\[Terminals\]/{/^(Version|Path|Command)_[456]=/d}' -e '/^Recent(Files|Session)=[A-Za-z]:/d' "$f"
+		if sed '/\[Terminals\]/,$d' "$f" | grep -E '^Path_[0-9]+=[A-Za-z]:'; then echo "$f: a path of another computer"; exit 1; fi
 	done
 	if [ -n "$GDB" ]; then
 		mkdir -p "$DEST/Debuggers"
 		cp -a "$GDB/." "$DEST/Debuggers/"
 	fi
 else
-	set_compilers "$DEST/Settings/VisualFBEditorX64_gtk3.ini" fbc fbc 's#^Path_0=[^\r]*#Path_0=./Compilers/fbc/bin/fbc#'
+	set_compilers "$DEST/Settings/VisualFBEditorX64_gtk$GTK.ini" fbc fbc 's#^Path_0=[^\r]*#Path_0=./Compilers/fbc/bin/fbc#'
 fi
 echo "Ready: $DEST"

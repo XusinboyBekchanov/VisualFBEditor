@@ -12,7 +12,7 @@ MyFbFramework框架地址： <a href="https://github.com/XusinboyBekchanov/MyFbF
 | | Windows | Linux |
 |---|---|---|
 | **稳定版** | [最新版本](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/latest) | [最新版本](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/latest) (AppImage) |
-| **每日构建版**（由最新源代码自动编译，未经人工测试） | [安装程序](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-setup.exe)、[7z](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-windows.7z) | [tar.xz（64位，GTK3）](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-linux-x86_64-gtk3.tar.xz) |
+| **每日构建版**（由最新源代码自动编译，未经人工测试） | [安装程序](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-setup.exe)、[7z](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-windows.7z) | [tar.xz（64位，GTK3）](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-linux-x86_64-gtk3.tar.xz), AppImage: [GTK3](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-GTK3-x86_64.AppImage), [GTK2](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-GTK2-x86_64.AppImage), [GTK4](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-GTK4-x86_64.AppImage) |
 
 每日构建版已包含FreeBASIC编译器：安装（或解压）后即可运行，无需任何配置。设置保存在用户文件夹中，更新版本不会改变设置。
 
