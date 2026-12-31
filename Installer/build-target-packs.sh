@@ -19,6 +19,7 @@ LIBS="c m dl pthread tinfo ncurses X11 Xext Xpm Xrandr Xrender Xcursor Xi GL ffi
   graphene-1.0 harfbuzz fontconfig freetype"
 
 unpack() { # the directory of the sources $2-*, unpacked to $1
+  set -e # it is not inherited by $(...)
   local d
   d=$(ls -d "$1"/$2-[0-9]*/ 2>/dev/null | head -1)
   if [ -z "$d" ]; then
@@ -47,7 +48,9 @@ tools() {
   # Linux: static programs run in every distribution. Windows (MSYS2): they need no DLLs
   case $(uname) in
     Darwin) zlib=--with-system-zlib;; # the zlib of these sources does not compile with the new SDKs
-    *) L=-static;;
+    Linux) L=-static;;
+    # The newest gcc of MSYS2 has C23 and C++20 by default, the sources of gcc 14 do not compile with them
+    *) L=-static; export CC="gcc -std=gnu17" CXX="g++ -std=gnu++17";;
   esac
   for T in "$@"; do
     P=$W/inst/$T; more=
