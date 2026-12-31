@@ -1815,6 +1815,33 @@ End Function
 	End Function
 #endif
 
+#ifdef __USE_WINAPI__
+	'A standalone fbc takes llc (-gen llvm) and clang (-gen clang) from its folder bin only and does not look in PATH, but
+	'it reads the variables LLC and CLANG first. A tool that is not in the folder of fbc is found in PATH and given in its
+	'variable. The variables set by the user are not changed (#248)
+	Sub FindLLVMTools(ByRef FbcExe As WString, Bit32 As Boolean)
+		Static As Boolean SetByIDE(1)
+		Dim As String Names(1) = {"LLC", "CLANG"}, Tools(1) = {"llc.exe", "clang.exe"}
+		For i As Integer = 0 To 1
+			If Environ(Names(i)) <> "" AndAlso Not SetByIDE(i) Then Continue For
+			Dim As UString ToolPath
+			If Not FileExists(GetFolderName(FbcExe) & "bin\" & IIf(Bit32, "win32", "win64") & "\" & Tools(i)) Then
+				'PATH is given: without it the current folder (of the project) is searched too
+				Dim As WString Ptr PathList = _CAllocate(32768 * SizeOf(WString))
+				Dim As WString * MAX_PATH Found
+				Dim As WString * 20 ToolName = Tools(i)
+				If GetEnvironmentVariableW("PATH", PathList, 32767) > 0 Then
+					Dim As DWORD n = SearchPathW(PathList, @ToolName, NULL, MAX_PATH, @Found, NULL)
+					If n > 0 AndAlso n < MAX_PATH Then ToolPath = Found
+				End If
+				_Deallocate(PathList)
+			End If
+			If ToolPath <> "" OrElse SetByIDE(i) Then SetEnvVar Names(i) & "=" & ToolPath
+			SetByIDE(i) = ToolPath <> ""
+		Next
+	End Sub
+#endif
+
 Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 	#ifndef __FB_JS__ 'WebAssembly has no computed gotos (fb_ErrorSetHandler)
 		On Error Goto ErrorHandler
@@ -2032,6 +2059,9 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 				End If
 			End If
 		End If
+		#ifdef __USE_WINAPI__
+			FindLLVMTools *FbcExe, Bit32
+		#endif
 		Dim As Integer Idx
 		Dim As ToolType Ptr CompilerTool
 		If Parameter = "Make" Then
