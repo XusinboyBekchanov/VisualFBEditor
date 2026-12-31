@@ -3,6 +3,8 @@ name: nightly
 # The newest sources as ready packages with the compiler in the pre-release "nightly" (the links of README.md):
 #   VisualFBEditor-nightly-setup.exe, VisualFBEditor-nightly-windows.7z, VisualFBEditor-nightly-linux-x86_64-gtk3.tar.xz,
 #   VisualFBEditor-nightly-GTK2-x86_64.AppImage, ...-GTK3-..., ...-GTK4-...
+#   VisualFBEditor-nightly-macos-arm64.tar.gz, ...-macos-x86_64.tar.gz: after the others and only if GitHub gives a Mac
+#   (often there is none); without it the package of an earlier night stays
 # Once a day, only if VisualFBEditor, MyFbFramework or fbc has new commits; "Run workflow" always builds.
 on:
   schedule:
@@ -260,6 +262,77 @@ jobs:
           path: out/*
           retention-days: 3
 
+  macos-c-code:
+    needs: [check, fbc-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: fbc-linux
+
+      - name: C code of the IDE and of fbc
+        run: |
+          sudo apt-get -y -qq --no-install-recommends install libncurses-dev libffi-dev || { sudo apt-get -qq update; sudo apt-get -y -qq --no-install-recommends install libncurses-dev libffi-dev; }
+          mkdir fbc
+          tar -xf fbc-linux.tar -C fbc
+          git init -q Controls/MyFbFramework
+          git -C Controls/MyFbFramework fetch -q --depth 1 https://github.com/XusinboyBekchanov/MyFbFramework ${{ needs.check.outputs.mff }}
+          git -C Controls/MyFbFramework checkout -q FETCH_HEAD
+          git init -q fbcsrc
+          git -C fbcsrc fetch -q --depth 1 https://github.com/XusinboyBekchanov/fbc ${{ needs.check.outputs.fbc }}
+          git -C fbcsrc checkout -q FETCH_HEAD
+          bash Installer/package.sh macos VisualFBEditor fbc fbcsrc
+          tar -czf macos-files.tar.gz VisualFBEditor fbcsrc
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-files
+          path: macos-files.tar.gz
+          retention-days: 1
+
+  # The Macs of GitHub are often busy: these jobs are not needed by the release, they add their file to it
+  macos:
+    needs: [macos-c-code, release]
+    continue-on-error: true
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cpu: arm64, os: macos-15 }
+          - { cpu: x86_64, os: macos-15-intel }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: macos-files
+
+      - name: Package
+        run: |
+          tar -xzf macos-files.tar.gz
+          bash Installer/package-macos.sh VisualFBEditor fbcsrc
+
+      # The IDE opens a program, compiles it with its compiler and starts it
+      - name: Start the IDE
+        run: bash Installer/test-macos.sh VisualFBEditor/VisualFBEditor.app snapshots
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: macos-snapshots-${{ matrix.cpu }}
+          path: snapshots
+          retention-days: 3
+
+      - name: Pre-release nightly
+        run: |
+          FILE=VisualFBEditor-nightly-macos-${{ matrix.cpu }}.tar.gz
+          tar -czf $FILE -C VisualFBEditor VisualFBEditor.app
+          gh release upload nightly $FILE --clobber --repo "$GITHUB_REPOSITORY"
+
   release:
     needs: [check, windows, linux]
     runs-on: ubuntu-latest
@@ -281,6 +354,7 @@ jobs:
           - \`VisualFBEditor-nightly-windows.7z\`: the same without an installer: unpack and run
           - \`VisualFBEditor-nightly-linux-x86_64-gtk3.tar.xz\`: Linux 64-bit, GTK3 (gcc and the development files of GTK3 are needed to compile programs)
           - \`VisualFBEditor-nightly-GTK2-x86_64.AppImage\`, \`GTK3\`, \`GTK4\`: Linux 64-bit, one file: make it executable and run (GTK4: Ubuntu 24.04 or newer)
+          - \`VisualFBEditor-nightly-macos-arm64.tar.gz\` (Apple silicon), \`macos-x86_64\` (Intel): macOS 12 or newer. They need the Command Line Tools (\`xcode-select --install\`). The app is not notarized by Apple: after unpacking run \`xattr -dr com.apple.quarantine VisualFBEditor.app\` once. They are built after the others and can be older when no Mac was free
 
           The FreeBASIC compiler is included in all of them, GDB in the packages for Windows.
 

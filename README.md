@@ -7,12 +7,14 @@ VisualFBEditor is the IDE for FreeBasic with visual designer, debugger, project 
 
 #### Download
 
-| | Windows | Linux |
-|---|---|---|
-| **Stable** | [Latest release](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/latest) | [Latest release](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/latest) (AppImage) |
-| **Nightly** (built from the newest sources, not tested by hand) | [Installer](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-setup.exe), [7z](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-windows.7z) | [tar.xz (64-bit, GTK3)](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-linux-x86_64-gtk3.tar.xz), AppImage: [GTK3](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-GTK3-x86_64.AppImage), [GTK2](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-GTK2-x86_64.AppImage), [GTK4](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-GTK4-x86_64.AppImage) |
+| | Windows | Linux | macOS |
+|---|---|---|---|
+| **Stable** | [Latest release](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/latest) | [Latest release](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/latest) (AppImage) | - |
+| **Nightly** (built from the newest sources, not tested by hand) | [Installer](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-setup.exe), [7z](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-windows.7z) | [tar.xz (64-bit, GTK3)](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-linux-x86_64-gtk3.tar.xz), AppImage: [GTK3](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-GTK3-x86_64.AppImage), [GTK2](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-GTK2-x86_64.AppImage), [GTK4](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-GTK4-x86_64.AppImage) | [tar.gz (Apple silicon, Intel)](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/tag/nightly) |
 
 The nightly packages include the FreeBASIC compiler: install (or unpack) and run, nothing has to be configured. The settings are kept in the folder of the user, so a new version does not change them.
+
+macOS 12 or newer: install the Command Line Tools (`xcode-select --install`), unpack and run `xattr -dr com.apple.quarantine VisualFBEditor.app` once (the app is not notarized by Apple). The packages for macOS are made only when GitHub has a free Mac, so they can be older than the others.
 
 The scripts download the sources and compile them, the zip of the repository is not needed for them (right click, "Save link as..."):
 * Windows: [DownloadAndCompileWithQuestions.bat](https://raw.githubusercontent.com/XusinboyBekchanov/VisualFBEditor/master/DownloadAndCompileWithQuestions.bat) (asks what to download), [VFBE-DownloadAndCompileStandalone.bat](https://raw.githubusercontent.com/XusinboyBekchanov/VisualFBEditor/master/VFBE-DownloadAndCompileStandalone.bat) (downloads everything itself), [DownloadAndCompile.bat](https://raw.githubusercontent.com/XusinboyBekchanov/VisualFBEditor/master/DownloadAndCompile.bat) (with your own FreeBASIC)
