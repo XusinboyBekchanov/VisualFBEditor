@@ -993,7 +993,7 @@ Function RenameIsProjectNode(tn As TreeNode Ptr) As Boolean
 End Function
 
 'The path of a file in #include (code files, not the ones of the compiler), or ""
-Private Function RenameIncludePath(ByRef sPath As WString, ByRef FromFile As WString) As UString
+Function RenameIncludePath(ByRef sPath As WString, ByRef FromFile As WString) As UString
 	If Not RenameIsCodeFile(sPath) Then Return ""
 	Dim As UString sFile = ResolvePath(sPath, FromFile)
 	If RenameIsCompilerFile(RenameFileKey(sFile)) OrElse Not FileExists(sFile) Then Return ""

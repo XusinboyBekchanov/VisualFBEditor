@@ -30,7 +30,9 @@ Type TypeMember
 	IsFree As Boolean     'an ordinary procedure is read too (without the owner)
 	IsPrivate As Boolean
 	InExtern As Boolean
-	SpaceText As UString  'the namespace of an ordinary procedure as in the code
+	SpaceText As UString  'the namespace of the procedure as in the code
+	OwnerText As UString  'the owner of a body as in the code
+	BodyEnd As Integer = -1 'the last line of a body, -1 - the body can not be cut out as whole lines (#778)
 End Type
 
 'A line that the declarations can need: #include, a type, an enumeration, a constant
@@ -497,6 +499,8 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 	Dim As UString EnumName
 	Dim As Integer FormRegion 'the depth of the regions in '#Region "Form": the designer writes this part
 	Dim As Integer GuardLevel
+	Dim As Integer OpenList, OpenIndex 'the open body: 1 - in Procs, 2 - in Members, 0 - no or it can not be cut out
+	Dim As UString OpenCond, CondKey   'the branch of #if of its header
 	If Doc < 2 Then Places(Doc).Clear: LastPlace(Doc) = Lines->Count
 	If Doc = 0 Then TypeAliasNames.Clear: TypeAliasTypes.Clear
 	While i < Lines->Count
@@ -508,6 +512,7 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 			Wend
 			Places(Doc).Add IIf(CBool(CommentDepth > 0) OrElse CBool(FormRegion > 0) OrElse bMacro OrElse bExtern OrElse bBody OrElse CBool(iType >= 0) OrElse CBool(Conditions <> ""), WStr("?"), *Namespaces.vptr)
 		End If
+		Dim As Integer StartDepth = CommentDepth
 		Dim As UString sStatement = Trim(CodeOfLine(Lines->Item(i), CommentDepth, Comment), Any !"\t "), sRest = sStatement, w
 		If sStatement = "" Then
 			If LCase(Left(Comment, 9)) = "'#region " Then
@@ -628,6 +633,8 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 		Dim As UString sLine = Lines->Item(i)
 		Dim As UString sIndent = Left(sLine, Len(sLine) - Len(LTrim(sLine, Any !"\t ")))
 		Dim As Boolean bEndType
+		CondKey = ""
+		If CondCount > 0 Then CondKey = CondId(CondCount)
 		Select Case w
 		Case "extern"
 			'Extern "C" (not "Extern a As Integer")
@@ -688,6 +695,14 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 				If iType < 0 Then AddHeader Doc, EnumName, iNext
 			ElseIf w = "sub" OrElse w = "function" OrElse w = "property" OrElse w = "operator" OrElse w = "constructor" OrElse w = "destructor" Then
 				bBody = False
+				If CBool(OpenList > 0) AndAlso CBool(CondKey = OpenCond) AndAlso CBool(PosColon = 0) AndAlso CBool(CommentDepth = 0) Then
+					If OpenList = 1 Then
+						If LCase(Procs(OpenIndex).Kind) = w Then Procs(OpenIndex).BodyEnd = iNext - 1
+					ElseIf LCase(Members(OpenIndex).Kind) = w Then
+						Members(OpenIndex).BodyEnd = iNext - 1
+					End If
+				End If
+				OpenList = 0
 			ElseIf w = "namespace" Then
 				Dim As Integer Pos1 = InStrRev(Namespaces, ".", Len(Namespaces) - 1)
 				Namespaces = Left(Namespaces, Pos1)
@@ -748,22 +763,28 @@ Sub TypeDeclares.Scan(Lines As WStringList Ptr, Doc As Integer)
 			ElseIf iType < 0 Then
 				Dim As TypeMember Member
 				Member.IsFree = True
+				Dim As Boolean bCut = CBool(StartDepth = 0) AndAlso CBool(FormRegion = 0) AndAlso CBool(CommentDepth = 0)
 				If Not ParseTypeMember(sStatement, Member) Then
 				ElseIf Member.Owner = "" Then
 					bBody = InStr(sOthers, "end " & LCase(Member.Kind)) = 0
 					Member.Doc = Doc: Member.StartLine = i: Member.EndLine = iNext - 1
 					Member.Conditions = Conditions: Member.Owner = Namespaces: Member.SpaceText = SpaceText: Member.InExtern = bExtern
+					If CBool(bBody = False) AndAlso bCut AndAlso Right(sOthers, 4 + Len(Member.Kind)) = "end " & LCase(Member.Kind) Then Member.BodyEnd = iNext - 1
 					ReDim Preserve Procs(UBound(Procs) + 1)
 					Procs(UBound(Procs)) = Member
+					OpenList = IIf(bBody AndAlso bCut, 1, 0): OpenIndex = UBound(Procs): OpenCond = CondKey
 				Else
 					bBody = InStr(sOthers, "end " & LCase(Member.Kind)) = 0
 					Member.Doc = Doc: Member.StartLine = i: Member.EndLine = iNext - 1
+					Member.OwnerText = Member.Owner
 					Member.Owner = LCase(Member.Owner)
-					Member.Conditions = Conditions
+					Member.Conditions = Conditions: Member.SpaceText = SpaceText: Member.InExtern = bExtern
+					If CBool(bBody = False) AndAlso bCut AndAlso Right(sOthers, 4 + Len(Member.Kind)) = "end " & LCase(Member.Kind) Then Member.BodyEnd = iNext - 1
 					'The namespace of the code first, then the name as it is
 					If Namespaces <> "" Then Member.Indent = Namespaces
 					ReDim Preserve Members(UBound(Members) + 1)
 					Members(UBound(Members)) = Member
+					OpenList = IIf(bBody AndAlso bCut, 2, 0): OpenIndex = UBound(Members): OpenCond = CondKey
 				End If
 			End If
 		End Select

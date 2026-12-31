@@ -112,6 +112,7 @@ Declare Function RenameFileKey(ByRef FileName As WString) As UString
 Declare Function RenameIsProjectNode(tn As TreeNode Ptr) As Boolean
 Declare Sub RenameAddFile(ByRef FileName As WString, ByRef Files As WStringList, ByRef Keys As WStringList)
 Declare Sub RenameAddNodeFiles(tn As TreeNode Ptr, ByRef Files As WStringList, ByRef Keys As WStringList)
+Declare Function RenameIncludePath(ByRef sPath As WString, ByRef FromFile As WString) As UString
 Declare Sub RenameAddIncludes(ByRef Files As WStringList, ByRef Keys As WStringList, SkipIndex As Integer = -1)
 Declare Sub RenameReloadFiles(ByRef DiskFiles As WStringList)
 

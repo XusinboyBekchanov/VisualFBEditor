@@ -373,6 +373,7 @@ Sub ChangeMenuItemsEnabled
 	miAddVariable->Enabled = bEnabledTab
 	miAddTypeDeclares->Enabled = bEnabledTab
 	miAddProcedureDeclares->Enabled = bEnabledTab
+	miMoveProcedures->Enabled = bEnabledTab
 	mnuSplitHorizontally->Enabled = bEnabledTab
 	mnuSplitVertically->Enabled = bEnabledTab
 	miSave->Enabled = bEnabled
@@ -12584,6 +12585,7 @@ mnuCode.Add(ML("Rename Symbol") & "...", "", "RenameSymbol", @mClick)
 mnuCode.Add(ML("List of Names") & "...", "", "ListOfNames", @mClick)
 mnuCode.Add(ML("Add Declarations of Type Members") & "...", "", "AddTypeDeclares", @mClick)
 mnuCode.Add(ML("Add Declarations of Procedures") & "...", "", "AddProcedureDeclares", @mClick)
+mnuCode.Add(ML("Move Procedures") & "...", "", "MoveProcedures", @mClick)
 mnuCode.Add("-")
 mnuCode.Add(ML("Convert to Lowercase"), "", "ConvertToLowercase", @mClick)
 mnuCode.Add(ML("Convert to Uppercase"), "", "ConvertToUppercase", @mClick)
