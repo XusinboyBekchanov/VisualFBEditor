@@ -119,7 +119,7 @@ jobs:
           done
           curl -fsSL --retry 5 -o inno.exe "https://github.com/jrsoftware/issrc/releases/download/is-${INNO//./_}/innosetup-$INNO.exe"
           echo "$INNO_SHA256  inno.exe" | sha256sum -c
-          MSYS_NO_PATHCONV=1 ./inno.exe /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /PORTABLE=1 "/DIR=$(cygpath -w "$PWD/inno")"
+          MSYS_NO_PATHCONV=1 ./inno.exe /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /PORTABLE=1 "/DIR=$(cygpath -w "$PWD/innosetup")"
 
       - name: Package
         run: bash Installer/package.sh windows VisualFBEditor fbc gdb
@@ -129,7 +129,7 @@ jobs:
           VERSION=$(sed -nE 's/^#define VER_FILEVERSION +([0-9,]+).*/\1/p' src/VisualFBEditor.rc | tr , .)
           mkdir out
           7z a -mx=7 out/VisualFBEditor-nightly-windows.7z VisualFBEditor > /dev/null &
-          MSYS_NO_PATHCONV=1 inno/ISCC.exe /Q "/DStage=$(cygpath -w "$PWD/VisualFBEditor")" "/DAppVersion=$VERSION" \
+          MSYS_NO_PATHCONV=1 innosetup/ISCC.exe /Q "/DStage=$(cygpath -w "$PWD/VisualFBEditor")" "/DAppVersion=$VERSION" \
             "/DAppVerName=Visual FB Editor $VERSION nightly ${GITHUB_SHA:0:7}" "/O$(cygpath -w "$PWD/out")" \
             /FVisualFBEditor-nightly-setup "$(cygpath -w "$PWD/Installer/VisualFBEditor.iss")"
           wait $!
