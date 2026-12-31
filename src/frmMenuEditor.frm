@@ -71,7 +71,7 @@
 		With mnuInsert
 			.Name = "mnuInsert"
 			.Designer = @This
-			.Caption = "Insert"
+			.Caption = ML("Insert")
 			.OnClick = @_mnuInsert_Click
 			.Parent = @PopupMenu1
 		End With
@@ -79,7 +79,7 @@
 		With mnuDelete
 			.Name = "mnuDelete"
 			.Designer = @This
-			.Caption = "Delete"
+			.Caption = ML("Delete")
 			.OnClick = @_mnuDelete_Click
 			.Parent = @PopupMenu1
 		End With
@@ -94,7 +94,7 @@
 		With mnuMoveUp
 			.Name = "mnuMoveUp"
 			.Designer = @This
-			.Caption = "Move Up"
+			.Caption = ML("Move Up")
 			.OnClick = @mnuMoveUp_Click_
 			.Parent = @PopupMenu1
 		End With
@@ -102,7 +102,7 @@
 		With mnuMoveDown
 			.Name = "mnuMoveDown"
 			.Designer = @This
-			.Caption = "Move Down"
+			.Caption = ML("Move Down")
 			.OnClick = @mnuMoveDown_Click_
 			.Parent = @PopupMenu1
 		End With

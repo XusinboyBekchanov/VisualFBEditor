@@ -59,7 +59,7 @@
 			.Text = "Cancel"
 			.TabIndex = 2
 			.ControlIndex = 0
-			.Caption = "Cancel"
+			.Caption = ML("Cancel")
 			.Align = DockStyle.alRight
 			.SetBounds 256, 0, 80, 20
 			.Designer = @This

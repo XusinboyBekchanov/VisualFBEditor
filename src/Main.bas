@@ -3210,7 +3210,7 @@ Sub CreateKeyStore
 		Dim As Unsigned Long ExitCode
 		Dim As SaveFileDialog SaveD
 		SaveD.InitialDir = GetFullPath(*ProjectsPath)
-		SaveD.Caption = "Save key"
+		SaveD.Caption = ML("Save key")
 		SaveD.Filter = ML("Key files") & " (*.jks)|*.jks|" & ML("All Files") & "|*.*|"
 		If Not SaveD.Execute Then Exit Sub
 		WLet(CmdL, Environ("COMSPEC") & " /K cd /D """ & GetFolderName(SaveD.FileName) & """ & """ & JavaHome & "/bin/keytool"" -genkey -v -keystore " & SaveD.FileName & " -keyalg RSA -keysize 2048 -validity 10000 -alias my-alias")
@@ -3320,7 +3320,7 @@ Sub GenerateSignedBundleAPK(Parameter As String)
 			End If
 			Dim As OpenFileDialog OpenD
 			OpenD.InitialDir = GetFullPath(*ProjectsPath)
-			OpenD.Caption = "Select key"
+			OpenD.Caption = ML("Select key")
 			OpenD.Filter = ML("Key files") & " (*.jks)|*.jks|" & ML("All Files") & "|*.*|"
 			If Not OpenD.Execute Then Exit Sub
 			WLet(CmdL, Environ("COMSPEC") & " /K cd /D """ & *Project->FileName & "/app/build/outputs/apk/release"" & " & SDKDir & "/build-tools/" & buildToolsVersion & "/apksigner sign --ks " & OpenD.FileName & " --out ../../../../release/app-release.apk app-release-unsigned-aligned.apk")
@@ -11807,7 +11807,7 @@ Sub tvExplorer_SelChange(ByRef Designer As My.Sys.Object, ByRef Sender As TreeVi
 						mChangeLogEdited = False
 					End If
 					mChangelogName = GetUserChangeLogPath(StringExtract(ptn->Text, ".") & "_Change.log")
-					txtChangeLog.Text = "Waiting...... "
+					txtChangeLog.Text = ML("Waiting") & "...... "
 					If Dir(mChangelogName)<>"" AndAlso mChangelogName<> "" Then
 						txtChangeLog.LoadFromFile(mChangelogName) ' David Change
 						#ifndef __USE_GTK__
@@ -19787,7 +19787,7 @@ Sub tabBottom_SelChange(ByRef Designer As My.Sys.Object, ByRef Sender As Control
 				mChangeLogEdited = False
 			End If
 			mChangelogName = GetUserChangeLogPath(StringExtract(MainNode->Text, ".") & "_Change.log")
-			txtChangeLog.Text = "Waiting...... "
+			txtChangeLog.Text = ML("Waiting") & "...... "
 			If Dir(mChangelogName)<>"" AndAlso mChangelogName<> "" Then
 				txtChangeLog.LoadFromFile(mChangelogName) ' David Change
 				#ifndef __USE_GTK__

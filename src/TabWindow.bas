@@ -524,7 +524,7 @@ Function AddTab(ByRef FileName As WString = "", bNew As Boolean = False, TreeN A
 			If FileNameNew <> "" Then
 				pApp = @VisualFBEditorApp
 				pApp->MainForm = @frmMain
-				pstBar->Panels[1]->Caption = ML("Elapsed time") & ": Loading " & Format((Timer - timeElapse), "0.000s")
+				pstBar->Panels[1]->Caption = ML("Elapsed time") & ": " & ML("Loading") & " " & Format((Timer - timeElapse), "0.000s")
 				timeElapse = Timer
 				.txtCode.LoadFromFile(FileNameNew, tb->FileEncoding, tb->NewLineType, True)
 				pstBar->Panels[1]->Caption = pstBar->Panels[1]->Caption & " / " & Format((Timer - timeElapse), "0.000s")
@@ -605,7 +605,7 @@ Function AddTab(ByRef FileName As WString = "", bNew As Boolean = False, TreeN A
 			End If
 			ChangeFileEncoding tb->FileEncoding
 			ChangeNewLineType tb->NewLineType
-			pstBar->Panels[1]->Caption = pstBar->Panels[1]->Caption & " FormDesign: " & Format((Timer - timeElapse), "0.000s")
+			pstBar->Panels[1]->Caption = pstBar->Panels[1]->Caption & " " & ML("Form design") & ": " & Format((Timer - timeElapse), "0.000s")
 			timeElapse = Timer
 			.FormDesign '(bNoActivate)
 			StartIncludedNamesTimer

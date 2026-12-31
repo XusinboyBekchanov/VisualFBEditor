@@ -383,7 +383,7 @@ Sub mClickAIChat(ByRef Designer As My.Sys.Object, Sender As My.Sys.Object)
 		ChatDirectory = GetAIChatDirectory()
 		If ChatDirectory = "" Then Exit Sub
 		SaveD.InitialDir = ChatDirectory
-		SaveD.Caption = "Save AIChat Files"
+		SaveD.Caption = ML("Save AIChat Files")
 		SaveD.Filter = ML("AIChat Files") & " (*.md)|*.md|" & ML("All Files") & "|*.*|"
 		Dim As WString * 260 tmpName = Left(AIMessages.Item(0)->Key, 200)
 		Dim As Integer iBracketPos, iFirstNlPos, iSecondNlPos
