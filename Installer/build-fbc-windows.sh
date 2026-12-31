@@ -36,13 +36,25 @@ CC1="$MINGW_PREFIX/lib/gcc/$GCC_TARGET/$GCC_VERSION/cc1.exe"
 [ -f "$CC1" ] || CC1="$MINGW_PREFIX/libexec/gcc/$GCC_TARGET/$GCC_VERSION/cc1.exe"
 cp "$CC1" "$CC1_DIR/"
 
+# The dlls of MinGW that the programs need (objdump: ldd does not show the dlls of 32-bit programs)
 copy_dlls() {
-	local folder=$1
+	local folder=$1 file dll
 	shift
-	ldd "$@" | awk '{print $3}' | grep -i "^$MINGW_BIN/" | sort -u | while read -r dll; do cp "$dll" "$folder/"; done
+	for file in "$@"; do
+		objdump -p "$file" | sed -n 's/^[[:space:]]*DLL Name: //p' | tr -d '\r' | while read -r dll; do
+			if [ -f "$MINGW_BIN/$dll" ] && [ ! -f "$folder/$dll" ]; then
+				cp "$MINGW_BIN/$dll" "$folder/"
+				copy_dlls "$folder" "$MINGW_BIN/$dll"
+			fi
+		done
+	done
 }
 copy_dlls "bin/$FBTARGET" "bin/$FBTARGET"/{ar,as,dlltool,gprof,ld,gcc}.exe
 copy_dlls "$CC1_DIR" "$CC1"
+# They must start without MSYS2 in PATH
+for f in "bin/$FBTARGET"/{ar,as,dlltool,gprof,ld,gcc}.exe "$CC1_DIR/cc1.exe"; do
+	if ! (PATH="$(cygpath -S)"; "$f" --version < /dev/null > /dev/null); then echo "$f does not start"; exit 1; fi
+done
 
 printf 'ENABLE_STANDALONE := 1\nTARGET_ARCH := %s\n' "$ARCH" > config.mk
 JOBS=$(nproc)
