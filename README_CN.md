@@ -7,6 +7,19 @@ Visual FreeBasic Editor可以生成在Windows,Linux, Dos，Android下使用的32
 Visual FreeBasic Editor使用MyFbFramework框架，MyFbFramework框架是类C语言的Basic语系的freeBASIC编程语言编写的公用，基本控件库，目前共有83个公用类，控件。语法在本质上类似于编程语言 vb.net， 使用这些类即可快速、轻松地创建类型安全软件产品。
 MyFbFramework框架地址： <a href="https://github.com/XusinboyBekchanov/MyFbFramework">MyFbFramework</a>.
 
+#### 下载
+
+| | Windows | Linux |
+|---|---|---|
+| **稳定版** | [最新版本](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/latest) | [最新版本](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/latest) (AppImage) |
+| **每日构建版**（由最新源代码自动编译，未经人工测试） | [安装程序](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-setup.exe)、[7z](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-windows.7z) | [tar.xz（64位，GTK3）](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-linux-x86_64-gtk3.tar.xz) |
+
+每日构建版已包含FreeBASIC编译器：安装（或解压）后即可运行，无需任何配置。设置保存在用户文件夹中，更新版本不会改变设置。
+
+以下脚本会自动下载源代码并编译，无需先下载仓库的zip文件（右键单击，“链接另存为...”）：
+* Windows: [DownloadAndCompileWithQuestions.bat](https://raw.githubusercontent.com/XusinboyBekchanov/VisualFBEditor/master/DownloadAndCompileWithQuestions.bat)（询问需要下载的内容）、[VFBE-DownloadAndCompileStandalone.bat](https://raw.githubusercontent.com/XusinboyBekchanov/VisualFBEditor/master/VFBE-DownloadAndCompileStandalone.bat)（自动下载全部内容）、[DownloadAndCompile.bat](https://raw.githubusercontent.com/XusinboyBekchanov/VisualFBEditor/master/DownloadAndCompile.bat)（使用您自己的FreeBASIC）
+* Linux: [DownloadAndCompile.sh](https://raw.githubusercontent.com/XusinboyBekchanov/VisualFBEditor/master/DownloadAndCompile.sh)、[DownloadAndCompileForRaspbian.sh](https://raw.githubusercontent.com/XusinboyBekchanov/VisualFBEditor/master/DownloadAndCompileForRaspbian.sh)
+
 #### 运行要求:
 
 需要另外下载FreeBASIC编译器（至少需要1.10.0版本），FreeBASIC编译器官方地址:  <a href="http://www.freebasic.net">http://www.freebasic.net</a>.

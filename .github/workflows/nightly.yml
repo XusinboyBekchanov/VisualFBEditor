@@ -1,0 +1,241 @@
+name: nightly
+
+# The newest sources as ready packages with the compiler in the pre-release "nightly" (the links of README.md):
+#   VisualFBEditor-nightly-setup.exe, VisualFBEditor-nightly-windows.7z, VisualFBEditor-nightly-linux-x86_64-gtk3.tar.xz
+# Once a day, only if VisualFBEditor, MyFbFramework or fbc has new commits; "Run workflow" always builds.
+on:
+  schedule:
+    - cron: '30 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  FB: FreeBASIC-1.10.1
+
+jobs:
+  check:
+    if: github.repository == 'XusinboyBekchanov/VisualFBEditor' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+      mff: ${{ steps.check.outputs.mff }}
+      fbc: ${{ steps.check.outputs.fbc }}
+    steps:
+      - name: New commits
+        id: check
+        run: |
+          MFF=$(git ls-remote https://github.com/XusinboyBekchanov/MyFbFramework refs/heads/master | cut -f1)
+          FBC=$(git ls-remote https://github.com/XusinboyBekchanov/fbc refs/heads/master | cut -f1)
+          test -n "$MFF" && test -n "$FBC"
+          NOTES=$(gh release view nightly --repo "$GITHUB_REPOSITORY" --json body --jq .body || true)
+          BUILD=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && grep -q "$GITHUB_SHA" <<< "$NOTES" && grep -q "$MFF" <<< "$NOTES" && grep -q "$FBC" <<< "$NOTES"; then BUILD=false; fi
+          { echo "build=$BUILD"; echo "mff=$MFF"; echo "fbc=$FBC"; } | tee -a "$GITHUB_OUTPUT"
+
+  fbc-windows:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        include:
+          - { target: win32, msystem: MINGW32, prefix: mingw-w64-i686 }
+          - { target: win64, msystem: MINGW64, prefix: mingw-w64-x86_64 }
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/cache@v6
+        id: cache
+        with:
+          path: fbc-${{ matrix.target }}.tar
+          key: fbc-${{ matrix.target }}-${{ needs.check.outputs.fbc }}-${{ hashFiles('Installer/build-fbc-windows.sh') }}
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.msystem }}
+          update: false
+          install: >-
+            git make tar p7zip
+            ${{ matrix.prefix }}-gcc
+            ${{ matrix.prefix }}-binutils
+            ${{ matrix.prefix }}-libffi
+
+      - name: Build fbc
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          curl -fsSL --retry 5 -o fb.7z "https://downloads.sourceforge.net/project/fbc/$FB/Binaries-Windows/$FB-winlibs-gcc-9.3.0.7z"
+          7z x -y fb.7z > /dev/null
+          git init -q fbcsrc
+          git -C fbcsrc fetch -q --depth 1 https://github.com/XusinboyBekchanov/fbc ${{ needs.check.outputs.fbc }}
+          git -C fbcsrc checkout -q FETCH_HEAD
+          bash Installer/build-fbc-windows.sh ${{ matrix.target }} fbcsrc "$FB-winlibs-gcc-9.3.0" fbc
+          tar -cf fbc-${{ matrix.target }}.tar -C fbc .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fbc-${{ matrix.target }}
+          path: fbc-${{ matrix.target }}.tar
+          retention-days: 1
+
+  windows:
+    needs: [check, fbc-windows]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      GDB: gdb-11.2.90.20220320
+      INNO: 6.7.4
+      INNO_SHA256: a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: fbc-win*
+          merge-multiple: true
+
+      - name: MyFbFramework, fbc, gdb, Inno Setup
+        run: |
+          git init -q Controls/MyFbFramework
+          git -C Controls/MyFbFramework fetch -q --depth 1 https://github.com/XusinboyBekchanov/MyFbFramework ${{ needs.check.outputs.mff }}
+          git -C Controls/MyFbFramework checkout -q FETCH_HEAD
+          mkdir fbc
+          tar -xf fbc-win32.tar -C fbc
+          tar -xf fbc-win64.tar -C fbc
+          for cpu in i686 x86_64; do
+            curl -fsSL --retry 5 -o gdb.7z "https://github.com/ssbssa/gdb/releases/download/$GDB/$GDB-$cpu.7z"
+            7z x -y gdb.7z "-ogdb/$GDB-$cpu" > /dev/null
+          done
+          curl -fsSL --retry 5 -o inno.exe "https://github.com/jrsoftware/issrc/releases/download/is-${INNO//./_}/innosetup-$INNO.exe"
+          echo "$INNO_SHA256  inno.exe" | sha256sum -c
+          MSYS_NO_PATHCONV=1 ./inno.exe /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /PORTABLE=1 "/DIR=$(cygpath -w "$PWD/inno")"
+
+      - name: Package
+        run: bash Installer/package.sh windows VisualFBEditor fbc gdb
+
+      - name: 7z and installer
+        run: |
+          VERSION=$(sed -nE 's/^#define VER_FILEVERSION +([0-9,]+).*/\1/p' src/VisualFBEditor.rc | tr , .)
+          mkdir out
+          7z a -mx=7 out/VisualFBEditor-nightly-windows.7z VisualFBEditor > /dev/null &
+          MSYS_NO_PATHCONV=1 inno/ISCC.exe /Q "/DStage=$(cygpath -w "$PWD/VisualFBEditor")" "/DAppVersion=$VERSION" \
+            "/DAppVerName=Visual FB Editor $VERSION nightly ${GITHUB_SHA:0:7}" "/O$(cygpath -w "$PWD/out")" \
+            /FVisualFBEditor-nightly-setup "$(cygpath -w "$PWD/Installer/VisualFBEditor.iss")"
+          wait $!
+
+      - name: Install, compile and run a program with the installed compiler
+        run: |
+          APP="$(cygpath -u "$RUNNER_TEMP")/Visual FB Editor"
+          MSYS_NO_PATHCONV=1 out/VisualFBEditor-nightly-setup.exe /VERYSILENT /SUPPRESSMSGBOXES "/DIR=$(cygpath -w "$APP")"
+          test -s "$APP/VisualFBEditor64.exe"
+          printf '%s\n' '#include once "mff/Form.bi"' 'Using My.Sys.Forms' 'Dim As Form Form1' 'Form1.Text = "Test"' 'Print Form1.Text' > form.bas
+          for bits in 32 64; do
+            "$APP/Compilers/fbc/fbc$bits.exe" -b form.bas -x "form$bits.exe" -i "$APP/Controls/MyFbFramework"
+            "./form$bits.exe" | tr -d '\0' | grep -q Test  # UTF-16 in a pipe
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-windows
+          path: out/*
+          retention-days: 3
+
+  linux:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the packages for fbc and GTK3
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -y -qq --no-install-recommends install gcc make libgtk-3-dev libncurses-dev libffi-dev \
+            libgl1-mesa-dev libgpm-dev libx11-dev libxext-dev libxpm-dev libxrender-dev libxrandr-dev
+
+      - uses: actions/cache@v6
+        id: cache
+        with:
+          path: fbc
+          key: fbc-linux-${{ needs.check.outputs.fbc }}
+
+      - name: Build fbc
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL --retry 5 -o fb.tar.xz "https://downloads.sourceforge.net/project/fbc/$FB/Binaries-Linux/$FB-ubuntu-22.04-x86_64.tar.xz"
+          tar xf fb.tar.xz
+          git init -q fbcsrc
+          cd fbcsrc
+          git fetch -q --depth 1 https://github.com/XusinboyBekchanov/fbc ${{ needs.check.outputs.fbc }}
+          git checkout -q FETCH_HEAD
+          # Pass 1 by FreeBASIC 1.10.1, pass 2 by itself
+          make -j"$(nproc)" FBC="$PWD/../$FB-ubuntu-22.04-x86_64/bin/fbc" < /dev/null
+          mv bin/fbc bin/fbc_pass1
+          make clean-compiler
+          make -j"$(nproc)" compiler FBC='bin/fbc_pass1 -i inc' < /dev/null
+          mkdir -p ../fbc/bin ../fbc/include ../fbc/lib/freebasic
+          cp bin/fbc ../fbc/bin/
+          cp -r inc ../fbc/include/freebasic
+          cp -r lib/freebasic/linux-x86_64 ../fbc/lib/freebasic/
+
+      - name: Package
+        run: |
+          git init -q Controls/MyFbFramework
+          git -C Controls/MyFbFramework fetch -q --depth 1 https://github.com/XusinboyBekchanov/MyFbFramework ${{ needs.check.outputs.mff }}
+          git -C Controls/MyFbFramework checkout -q FETCH_HEAD
+          bash Installer/package.sh linux VisualFBEditor fbc
+          mkdir out
+          tar -cJf out/VisualFBEditor-nightly-linux-x86_64-gtk3.tar.xz VisualFBEditor
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-linux
+          path: out/*
+          retention-days: 3
+
+  release:
+    needs: [check, windows, linux]
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: out
+
+      - name: Pre-release nightly
+        run: |
+          cat > notes.md <<EOF
+          Built automatically on $(date -u +%Y-%m-%d) from the newest sources, not tested by hand. The stable version is in [Releases](https://github.com/$GITHUB_REPOSITORY/releases/latest).
+
+          - \`VisualFBEditor-nightly-setup.exe\`: installer for Windows (32-bit and 64-bit), no administrator rights needed
+          - \`VisualFBEditor-nightly-windows.7z\`: the same without an installer: unpack and run
+          - \`VisualFBEditor-nightly-linux-x86_64-gtk3.tar.xz\`: Linux 64-bit, GTK3 (gcc and the development files of GTK3 are needed to compile programs)
+
+          The FreeBASIC compiler is included in all of them, GDB in the packages for Windows.
+
+          VisualFBEditor: $GITHUB_SHA
+          MyFbFramework: XusinboyBekchanov/MyFbFramework@${{ needs.check.outputs.mff }}
+          fbc: XusinboyBekchanov/fbc@${{ needs.check.outputs.fbc }}
+          EOF
+          # The tag is moved to the commit and the files are replaced: the links stay the same
+          if gh release view nightly > /dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+            gh release upload nightly out/* --clobber
+            gh release edit nightly --prerelease --title "Nightly build" --notes-file notes.md
+          else
+            gh release create nightly out/* --prerelease --latest=false --target "$GITHUB_SHA" --title "Nightly build" --notes-file notes.md
+          fi

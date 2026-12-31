@@ -5,6 +5,19 @@ Language: <b>English</b> | <a href="README_CN.md">中文介绍</a>
 #### Introduction
 VisualFBEditor is the IDE for FreeBasic with visual designer, debugger, project support and etc. VisualFBEditor based on the library <a href="https://github.com/XusinboyBekchanov/Controls/MyFbFramework">MyFbFramework</a>.
 
+#### Download
+
+| | Windows | Linux |
+|---|---|---|
+| **Stable** | [Latest release](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/latest) | [Latest release](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/latest) (AppImage) |
+| **Nightly** (built from the newest sources, not tested by hand) | [Installer](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-setup.exe), [7z](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-windows.7z) | [tar.xz (64-bit, GTK3)](https://github.com/XusinboyBekchanov/VisualFBEditor/releases/download/nightly/VisualFBEditor-nightly-linux-x86_64-gtk3.tar.xz) |
+
+The nightly packages include the FreeBASIC compiler: install (or unpack) and run, nothing has to be configured. The settings are kept in the folder of the user, so a new version does not change them.
+
+The scripts download the sources and compile them, the zip of the repository is not needed for them (right click, "Save link as..."):
+* Windows: [DownloadAndCompileWithQuestions.bat](https://raw.githubusercontent.com/XusinboyBekchanov/VisualFBEditor/master/DownloadAndCompileWithQuestions.bat) (asks what to download), [VFBE-DownloadAndCompileStandalone.bat](https://raw.githubusercontent.com/XusinboyBekchanov/VisualFBEditor/master/VFBE-DownloadAndCompileStandalone.bat) (downloads everything itself), [DownloadAndCompile.bat](https://raw.githubusercontent.com/XusinboyBekchanov/VisualFBEditor/master/DownloadAndCompile.bat) (with your own FreeBASIC)
+* Linux: [DownloadAndCompile.sh](https://raw.githubusercontent.com/XusinboyBekchanov/VisualFBEditor/master/DownloadAndCompile.sh), [DownloadAndCompileForRaspbian.sh](https://raw.githubusercontent.com/XusinboyBekchanov/VisualFBEditor/master/DownloadAndCompileForRaspbian.sh)
+
 #### Requirements:
 
 * FreeBASIC Compiler V 1.10.0 or above: http://www.freebasic.net/
