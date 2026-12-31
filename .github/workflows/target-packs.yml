@@ -1,0 +1,239 @@
+name: target packages
+
+# The packages of the targets of the compiler for Settings/TargetPacks.ini (#689), only by "Run workflow":
+#   <target>-lib.tar.xz             the libraries of FreeBASIC and the files for the link, for every system of the IDE
+#   <target>-tools-<host>.tar.xz    as, ld
+#   <target>-gcc-<host>.tar.xz      gcc, for -gen gcc
+# As, ld and gcc for x86_64 on Windows are taken from MSYS2. The list with the addresses, the sizes and SHA-256 is the
+# artifact "list" (TargetPacks.ini), it is to be committed after the release is made.
+on:
+  workflow_dispatch:
+    inputs:
+      fbc:
+        description: Branch, tag or commit of XusinboyBekchanov/fbc
+        default: master
+      publish:
+        description: Make the release target-packs-<version of fbc>, otherwise only the artifacts
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  FB: FreeBASIC-1.10.1
+
+jobs:
+  windows-libraries:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        include:
+          - { target: win32, msystem: MINGW32, prefix: mingw-w64-i686 }
+          - { target: win64, msystem: MINGW64, prefix: mingw-w64-x86_64 }
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.msystem }}
+          update: false
+          install: >-
+            git make tar xz p7zip
+            ${{ matrix.prefix }}-gcc
+            ${{ matrix.prefix }}-binutils
+            ${{ matrix.prefix }}-libffi
+      - name: Build
+        env:
+          T: ${{ matrix.target }}
+          REF: ${{ inputs.fbc }}
+        run: |
+          set -e
+          curl -fsSL --retry 5 -o fb.7z "https://downloads.sourceforge.net/project/fbc/$FB/Binaries-Windows/$FB-winlibs-gcc-9.3.0.7z"
+          7z x -y fb.7z > /dev/null
+          git init -q fbcsrc
+          git -C fbcsrc fetch -q --depth 1 https://github.com/XusinboyBekchanov/fbc "$REF"
+          git -C fbcsrc checkout -q FETCH_HEAD
+          bash Installer/build-fbc-windows.sh $T fbcsrc "$FB-winlibs-gcc-9.3.0" fbc
+          mkdir files
+          tar -C fbc --owner=0 --group=0 -cJf files/$T-lib.tar.xz lib/$T
+          (cd fbc && tar --owner=0 --group=0 -cJf ../files/$T-gcc-windows.tar.xz bin/$T/gcc.exe bin/$T/*.dll bin/lib/gcc)
+          (cd fbc && tar --owner=0 --group=0 -cJf ../files/$T-tools-windows.tar.xz bin/$T/{as,ld,ar,dlltool}.exe bin/$T/*.dll)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pack-${{ matrix.target }}-lib
+          path: files
+
+  unix-libraries:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux-x86, linux-x86_64, linux-arm, linux-aarch64, freebsd-x86_64]
+    env:
+      T: ${{ matrix.target }}
+      REF: ${{ inputs.fbc }}
+      FREEBSD: 14.5-RELEASE
+      FREEBSD_SHA256: d16b68fe0e9e136ce67ab1084042c848bbffecd1eb295f206bd1c6785deb45a4
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compilers and headers
+        run: |
+          case $T in
+            linux-x86) more="gcc-multilib";;
+            linux-arm) more="gcc-arm-linux-gnueabihf"; arch=armhf;;
+            linux-aarch64) more="gcc-aarch64-linux-gnu"; arch=arm64;;
+            freebsd-x86_64) more="clang";;
+          esac
+          sudo apt-get update -q
+          sudo apt-get install -qy build-essential $more libncurses-dev libffi-dev libgpm-dev libx11-dev libxext-dev libxpm-dev libxrandr-dev \
+            libxrender-dev libxcursor-dev libxi-dev libgl-dev libgl1-mesa-dev libgtk2.0-dev libgtk-3-dev libgtk-4-dev > apt.log || { tail -n 30 apt.log; exit 1; }
+          # ffi.h is different for each processor, the other headers are the same
+          if [ -n "$arch" ]; then
+            sudo dpkg --add-architecture $arch
+            sudo sed -i 's/^Types: deb$/Types: deb\nArchitectures: amd64/' /etc/apt/sources.list.d/ubuntu.sources
+            echo "deb [arch=$arch signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://ports.ubuntu.com/ubuntu-ports noble main universe" | sudo tee /etc/apt/sources.list.d/ports.list
+            sudo apt-get update -q
+            apt-get download libffi-dev:$arch
+            dpkg -x libffi-dev_*.deb ffi
+            echo "TARGET_INCLUDE=$(dirname "$(find "$PWD/ffi" -name ffitarget.h)")" >> "$GITHUB_ENV"
+          fi
+      - name: fbc
+        run: |
+          curl -fsSL --retry 5 -o fb.tar.xz "https://downloads.sourceforge.net/project/fbc/$FB/Binaries-Linux/$FB-ubuntu-22.04-x86_64.tar.xz"
+          tar -xf fb.tar.xz
+          sudo "$FB-ubuntu-22.04-x86_64/install.sh" -i > /dev/null
+          git init -q fbcsrc
+          git -C fbcsrc fetch -q --depth 1 https://github.com/XusinboyBekchanov/fbc "$REF"
+          git -C fbcsrc checkout -q FETCH_HEAD
+          rm -rf fbcsrc/.git
+          cp -r fbcsrc fbcnew
+          make -C fbcnew compiler -j4 > make.log 2>&1 || { tail -n 40 make.log; exit 1; }
+      - name: Build
+        run: |
+          B=Installer/build-target-packs.sh
+          if [ $T = freebsd-x86_64 ]; then
+            curl -fsSL --retry 5 -o base.txz "https://download.freebsd.org/releases/amd64/$FREEBSD/base.txz"
+            echo "$FREEBSD_SHA256  base.txz" | sha256sum -c
+            bash $B freebsd "$PWD/fbcsrc" "$PWD/fbcnew/bin/fbc" work base.txz || { tail -n 40 work/*.log; exit 1; }
+          else
+            bash $B linux "$PWD/fbcsrc" "$PWD/fbcnew/bin/fbc" work ${T#linux-} || { tail -n 40 work/*.log; exit 1; }
+          fi
+          mkdir files
+          tar -C work/out/lib-$T --owner=0 --group=0 -cJf files/$T-lib.tar.xz lib share
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pack-${{ matrix.target }}-lib
+          path: files
+
+  tools:
+    runs-on: ${{ matrix.host.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        host:
+          - { name: windows, os: windows-latest }
+          - { name: linux-x86_64, os: ubuntu-24.04 }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm }
+          - { name: darwin-aarch64, os: macos-15 }
+          - { name: darwin-x86_64, os: macos-15-intel }
+        target: [x86_64-linux-gnu, arm-linux-gnueabihf, aarch64-linux-gnu, x86_64-w64-mingw32]
+        exclude:
+          - { host: { name: windows, os: windows-latest }, target: x86_64-linux-gnu }
+          - { host: { name: windows, os: windows-latest }, target: x86_64-w64-mingw32 }
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+      HOST: ${{ matrix.host.name }}
+      T: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: MINGW64
+          update: false
+          install: make tar xz bison flex diffutils mingw-w64-x86_64-gcc mingw-w64-x86_64-python
+      - name: Sources
+        shell: bash
+        run: &sources |
+          mkdir sources && cd sources
+          for f in binutils/binutils-2.44.tar.xz gcc/gcc-14.2.0/gcc-14.2.0.tar.xz gmp/gmp-6.3.0.tar.xz mpfr/mpfr-4.2.1.tar.xz mpc/mpc-1.3.1.tar.gz; do
+            curl -fsSL --retry 5 -O "https://ftp.gnu.org/gnu/$f"
+          done
+          cat > SHA256 <<'S'
+          ce2017e059d63e67ddb9240e9d4ec49c2893605035cd60e92ad53177f4377237  binutils-2.44.tar.xz
+          a7b39bc69cbf9e25826c5a60ab26477001f7c08d85cec04bc0e29cabed6f3cc9  gcc-14.2.0.tar.xz
+          a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898  gmp-6.3.0.tar.xz
+          277807353a6726978996945af13e52829e3abd7a9a5b7fb2793894e18f1fcbb2  mpfr-4.2.1.tar.xz
+          ab642492f5cf882b74aa0cb730cd410a81edcdbec895183ce930e706c1c759b8  mpc-1.3.1.tar.gz
+          S
+          if command -v sha256sum > /dev/null; then sha256sum -c SHA256; else shasum -a 256 -c SHA256; fi
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: bash Installer/build-target-packs.sh tools sources work $T || { tail -n 40 work/*.log; exit 1; }
+      - name: Build
+        if: runner.os != 'Windows'
+        run: bash Installer/build-target-packs.sh tools sources work $T || { tail -n 40 work/*.log; exit 1; }
+      - name: Test and pack
+        shell: bash
+        run: |
+          mkdir files
+          for d in work/out/tools-*; do
+            id=${d#work/out/tools-}
+            cp -R work/out/gcc-$id/bin $d/test-bin; cp $d/bin/$id/* $d/test-bin/$id/
+            echo 'int main(void) { return 0; }' > t.c
+            $d/test-bin/$id/gcc -S -nostdinc t.c -o t.s
+            $d/test-bin/$id/as t.s -o t.o
+            $d/test-bin/$id/ld -r t.o -o t2.o
+            rm -rf $d/test-bin
+            tar -C $d -cJf files/$id-tools-$HOST.tar.xz bin share
+            tar -C work/out/gcc-$id -cJf files/$id-gcc-$HOST.tar.xz bin share
+          done
+          ls -l files
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pack-${{ matrix.target }}-tools-${{ matrix.host.name }}
+          path: files
+
+  list:
+    needs: [windows-libraries, unix-libraries, tools]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REF: ${{ inputs.fbc }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: pack-*
+          path: files
+          merge-multiple: true
+      - name: Sources
+        if: inputs.publish
+        run: *sources
+      - name: List
+        run: |
+          curl -fsSL --retry 5 -o version.mk "https://raw.githubusercontent.com/XusinboyBekchanov/fbc/$REF/version.mk"
+          VERSION=$(sed -n 's/^FBVERSION *:= *//p' version.mk | tr -d '\r ')
+          test -n "$VERSION"
+          echo "TAG=target-packs-$VERSION" >> "$GITHUB_ENV"
+          curl -fsSLO --retry 5 https://repo.msys2.org/mingw/ucrt64/ucrt64.db
+          python3 Installer/make-target-packs.py ucrt64.db
+          python3 Installer/make-target-packs.py --server https://repo.msys2.org/mingw/mingw32/ 2025-10-31
+          python3 Installer/make-target-packs.py --release files "https://github.com/$GITHUB_REPOSITORY/releases/download/target-packs-$VERSION" "$VERSION" ucrt64.db
+          ls -l files
+      - uses: actions/upload-artifact@v7
+        with:
+          name: list
+          path: Settings/TargetPacks.ini
+      - name: Release
+        if: inputs.publish
+        run: |
+          rm sources/SHA256
+          echo "The packages which the IDE downloads for the targets of fbc (-target), see Settings/TargetPacks.ini. The sources of binutils and gcc are here too, they are built with Installer/build-target-packs.sh." > notes.md
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Packages of the targets of fbc ${TAG#target-packs-}" --notes-file notes.md --latest=false files/* sources/*
