@@ -41,6 +41,8 @@ tools() {
   SOURCES=$(cd "$1" && pwd); mkdir -p "$2/src" "$2/out"; local W T B G P L= more i zlib=
   W=$(cd "$2" && pwd); shift 2
   B=$(unpack "$W/src" binutils); G=$(unpack "$W/src" gcc)
+  # Relative paths for configure: gcc of MinGW does not open #include "/d/..." of MSYS2 (gmp)
+  local RB=../src/${B##*/} RG=../src/${G##*/}
   for i in gmp mpfr mpc; do [ -e "$G/$i" ] || ln -s "$(unpack "$W/src" $i)" "$G/$i"; done
   # Linux: static programs run in every distribution. Windows (MSYS2): they need no DLLs
   case $(uname) in
@@ -49,9 +51,11 @@ tools() {
   esac
   for T in "$@"; do
     P=$W/inst/$T; more=
-    case $T in arm-*) more="--with-arch=armv7-a --with-fpu=vfpv3-d16 --with-float=hard";; esac
+    case $T in arm-*) more="--with-arch=armv7-a --with-fpu=vfpv3-d16 --with-float=hard";;
+      # The programs of 32 bits too, no libraries of them are needed here
+      x86_64-linux-gnu) more=--enable-multilib;; esac
     mkdir -p "$W/b-$T" "$W/g-$T"
-    ( cd "$W/b-$T" && { [ -f Makefile ] || "$B/configure" --prefix="$P" --target=$T --disable-nls --disable-gdb --disable-gdbserver --disable-sim \
+    ( cd "$W/b-$T" && { [ -f Makefile ] || "$RB/configure" --prefix="$P" --target=$T --disable-nls --disable-gdb --disable-gdbserver --disable-sim \
         $zlib --disable-gprofng --disable-werror --disable-shared --enable-static --disable-plugins --without-zstd --enable-new-dtags=no MAKEINFO=true
       # -all-static is an option of libtool only, configure needs the one of the compiler
       make -j$JOBS LDFLAGS="$L" configure-host MAKEINFO=true
@@ -59,7 +63,7 @@ tools() {
       make install-gas install-ld install-binutils MAKEINFO=true; } ) > "$W/binutils-$T.log" 2>&1
     export PATH="$P/bin:$PATH"
     # Only the compiler of C: fbc gives it -S and -nostdinc, it needs no headers and no libraries
-    ( cd "$W/g-$T" && { [ -f Makefile ] || "$G/configure" --prefix="$P" --target=$T --enable-languages=c --disable-nls --disable-shared \
+    ( cd "$W/g-$T" && { [ -f Makefile ] || "$RG/configure" --prefix="$P" --target=$T --enable-languages=c --disable-nls --disable-shared \
         --disable-bootstrap --disable-libssp --disable-lto --disable-plugin --without-headers --with-newlib --without-zstd --without-isl $zlib $more MAKEINFO=true
       make -j$JOBS LDFLAGS="$L" all-gcc MAKEINFO=true; make install-gcc MAKEINFO=true; } ) > "$W/gcc-$T.log" 2>&1
     toolsout "$W" $T

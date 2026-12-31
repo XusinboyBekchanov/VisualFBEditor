@@ -104,7 +104,7 @@ jobs:
         run: |
           curl -fsSL --retry 5 -o fb.tar.xz "https://downloads.sourceforge.net/project/fbc/$FB/Binaries-Linux/$FB-ubuntu-22.04-x86_64.tar.xz"
           tar -xf fb.tar.xz
-          sudo "$FB-ubuntu-22.04-x86_64/install.sh" -i > /dev/null
+          (cd "$FB-ubuntu-22.04-x86_64" && sudo ./install.sh -i > /dev/null)
           git init -q fbcsrc
           git -C fbcsrc fetch -q --depth 1 https://github.com/XusinboyBekchanov/fbc "$REF"
           git -C fbcsrc checkout -q FETCH_HEAD
@@ -117,9 +117,9 @@ jobs:
           if [ $T = freebsd-x86_64 ]; then
             curl -fsSL --retry 5 -o base.txz "https://download.freebsd.org/releases/amd64/$FREEBSD/base.txz"
             echo "$FREEBSD_SHA256  base.txz" | sha256sum -c
-            bash $B freebsd "$PWD/fbcsrc" "$PWD/fbcnew/bin/fbc" work base.txz || { tail -n 40 work/*.log; exit 1; }
+            bash $B freebsd "$PWD/fbcsrc" "$PWD/fbcnew/bin/fbc" work base.txz || { grep -nE "error:|\*\*\*|undefined" work/*.log | tail -n 40; tail -n 40 work/*.log; exit 1; }
           else
-            bash $B linux "$PWD/fbcsrc" "$PWD/fbcnew/bin/fbc" work ${T#linux-} || { tail -n 40 work/*.log; exit 1; }
+            bash $B linux "$PWD/fbcsrc" "$PWD/fbcnew/bin/fbc" work ${T#linux-} || { grep -nE "error:|\*\*\*|undefined" work/*.log | tail -n 40; tail -n 40 work/*.log; exit 1; }
           fi
           mkdir files
           tar -C work/out/lib-$T --owner=0 --group=0 -cJf files/$T-lib.tar.xz lib share
@@ -173,10 +173,10 @@ jobs:
       - name: Build (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}
-        run: bash Installer/build-target-packs.sh tools sources work $T || { tail -n 40 work/*.log; exit 1; }
+        run: bash Installer/build-target-packs.sh tools sources work $T || { grep -nE "error:|\*\*\*|undefined" work/*.log | tail -n 40; tail -n 40 work/*.log; exit 1; }
       - name: Build
         if: runner.os != 'Windows'
-        run: bash Installer/build-target-packs.sh tools sources work $T || { tail -n 40 work/*.log; exit 1; }
+        run: bash Installer/build-target-packs.sh tools sources work $T || { grep -nE "error:|\*\*\*|undefined" work/*.log | tail -n 40; tail -n 40 work/*.log; exit 1; }
       - name: Test and pack
         shell: bash
         run: |
