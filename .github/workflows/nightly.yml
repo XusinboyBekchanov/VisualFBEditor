@@ -331,7 +331,11 @@ jobs:
         run: |
           FILE=VisualFBEditor-nightly-macos-${{ matrix.cpu }}.tar.gz
           tar -czf $FILE -C VisualFBEditor VisualFBEditor.app
-          gh release upload nightly $FILE --clobber --repo "$GITHUB_REPOSITORY"
+          for i in 1 2 3 4 5; do
+            if gh release upload nightly $FILE --clobber --repo "$GITHUB_REPOSITORY"; then break; fi
+            if [ $i = 5 ]; then exit 1; fi
+            sleep $((i * 15))
+          done
 
   release:
     needs: [check, windows, linux]
@@ -365,7 +369,14 @@ jobs:
           # The tag is moved to the commit and the files are replaced: the links stay the same
           if gh release view nightly > /dev/null 2>&1; then
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true > /dev/null
-            gh release upload nightly out/* --clobber
+            # The files are deleted and uploaded one after another: an error of GitHub (HTTP 500) must not leave the release without them
+            for f in out/*; do
+              for i in 1 2 3 4 5; do
+                if gh release upload nightly "$f" --clobber; then break; fi
+                if [ $i = 5 ]; then exit 1; fi
+                sleep $((i * 15))
+              done
+            done
             gh release edit nightly --prerelease --title "Nightly build" --notes-file notes.md
           else
             gh release create nightly out/* --prerelease --latest=false --target "$GITHUB_SHA" --title "Nightly build" --notes-file notes.md
