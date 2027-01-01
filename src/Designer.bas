@@ -971,6 +971,9 @@ Namespace My.Sys.Forms
 			FCanInsert  = False
 			FCanMove    = False
 			FCanSize    = Not FLockControls
+			#ifdef __USE_UIKIT__
+				mffTouchNoLongPress
+			#endif
 			#ifdef __USE_GTK__
 				#ifndef __FB_WIN32__
 					If G_IS_OBJECT(FDots(0, FDotIndex)) Then

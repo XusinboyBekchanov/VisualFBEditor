@@ -1,0 +1,46 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script>
+// The page of the compiler of the iOS IDE: ProgramHost.m calls compile(address) in its hidden WebView. The address gives
+// the request of the IDE (Main.bas, AndroidCompileAddFiles): lines "name value", the files are "file size name" and their
+// bytes. The answers go to the app: { stage }, then { answer, program } (base64) or { unable }
+const native = (m) => webkit.messageHandlers.compiler.postMessage(m);
+let worker = null, current = 0;
+function base64(data) {
+	let s = "";
+	for (let i = 0; i < data.length; i += 32768) s += String.fromCharCode.apply(0, data.subarray(i, i + 32768));
+	return btoa(s);
+}
+async function compile(address, id) {
+	current = id;
+	const unable = (reason) => { if (id === current) native({ id, unable: reason }); };
+	try {
+		const data = new Uint8Array(await (await fetch(address)).arrayBuffer()), decoder = new TextDecoder();
+		const request = { id: String(id), scope: "", options: "", files: [] };
+		let base = "";
+		for (let p = 0; p < data.length;) {
+			let end = data.indexOf(10, p);
+			if (end < 0) end = data.length;
+			const line = decoder.decode(data.subarray(p, end)), space = line.indexOf(" "), name = line.substring(0, space), value = line.substring(space + 1);
+			p = end + 1;
+			if (name === "file") {
+				const n = value.indexOf(" "), size = Number(value.substring(0, n));
+				request.files.push({ name: value.substring(n + 1), data: data.slice(p, p + size) });
+				p += size + 1;
+			} else if (name === "base") base = value;
+			else if (name === "root" || name === "main" || name === "options") request[name] = value;
+		}
+		if (!worker) worker = new Worker("worker.js", { type: "module" });
+		worker.onerror = (e) => { worker.terminate(); worker = null; unable(e.message || "the worker of the compiler failed"); };
+		worker.onmessage = (e) => {
+			const r = e.data;
+			if (id !== current) return;
+			if (r.stage) return native({ id, stage: r.stage });
+			if (r.unable) return native({ id, unable: r.unable });
+			// The includes are where the IDE has them
+			native({ id, answer: r.answer.replaceAll("\t/Controls/MyFbFramework/", "\t" + base + "/Controls/MyFbFramework/"), program: r.program ? base64(r.program) : "" });
+		};
+		worker.postMessage(request);
+	} catch (e) { unable(String(e && e.message || e)); }
+}
+addEventListener("error", (e) => native({ id: current, unable: e.message }));
+native({ ready: 1 });
+</script>

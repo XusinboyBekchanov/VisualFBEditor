@@ -1,0 +1,2 @@
+# The host of the IDE for iOS (mff/UIKit/build.sh): mffUIKit.m and the programs which the IDE compiles on the device
+iOSCompiler/ProgramHost.m

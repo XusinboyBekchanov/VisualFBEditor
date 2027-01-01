@@ -2184,6 +2184,13 @@ Private Function MAKEPOINTS(ByVal l As DWORD) As POINTS
 	Return pt
 End Function
 
+#ifdef __USE_UIKIT__
+	'The number of the taps of the touch whose message is sent now (mffUIKit.m)
+	Declare Function mffTouchTapCount cdecl Alias "mffTouchTapCount"() As Long
+	'The touch of now does not open the context menu (mffUIKit.m)
+	Declare Sub mffTouchNoLongPress cdecl Alias "mffTouchNoLongPress"()
+#endif
+
 Private Function GetDoubleClickTime() As UINT
 	Return 500
 End Function
@@ -2609,9 +2616,12 @@ Private Function Win32CompatDispatch(ByVal Ctrl As My.Sys.Forms.Control Ptr, ByR
 					Const DoubleClickDistance = 5
 				#endif
 				Dim As Boolean bDoubleClick = Timer - Win32CompatLastClickTime < GetDoubleClickTime / 1000 AndAlso Abs(x - Win32CompatLastClickX) < DoubleClickDistance AndAlso Abs(y - Win32CompatLastClickY) < DoubleClickDistance
-				#ifdef __USE_JNI__
-					'The first press can take longer than the time of a double click (the designer fills the properties): the taps
-					'are counted by the time of the touches (mffActivity.java)
+				#ifdef __USE_UIKIT__
+					'The first press can take longer than the time of a double click (the designer fills the properties): iOS
+					'counts the taps by the time of the touches
+					If mffTouchTapCount() = 2 Then bDoubleClick = True
+				#elseif defined(__USE_JNI__)
+					'The same for Android (mffActivity.java)
 					If TouchTapCount() = 2 Then bDoubleClick = True
 				#endif
 				If bDoubleClick Then

@@ -900,6 +900,10 @@ Function GetSpecialPath(ByRef key As WString) As UString
 			If path <> "" Then path = GetOSPath(path) & "/"
 		#elseif defined(__USE_GTK__)
 			path = WStr(*g_get_user_config_dir()) & "/"
+		#elseif defined(__USE_UIKIT__)
+			'iOS: an app on the device can not write into its home folder itself, only into Documents, Library and tmp of it
+			'(the Simulator allows it). Without the settings there was no theme, no toolbox and no designer
+			path = GetOSPath(Environ("HOME")) & "/Library/Application Support/"
 		#else
 			path = GetOSPath(Environ("HOME")) & "/.config/"
 		#endif
@@ -1829,6 +1833,34 @@ End Function
 		End Sub
 	#endif
 
+	#ifdef __USE_UIKIT__
+		'The compiler in the bundle of the app (src/iOSCompiler): the files go to it like to the server. iOS does not start
+		'another program: the host runs the compiled one in this app, in a window over the one of the IDE
+		Extern "C"
+			Declare Function mffProgramCanCompile() As Long
+			Declare Function mffProgramCompile(ByVal Request As Any Ptr, ByVal Length As Long, ByVal Stage As Sub Cdecl(ByVal Text As ZString Ptr)) As ZString Ptr
+			Declare Sub mffProgramRun(ByVal Folder As ZString Ptr, ByVal Title As ZString Ptr, ByVal Arguments As ZString Ptr, ByVal Ended As Sub Cdecl(ByVal Text As ZString Ptr, ByVal ErrorText As ZString Ptr, ByVal ExitCode As Long))
+			Declare Sub iOSCompile_free Alias "free"(ByVal Buffer As Any Ptr)
+		End Extern
+
+		'A step of the compiler, in the thread of the compilation
+		Private Sub iOSCompileStage Cdecl(ByVal Text As ZString Ptr)
+			ThreadsEnter()
+			ShowMessages(Str(Time) & ": " & *Text, False)
+			ThreadsLeave()
+		End Sub
+
+		'The program was closed (the main thread): what it printed goes to Output
+		Private Sub iOSProgramEnded Cdecl(ByVal Text As ZString Ptr, ByVal ErrorText As ZString Ptr, ByVal ExitCode As Long)
+			Dim As WString Ptr pText = FromUtf8(Text)
+			Dim As UString Printed = WGet(pText)
+			WDeAllocate(pText)
+			If Len(Printed) > 64000 Then Printed = Mid(Printed, Len(Printed) - 64000)
+			If Printed <> "" Then ShowMessages(Printed, False)
+			ShowMessages(Str(Time) & ": " & ML("Application finished. Returned code") & ": " & ExitCode & IIf(*ErrorText = "", "", " - " & *ErrorText))
+		End Sub
+	#endif
+
 	'WithSubfolders: the files of the subfolders too (a project); a file without a project is sent with the files next
 	'to it only (the folder of the projects has all the projects in it)
 	Function CompileOnAndroidServer(ByRef Parameter As String, ByRef MainFile As WString, ByRef ProjectPath As WString, ByRef Options As WString, WithSubfolders As Boolean, ByRef ProgramArguments As WString = "") As Boolean
@@ -1841,8 +1873,13 @@ End Function
 		Dim As UString Root = Replace(ProjectPath, "\", "/"), Main = Replace(MainFile, "\", "/")
 		If Not EndsWith(Root, "/") Then Root &= "/"
 		If Not StartsWith(Main, Root) Then Root = Replace(GetFolderName(MainFile), "\", "/")
+		#ifdef __USE_UIKIT__
+			Dim As Boolean OnDevice = mffProgramCanCompile() <> 0
+		#else
+			Const OnDevice = False
+		#endif
 		ThreadsEnter()
-		ShowMessages(Str(Time) & ": " & ML("Compilation on the server") & ": " & MainFile)
+		ShowMessages(Str(Time) & ": " & IIf(OnDevice, ML("Compilation"), ML("Compilation on the server")) & ": " & MainFile)
 		ThreadsLeave()
 		Dim As String RootUtf8 = ToUtf8(Root), MainUtf8 = ToUtf8(Main), OptionsUtf8 = ToUtf8(Replace(Replace(Options, WChr(13), " "), WChr(10), " ")), Body
 		AndroidCompileAddLine Body, "VFBE-WEBCOMPILE 1"
@@ -1852,6 +1889,8 @@ End Function
 		AndroidCompileAddLine Body, "options ", OptionsUtf8
 		#ifdef __USE_UIKIT__
 			AndroidCompileAddLine Body, "target ios"
+			'The folder of the includes of MyFbFramework in the messages of the compiler
+			If OnDevice Then AndroidCompileAddLine Body, "base ", ToUtf8(ExePath)
 		#else
 			AndroidCompileAddLine Body, "target android"
 		#endif
@@ -1860,13 +1899,22 @@ End Function
 		Dim As LongInt Total
 		AndroidCompileAddFiles Body, RootUtf8, "", LCase(ToUtf8(GetFileName(MainFile, False))), 0, IIf(WithSubfolders, 8, 0), Total
 		AndroidCompileAddLine Body, "end"
-		#ifdef __USE_JNI__
+		#ifdef __USE_UIKIT__
+			Dim As String AnswerUtf8
+			If OnDevice Then
+				Dim As ZString Ptr pAnswer = mffProgramCompile(StrPtr(Body), Len(Body), @iOSCompileStage)
+				If pAnswer Then
+					AnswerUtf8 = *pAnswer
+					iOSCompile_free(pAnswer)
+				End If
+			Else
+				AnswerUtf8 = AndroidCompilePost(Body)
+			End If
+		#else
 			Dim As AndroidPost Post
 			Post.Body = Body
 			AndroidRunThread @AndroidPostThread, @Post, Post.Ended
 			Dim As String AnswerUtf8 = Post.Answer
-		#else
-			Dim As String AnswerUtf8 = AndroidCompilePost(Body)
 		#endif
 		Dim As WString Ptr pText = FromUtf8(StrPtr(AnswerUtf8))
 		Dim As UString Answer = WGet(pText)
@@ -1875,6 +1923,12 @@ End Function
 		Dim As Boolean Result = ShowWebCompileAnswer(Parameter, Answer)
 		StopProgress
 		ThreadsLeave()
+		#ifdef __USE_UIKIT__
+			If Result AndAlso OnDevice AndAlso Parameter = "Run" Then
+				Dim As String ProgramFolder = Left(MainUtf8, InStrRev(MainUtf8, "/")), ProgramTitle = ToUtf8(GetFileName(MainFile, False)), Arguments = ToUtf8(ProgramArguments)
+				mffProgramRun(StrPtr(ProgramFolder), StrPtr(ProgramTitle), StrPtr(Arguments), @iOSProgramEnded)
+			End If
+		#endif
 		Return Result
 	End Function
 #endif
@@ -3094,8 +3148,10 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 					Continue For
 				End If
 			#endif
-			'Android: the server compiles the files of the project with Use > JNI
-			If Not CompileOnAndroidServer(Parameter, *MainFile, *ProjectPath, *FirstLine & CompileLine, Project <> 0 OrElse FileExists(*ProjectPath & "/Android/app/build.gradle")) Then CompileResult = 0
+			'Android: the server compiles the files of the project with Use > JNI. iOS: the compiler of the app, without it the server
+			Dim As UString DeviceArguments = *RunArguments
+			If Project Then DeviceArguments &= " " & WGet(Project->CommandLineArguments)
+			If Not CompileOnAndroidServer(Parameter, *MainFile, *ProjectPath, *FirstLine & CompileLine, Project <> 0 OrElse FileExists(*ProjectPath & "/Android/app/build.gradle"), DeviceArguments) Then CompileResult = 0
 			Continue For
 		#endif
 		'Use > JNI: fbc compiles the program as libmff-app.so for each ABI of the Android project (the Android folder next
@@ -13046,11 +13102,20 @@ Sub ShowBottom()
 	ptabBottom->SetFocus
 	'The splitter can make the panel as low as its tabs (easily with a finger): it did not open any more
 	If tabBottomHeight < ptabBottom->ItemHeight(0) + 60 Then tabBottomHeight = ptabBottom->ItemHeight(0) + 60
-	pnlBottom.Height = tabBottomHeight
+	#ifdef __USE_UIKIT__
+		'The tabs, the lists and a few lines of the editor stay visible over the panel (a phone on its side)
+		Dim As Integer SavedHeight = tabBottomHeight, MaxHeight = frmMain.ClientHeight - IIf(MainReBar.Visible, MainReBar.Height, 0) - stBar.Height - 55 - 60
+		pnlBottom.Height = Min(tabBottomHeight, Max(MaxHeight, ptabBottom->ItemHeight(0) + 40))
+	#else
+		pnlBottom.Height = tabBottomHeight
+	#endif
 	pnlBottom.RequestAlign
 	splBottom.Visible = True
 	pnlBottomPin.Visible = True
 	frmMain.RequestAlign '<bp>
+	#ifdef __USE_UIKIT__
+		tabBottomHeight = SavedHeight
+	#endif
 End Sub
 
 Function GetLeftClosedStyle As Boolean
@@ -21348,6 +21413,10 @@ Sub tabBottom_SelChange(ByRef Designer As My.Sys.Object, ByRef Sender As Control
 End Sub
 
 Sub tabBottom_Click(ByRef Designer As My.Sys.Object, ByRef Sender As Control) '<...>
+	#ifdef __USE_UIKIT__
+		'A tap on the selected tab (MffSegments): the not pinned panel is closed, there is no mouse which leaves it
+		If ptabBottom->TabPosition = tpBottom AndAlso splBottom.Visible Then CloseBottom: Exit Sub
+	#endif
 	#ifdef __USE_GTK__
 		If ptabBottom->TabPosition = tpBottom And BottomPanelClosed Then
 	#else

@@ -673,7 +673,8 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 	Case "Break", "End", "StepInto", "StepOver"
 		MsgBox ML("Compiling and running are not available on this platform yet.")
 	#elseif defined(__USE_JNI__) OrElse defined(__USE_APPLE__)
-		'Android, iOS: the server compiles the program, installs it on this device and starts it (CompileOnAndroidServer)
+		'Android, iOS: the app compiles the program itself or the server does it, installs it on this device and starts it
+		'(CompileOnDevice, CompileOnAndroidServer)
 	Case "StartWithCompile", "Start", "Restart":  If SaveAllBeforeCompile Then ThreadCounter(ThreadCreate_(@CompileAndRun))
 	Case "Break", "End", "StepInto", "StepOver"
 		MsgBox ML("Compiling and running are not available on this platform yet.")

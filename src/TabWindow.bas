@@ -8876,8 +8876,9 @@ Sub QuitThread(Project As ProjectElement Ptr, tb As TabWindow Ptr)
 				'Not Sleep: it answered each message of the thread (GetTab) 15 ms later
 				MsgWaitForMultipleObjects 0, NULL, False, 1, QS_SENDMESSAGE
 			Loop
-		#elseif defined(__USE_GTK__)
+		#elseif defined(__USE_GTK__) OrElse defined(__USE_APPLE__)
 			'The caller changes the lists that the thread reads. The thread does not use the controls: it does not wait for us
+			'(macOS, iOS: GetMessage of Win32Compat.bi does not wait, the closed tab was deleted while the thread read it)
 			Do While GetLastThread(Project, tb) <> 0
 				Sleep 1, 1
 			Loop

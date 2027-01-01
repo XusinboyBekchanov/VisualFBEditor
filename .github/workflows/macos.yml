@@ -199,7 +199,7 @@ jobs:
       # The IDE of the iPhone: it sends the file to the server of the IDE of the Mac, which builds it and starts it
       - name: Start in the IDE of the Simulator through the server
         run: |
-          sh Controls/MyFbFramework/mff/UIKit/build.sh build/VisualFBEditor_UIKIT.c IDEiOS "$RUNNER_TEMP/fbc" > buildios.log 2>&1 || { cat buildios.log; grep -E 'error|ld:|^ *"_' buildios.log | head -n 20 | sed 's/^/::error::/'; exit 1; }
+          MFF_HOST=src/iOSCompiler/ProgramHost.m sh Controls/MyFbFramework/mff/UIKit/build.sh build/VisualFBEditor_UIKIT.c IDEiOS "$RUNNER_TEMP/fbc" > buildios.log 2>&1 || { cat buildios.log; grep -E 'error|ld:|^ *"_' buildios.log | head -n 20 | sed 's/^/::error::/'; exit 1; }
           cp -R Settings Templates IDEiOS.app/
           cp -R Resources IDEiOS.app/AppResources
           mkdir -p IDEiOS.app/Controls/MyFbFramework iostest
@@ -377,7 +377,7 @@ jobs:
 
       - name: Build the IDE
         run: |
-          if ! sh Controls/MyFbFramework/mff/UIKit/build.sh build/VisualFBEditor_UIKIT.c VisualFBEditor "$RUNNER_TEMP/fbc" > build.log 2>&1; then
+          if ! MFF_HOST=src/iOSCompiler/ProgramHost.m sh Controls/MyFbFramework/mff/UIKit/build.sh build/VisualFBEditor_UIKIT.c VisualFBEditor "$RUNNER_TEMP/fbc" > build.log 2>&1; then
             cat build.log
             grep -E 'error|Undefined|undefined|ld:|^ *"_' build.log | head -n 40 | sed 's/^/::error::/'
             exit 1
