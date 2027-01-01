@@ -581,6 +581,9 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 					If tb <> 0 Then tb->rulH.Repaint: tb->rulV.Repaint
 				Next
 			Next
+			'and the panels of the question of the AI Agent
+			pnlAIInput.Repaint: pnlAIText.Repaint: pnlAIImages.Repaint: pnlAIAdd.Repaint: pnlAISend.Repaint
+			pnlAIStatus.Repaint: pnlAIAccount.Repaint
 		#elseif defined(__USE_JNI__)
 			'Android: the views made before keep the colors of the theme, the IDE starts again with the new one
 			iniSettings.WriteBool("Options", "DarkMode", DarkMode)

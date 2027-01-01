@@ -11326,6 +11326,8 @@ Sub LoadSettings
 	#endif
 	DisplayMenuIcons = iniSettings.ReadBool("Options", "DisplayMenuIcons", True)
 	ShowMainToolBar = iniSettings.ReadBool("Options", "ShowMainToolbar", True)
+	ExpandToolBarsByDblClick = iniSettings.ReadBool("Options", "ExpandToolBarsByDblClick", True)
+	LockToolBars = iniSettings.ReadBool("Options", "LockToolBars", False)
 	ShortTitle = iniSettings.ReadBool("Options", "ShortTitle", False)
 	DarkMode = iniSettings.ReadBool("Options", "DarkMode", True)
 	#ifdef __USE_APPLE__
@@ -11338,8 +11340,6 @@ Sub LoadSettings
 	ProjectAutoSuggestions = False
 	
 	If (*CurrentTheme = "Default Theme" AndAlso DarkMode) OrElse (*CurrentTheme = "Dark (Visual Studio)" AndAlso Not DarkMode) Then
-	ExpandToolBarsByDblClick = iniSettings.ReadBool("Options", "ExpandToolBarsByDblClick", True)
-	LockToolBars = iniSettings.ReadBool("Options", "LockToolBars", False)
 		WLet(CurrentTheme, IIf(DarkMode, "Dark (Visual Studio)", "Default Theme"))
 	End If
 	#ifdef __USE_WINAPI__
@@ -15565,8 +15565,9 @@ Sub AIImageColors(ByRef Sender As Control, ByRef ClrBack As Integer, ByRef ClrTe
 		ClrBack = IIf(IsDark, darkBkColor, BGR(255, 255, 255))
 		ClrText = IIf(IsDark, darkTextColor, BGR(0, 0, 0))
 	#else
-		ClrBack = Sender.BackColor
-		ClrText = Sender.Font.Color
+		'Web, Android, Apple: BackColor of a panel is -1 (the color of the page or of the theme), it was drawn white
+		ClrBack = IIf(g_darkModeEnabled, darkBkColor, clWhite)
+		ClrText = IIf(g_darkModeEnabled, darkTextColor, clBlack)
 	#endif
 End Sub
 
@@ -21525,6 +21526,16 @@ Sub frmMain_ActiveControlChanged(ByRef Designer As My.Sys.Object, ByRef sender A
 	miToggleBreakpoint->Enabled = bEnabledEditControl
 End Sub
 
+'The separators of the main toolbar: one click on a separator expands or collapses its toolbar and the others move,
+'with ExpandToolBarsByDblClick only a double click does it; with LockToolBars there are no separators (#776)
+Sub ApplyToolBarSeparators
+	Dim As GripperStyles NewGripper = IIf(LockToolBars, GripperStyles.NoGripper, GripperStyles.GripperAlways)
+	MainReBar.DblClickToggle = ExpandToolBarsByDblClick
+	For i As Integer = 0 To MainReBar.Bands.Count - 1
+		If MainReBar.Bands.Item(i)->GripperStyle <> NewGripper Then MainReBar.Bands.Item(i)->GripperStyle = NewGripper
+	Next
+End Sub
+
 Sub frmMain_Resize(ByRef Designer As My.Sys.Object, ByRef sender As My.Sys.Object, NewWidth As Integer = -1, NewHeight As Integer = -1)
 	#ifndef __USE_GTK__
 		stBar.Panels[0]->Width = Max(stBar.Width - 50 - stBar.Panels[1]->Width - stBar.Panels[2]->Width - stBar.Panels[3]->Width  - stBar.Panels[4]->Width - stBar.Panels[5]->Width, 20)
@@ -21538,16 +21549,6 @@ Sub frmMain_KeyDown(ByRef Designer As My.Sys.Object, ByRef sender As My.Sys.Obje
 		Select Case Key
 		Case VK_TAB
 			Dim As TabWindow Ptr tb = Cast(TabWindow Ptr, ptabCode->SelectedTab)
-'The separators of the main toolbar: one click on a separator expands or collapses its toolbar and the others move,
-'with ExpandToolBarsByDblClick only a double click does it; with LockToolBars there are no separators (#776)
-Sub ApplyToolBarSeparators
-	Dim As GripperStyles NewGripper = IIf(LockToolBars, GripperStyles.NoGripper, GripperStyles.GripperAlways)
-	MainReBar.DblClickToggle = ExpandToolBarsByDblClick
-	For i As Integer = 0 To MainReBar.Bands.Count - 1
-		If MainReBar.Bands.Item(i)->GripperStyle <> NewGripper Then MainReBar.Bands.Item(i)->GripperStyle = NewGripper
-	Next
-End Sub
-
 			If tb > 0 AndAlso tb->txtCode.DropDownShowed Then
 				tb->txtCode.CloseDropDown
 				If tb->txtCode.Carets.Count > 0 Then
@@ -22083,6 +22084,7 @@ Sub frmMain_Create(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
 			MainReBar.Bands.Item(i)->Maximize
 		Next
 	#endif
+	ApplyToolBarSeparators
 	#ifdef __USE_APPLE__
 		'The test of Start of the IDE (.github/workflows/macos.yml): the file is opened, compiled and started like with the
 		'button; the program saves its windows as VFBE_TEST_RUN_SNAPSHOT
@@ -22096,7 +22098,6 @@ Sub frmMain_Create(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
 			OpenFiles Environ("VFBE_TEST_FILE")
 			ThreadCounter(ThreadCreate_(@CompileAndRun))
 			Exit Sub
-	ApplyToolBarSeparators
 		End If
 	#endif
 	Select Case WhenVisualFBEditorStarts
