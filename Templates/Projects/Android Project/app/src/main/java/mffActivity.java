@@ -52,12 +52,17 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
     // this activity loaded the library (the first one of the process)
     private boolean nativeLibraryLoader;
 
+    // The Android IDE runs the programs which it compiled on the device in an activity of its own (ProgramActivity)
+    protected void loadLibrary(Context context) {
+        System.loadLibrary("mff-app");
+    }
+
     private void loadNativeLibrary(Context context) {
         if (nativeLibraryLoaded) return;
         nativeLibraryLoader = true;
         prepareAppFiles(context);
         try {
-            System.loadLibrary("mff-app");
+            loadLibrary(context);
             nativeLibraryLoaded = true;
         } catch (Throwable ex) {
             Log.e("mff", "loadLibrary: " + ex);
@@ -485,7 +490,7 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
 
     // Android 15 with targetSdk 35 and newer draws the window under the bars of the system: the content stays between
     // them and over the keyboard, the color of the theme is under the status bar as before (statusBarColor has no effect there)
-    private static void fitSystemBars(AppCompatActivity a) {
+    static void fitSystemBars(AppCompatActivity a) {
         if (Build.VERSION.SDK_INT < 35 || a.getApplicationInfo().targetSdkVersion < 35) return;
         View root = ((ViewGroup) a.getWindow().getDecorView()).getChildAt(0);
         if (root == null) return;

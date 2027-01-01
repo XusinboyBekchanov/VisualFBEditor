@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Compile sends the project to the Web IDE Server of the desktop IDE (adb reverse tcp:8001 tcp:8001) -->
+    <!-- Compile of a library, a Bundle, an APK and an Android project sends the project to the Web IDE Server of the desktop IDE (adb reverse tcp:8001 tcp:8001) -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application
@@ -22,6 +22,19 @@
             </intent-filter>
         </activity>
         <activity android:name=".mffActivity$FormActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode"
+            android:exported="false" />
+        <activity android:name=".ConsoleActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode"
+            android:exported="false" />
+        <!-- A program with forms which was compiled on the device runs in a process of its own -->
+        <activity android:name=".ProgramActivity"
+            android:process=":program"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode"
+            android:windowSoftInputMode="adjustPan"
+            android:exported="false" />
+        <activity android:name=".ProgramActivity$ProgramForm"
+            android:process=":program"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode"
             android:exported="false" />
         <activity android:name=".mffActivity$Restart"

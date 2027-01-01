@@ -23,6 +23,8 @@ android {
     packagingOptions {
         jniLibs {
             keepDebugSymbols += '**/*.so'
+            // libfbc.so and libfbrun.so (build-compiler.bat) are programs: they can be started only as files
+            useLegacyPackaging true
         }
     }
     buildTypes {
@@ -49,13 +51,17 @@ dependencies {
 // The files which the IDE reads at run time (ExePath: Settings, Templates, Resources, the sources of MyFbFramework
 // for the toolbox) are the asset mffapp.zip: mffActivity copies them to the folder of the app at the first start
 def ideRoot = file('../..')
+// fbc.dir of local.properties: the include files of fbc for the compiler on the device (CompileOnDevice of Main.bas)
+def localProperties = new Properties()
+file('../local.properties').withInputStream { localProperties.load(it) }
+def fbcDir = localProperties.getProperty('fbc.dir')
 task zipIdeFiles(type: Zip) {
     archiveFileName = 'mffapp.zip'
     destinationDirectory = file("$buildDir/generated/mffapp")
     from(ideRoot) {
         include 'Settings/**', 'Resources/**', 'Templates/Files/**', 'Templates/Projects/**'
         include 'Controls/MyFbFramework/Settings.ini', 'Controls/MyFbFramework/ControlParent.csv'
-        include 'Controls/MyFbFramework/resources/**', 'Controls/MyFbFramework/mff/*.bi', 'Controls/MyFbFramework/mff/*.bas'
+        include 'Controls/MyFbFramework/resources/**', 'Controls/MyFbFramework/mff/*.bi', 'Controls/MyFbFramework/mff/*.bas', 'Controls/MyFbFramework/mff/DarkMode/*.b*'
         // the settings of Windows / Linux (local paths) and what is not needed on Android
         exclude 'Settings/VisualFBEditor*.ini', 'Settings/Others/*chinese*'
         exclude '**/build/**', '**/.gradle/**', '**/.idea/**', '**/release/**', '**/jniLibs/**'
@@ -63,6 +69,16 @@ task zipIdeFiles(type: Zip) {
     }
     from(ideRoot) {
         include 'Settings/VisualFBEditorAndroid.ini'
+    }
+    if (fbcDir != null) {
+        from(fbcDir) {
+            into 'Compiler'
+            include 'inc/*.bi', 'inc/crt/**', 'inc/fbc-int/**'
+        }
+        from('../Compiler/tinycc') {
+            into 'Compiler/tinycc'
+            include 'COPYING'
+        }
     }
 }
 android.sourceSets.main.assets.srcDirs += "$buildDir/generated/mffapp"

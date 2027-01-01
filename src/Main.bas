@@ -1815,6 +1815,368 @@ End Function
 	End Function
 #endif
 
+#ifdef __USE_JNI__
+	'The compiler of the APK (Android/build-compiler.bat): a console program is compiled and run on the device itself,
+	'without the server. libfbc.so (fbc) writes the C code of the program, libfbrun.so (Android/Compiler/fbrun.c: TinyCC
+	'and the runtime of FreeBASIC) compiles it in its memory and runs it in the console of ConsoleActivity.java. They are
+	'programs in the folder of the native libraries: an app can not start the files which it wrote itself.
+	'A program with forms (MyFbFramework) is run by libfbform.so (the same fbrun.c as a library) in ProgramActivity.java,
+	'an activity in a process of its own
+	Extern "C"
+		Declare Function AndroidCompile_dladdr Alias "dladdr"(ByVal Address As Any Ptr, ByVal Info As Any Ptr) As Long
+		Declare Function AndroidCompile_open Alias "open"(ByVal FileName As ZString Ptr, ByVal Flags As Long) As Long
+		Declare Function AndroidCompile_read Alias "read"(ByVal Fd As Long, ByVal Buffer As Any Ptr, ByVal Size As UInteger) As Integer
+		Declare Function AndroidCompile_flock Alias "flock"(ByVal Fd As Long, ByVal Operation As Long) As Long
+	End Extern
+
+	'Dl_info of dlfcn.h
+	Type AndroidCompileDlInfo
+		FileName As ZString Ptr
+		BaseAddress As Any Ptr
+		SymbolName As ZString Ptr
+		SymbolAddress As Any Ptr
+	End Type
+
+	'The folder of libmff-app.so, with a slash at the end
+	Private Function AndroidNativeLibraryFolder() As String
+		Dim As AndroidCompileDlInfo Info
+		If AndroidCompile_dladdr(@AndroidNativeLibraryFolder, @Info) = 0 OrElse Info.FileName = 0 Then Return ""
+		Dim As String LibraryFile = *Info.FileName
+		Return Left(LibraryFile, InStrRev(LibraryFile, "/"))
+	End Function
+
+	'A word of a command of the shell in quotes. Like in AndroidCompileAddLine only String variables are added: the UTF-8
+	'of the paths stays as it is
+	Private Sub AndroidAddQuoted(ByRef Command_ As String, ByRef Text As String)
+		Dim As String Quote = "'", QuoteInside = "'\''", Char = " "
+		Command_ += Char
+		Command_ += Quote
+		For i As Integer = 0 To Len(Text) - 1
+			If Text[i] = Asc("'") Then
+				Command_ += QuoteInside
+			Else
+				Char[0] = Text[i]
+				Command_ += Char
+			End If
+		Next
+		Command_ += Quote
+	End Sub
+
+	'The words of a command line, without their quotes
+	Private Sub AndroidSplitArguments(ByRef Text As String, Words(Any) As String)
+		Dim As String AWord, Char = " "
+		Dim As Boolean InWord, InQuotes
+		For i As Integer = 0 To Len(Text)
+			Dim As UByte c = IIf(i < Len(Text), Text[i], 32)
+			If c = 34 Then
+				InQuotes = Not InQuotes
+				InWord = True
+			ElseIf c > 32 OrElse (InQuotes AndAlso i < Len(Text)) Then
+				Char[0] = c
+				AWord += Char
+				InWord = True
+			ElseIf InWord Then
+				ReDim Preserve Words(UBound(Words) + 1)
+				Words(UBound(Words)) = AWord
+				AWord = ""
+				InWord = False
+			End If
+		Next
+	End Sub
+
+	'A program with forms: the main file includes a file of MyFbFramework or a form
+	Private Function AndroidUsesForms(ByRef MainFile As WString) As Boolean
+		Dim As Integer Fn = FreeFile_
+		If Open(MainFile For Binary Access Read As #Fn) <> 0 Then Return False
+		Dim As String Text = Space(LOF(Fn))
+		If Len(Text) > 0 Then Get #Fn, , Text
+		CloseFile_(Fn)
+		Text = LCase(Text)
+		Return InStr(Text, """mff/") > 0 OrElse InStr(Text, """mff\") > 0 OrElse InStr(Text, ".frm""") > 0
+	End Function
+
+	'A program without an Android project, not a library
+	Function CanCompileOnDevice(ByRef Parameter As String, ByRef MainFile As WString, ByRef ProjectPath As WString, ByRef Options As WString) As Boolean
+		If Parameter = "Bundle" OrElse Parameter = "APK" Then Return False
+		If InStr(" " & Options & " ", " -dll ") > 0 OrElse InStr(" " & Options & " ", " -lib ") > 0 Then Return False
+		If FileExists(ProjectPath & "/app/build.gradle") OrElse FileExists(ProjectPath & "/Android/app/build.gradle") Then Return False
+		If Not (FileExists(AndroidNativeLibraryFolder() & "libfbc.so") AndAlso FileExists(AndroidNativeLibraryFolder() & "libfbrun.so") AndAlso FolderExists(ExePath & "/Compiler/inc")) Then Return False
+		If Not AndroidUsesForms(MainFile) Then Return True
+		Return FileExists(AndroidNativeLibraryFolder() & "libfbform.so") AndAlso FileExists(ExePath & "/Controls/MyFbFramework/mff/Form.bi")
+	End Function
+
+	'Runs the command, its output goes to Output and Problems. Returns its exit code
+	Private Function AndroidRunTool(ByRef Command_ As String, ByRef MainFile As WString) As Integer
+		Dim As Integer Fn = FreeFile_, ExitCode = -1
+		Dim As String sLine, ExitMark = "[exit] ", CommandLine = Command_, CommandEnd = " 2>&1; echo ""[exit] $?"""
+		CommandLine += CommandEnd
+		If Open Pipe(CommandLine For Input As #Fn) <> 0 Then Return -1
+		Dim As WString Ptr ErrFileName, ErrTitle
+		Dim As Integer iLine
+		Do Until EOF(Fn)
+			Line Input #Fn, sLine
+			If Left(sLine, Len(ExitMark)) = ExitMark Then
+				ExitCode = ValInt(Mid(sLine, Len(ExitMark) + 1))
+				Continue Do
+			End If
+			If Trim(sLine) = "" Then Continue Do
+			Dim As WString Ptr pText = FromUtf8(StrPtr(sLine))
+			SplitError(*pText, ErrFileName, ErrTitle, iLine)
+			'An error of TinyCC (a function which is not in the runtime) has no line of the source
+			Dim As Boolean IsLinkError = StartsWith(*pText, "tcc: ")
+			If IsLinkError Then
+				WLet(ErrTitle, Mid(*pText, 6))
+				WLet(ErrFileName, MainFile)
+				iLine = 0
+			ElseIf WGet(ErrFileName) <> "" AndAlso InStr(*ErrFileName, "/") = 0 Then
+				WLetEx(ErrFileName, GetFolderName(MainFile) & *ErrFileName)
+			End If
+			ThreadsEnter()
+			AddProblem WGet(ErrTitle), IIf(InStr(WGet(ErrTitle), "warning"), "Warning", IIf(InStr(LCase(WGet(ErrTitle)), "error"), "Error", "Info")), WStr(iLine), WGet(ErrFileName)
+			ShowMessages(*pText, False)
+			ThreadsLeave()
+			WDeAllocate(pText)
+		Loop
+		CloseFile_(Fn)
+		WDeAllocate(ErrFileName)
+		WDeAllocate(ErrTitle)
+		Return ExitCode
+	End Function
+
+	'Opens the console: the C files and the arguments of the program, a line for each
+	Private Sub AndroidStartConsole(ByRef Title As String, ByRef Files As String, ByRef Arguments As String)
+		Dim As jclass IntentClass = (*env)->FindClass(env, "android/content/Intent")
+		Dim As jobject Intent = (*env)->NewObject(env, IntentClass, (*env)->GetMethodID(env, IntentClass, "<init>", "()V"))
+		Dim As jstring ClassName_ = (*env)->NewStringUTF(env, "com.visualfbeditor.ide.ConsoleActivity")
+		(*env)->CallObjectMethod(env, Intent, (*env)->GetMethodID(env, IntentClass, "setClassName", "(Landroid/content/Context;Ljava/lang/String;)Landroid/content/Intent;"), Activity, ClassName_)
+		Dim As jmethodID PutExtra = (*env)->GetMethodID(env, IntentClass, "putExtra", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;")
+		(*env)->CallObjectMethod(env, Intent, PutExtra, (*env)->NewStringUTF(env, "title"), (*env)->NewStringUTF(env, StrPtr(Title)))
+		(*env)->CallObjectMethod(env, Intent, PutExtra, (*env)->NewStringUTF(env, "files"), (*env)->NewStringUTF(env, StrPtr(Files)))
+		If Arguments <> "" Then (*env)->CallObjectMethod(env, Intent, PutExtra, (*env)->NewStringUTF(env, "arguments"), (*env)->NewStringUTF(env, StrPtr(Arguments)))
+		(*env)->CallVoidMethod(env, Activity, ActivityMethodID("startActivity", "(Landroid/content/Intent;)V"), Intent)
+	End Sub
+
+	'The folder of the app for the files which the IDE and ProgramActivity give to each other (getCacheDir)
+	Private Function AndroidCacheFile(ByRef FileName As String) As String
+		Dim As String Result = Environ("TMPDIR"), Slash_ = "/"
+		Result += Slash_
+		Result += FileName
+		Return Result
+	End Function
+
+	'The output of the started program with forms (Print, the messages of run-time errors): libfbform.so writes it to
+	'program.out, which is locked while the program runs. A timer shows it in Output: ThreadCreate_ does not make a
+	'thread on Android
+	Dim Shared As My.Sys.Forms.TimerComponent tmrAndroidProgram
+	Dim Shared As Long AndroidProgramFile = -1
+	Dim Shared As Integer AndroidProgramWait
+
+	Private Sub tmrAndroidProgram_Timer(ByRef Designer As My.Sys.Object, ByRef Sender As My.Sys.Forms.TimerComponent)
+		Static As String Text
+		If AndroidProgramFile < 0 Then
+			'The program makes the file when it starts
+			Dim As String OutputFile = AndroidCacheFile("program.out")
+			AndroidProgramFile = AndroidCompile_open(StrPtr(OutputFile), 0) 'O_RDONLY
+			AndroidProgramWait += 1
+			If AndroidProgramFile < 0 Then
+				If AndroidProgramWait > 100 Then tmrAndroidProgram.Enabled = False
+				Exit Sub
+			End If
+			Text = ""
+		End If
+		'LOCK_SH Or LOCK_NB: the lock is free when the process of the program has ended, the file is whole then
+		Dim As Boolean Ended = AndroidCompile_flock(AndroidProgramFile, 5) = 0
+		Dim As String Part, LineEnd = Chr(10)
+		Dim As ZString * 16385 Buffer
+		Dim As Integer Count, Position
+		Do
+			Count = AndroidCompile_read(AndroidProgramFile, @Buffer, 16384)
+			If Count <= 0 Then Exit Do
+			Part = Space(Count)
+			For i As Integer = 0 To Count - 1
+				Part[i] = Buffer[i]
+			Next
+			Text += Part
+		Loop
+		'Output keeps only the last 64000 characters
+		If Len(Text) > 64000 Then Text = Mid(Text, InStr(Len(Text) - 64000, Text, LineEnd) + 1)
+		'Whole lines, the rest at the end of the program
+		Position = InStrRev(Text, LineEnd)
+		If Position = 0 AndAlso Ended AndAlso Text <> "" Then Position = Len(Text) + 1
+		If Position > 0 Then
+			Part = Left(Text, Position - 1)
+			Text = Mid(Text, Position + 1)
+			If Ended AndAlso Text <> "" Then
+				Part += LineEnd
+				Part += Text
+			End If
+			Dim As WString Ptr pText = FromUtf8(StrPtr(Part))
+			ShowMessages(*pText, False)
+			WDeAllocate(pText)
+		End If
+		If Ended Then
+			tmrAndroidProgram.Enabled = False
+			AndroidCompile_close AndroidProgramFile
+			AndroidProgramFile = -1
+		End If
+	End Sub
+
+	'Opens a program with forms: ProgramActivity reads the names of its C files from program.txt
+	Private Sub AndroidStartProgram(ByRef Files As String)
+		Dim As String ListFile = AndroidCacheFile("program.txt"), OutputFile = AndroidCacheFile("program.out")
+		If FileExists(ListFile) Then Kill ListFile
+		If FileExists(OutputFile) Then Kill OutputFile
+		Dim As Integer Fn = FreeFile_
+		If Open(ListFile For Binary Access Write As #Fn) <> 0 Then Exit Sub
+		Put #Fn, , Files
+		CloseFile_(Fn)
+		If AndroidProgramFile >= 0 Then AndroidCompile_close AndroidProgramFile
+		AndroidProgramFile = -1
+		AndroidProgramWait = 0
+		tmrAndroidProgram.OnTimer = @tmrAndroidProgram_Timer
+		tmrAndroidProgram.Interval = 300
+		tmrAndroidProgram.Enabled = True
+		Dim As jclass IntentClass = (*env)->FindClass(env, "android/content/Intent")
+		Dim As jobject Intent = (*env)->NewObject(env, IntentClass, (*env)->GetMethodID(env, IntentClass, "<init>", "()V"))
+		(*env)->CallObjectMethod(env, Intent, (*env)->GetMethodID(env, IntentClass, "setClassName", "(Landroid/content/Context;Ljava/lang/String;)Landroid/content/Intent;"), Activity, (*env)->NewStringUTF(env, "com.visualfbeditor.ide.ProgramActivity"))
+		(*env)->CallVoidMethod(env, Activity, ActivityMethodID("startActivity", "(Landroid/content/Intent;)V"), Intent)
+	End Sub
+
+	Function CompileOnDevice(ByRef Parameter As String, ByRef MainFile As WString, ByRef Options As WString, ByRef ProgramArguments As WString) As Boolean
+		Dim As Double StartTime = Timer
+		ThreadsEnter()
+		ShowMessages(Str(Time) & ": " & ML("Compilation") & ": " & MainFile)
+		ThreadsLeave()
+		Dim As String Main = ToUtf8(Replace(MainFile, "\", "/")), OptionsUtf8 = ToUtf8(Replace(Replace(Options, WChr(13), " "), WChr(10), " ")), NewLine = Chr(10)
+		Dim As String Folder = Left(Main, InStrRev(Main, "/")), MainName = Mid(Main, Len(Folder) + 1), ModuleName = MainName
+		If InStrRev(ModuleName, ".") > 0 Then ModuleName = Left(ModuleName, InStrRev(ModuleName, ".") - 1)
+		Dim As String Tools = AndroidNativeLibraryFolder(), Tool, Modules(Any), Words(Any)
+		Dim As String Command_ = "cd"
+		AndroidAddQuoted Command_, Folder
+		Tool = " &&"
+		Command_ += Tool
+		Tool = Tools
+		Dim As String ToolName = "libfbc.so"
+		Tool += ToolName
+		AndroidAddQuoted Command_, Tool
+		Tool = " -gen gcc -r -prefix"
+		Command_ += Tool
+		Dim As String Prefix = ExePath
+		ToolName = "/Compiler"
+		Prefix += ToolName
+		AndroidAddQuoted Command_, Prefix
+		Tool = " -m"
+		Command_ += Tool
+		AndroidAddQuoted Command_, ModuleName
+		'-b: also a main file with another extension (.frm)
+		Tool = " -b"
+		Command_ += Tool
+		AndroidAddQuoted Command_, MainName
+		Dim As Boolean UsesForms = AndroidUsesForms(MainFile)
+		If UsesForms Then
+			'SysUtils.bi: Package is the one of this APK, also when the program has another one
+			Tool = " -dll -d __MFF_ANDROID_IDE__ -i"
+			Command_ += Tool
+			Prefix = ExePath
+			ToolName = "/Controls/MyFbFramework"
+			Prefix += ToolName
+			AndroidAddQuoted Command_, Prefix
+		End If
+		'Only the options of the language: the ones of the target, the backend and the linker are not for this compiler
+		AndroidSplitArguments OptionsUtf8, Words()
+		Dim As Integer i = 0
+		Do While i <= UBound(Words)
+			Dim As String Option_ = Words(i), Value
+			Select Case Option_
+			Case "-d", "-i", "-include", "-lang", "-w", "-maxerr", "-b"
+				If i = UBound(Words) Then Exit Do
+				i += 1
+				Value = Words(i)
+				If Option_ = "-b" Then
+					If LCase(Right(Value, 4)) = ".bas" OrElse LCase(Right(Value, 4)) = ".frm" Then
+						ReDim Preserve Modules(UBound(Modules) + 1)
+						Modules(UBound(Modules)) = Value
+						AndroidAddQuoted Command_, Option_
+						AndroidAddQuoted Command_, Value
+					End If
+				Else
+					AndroidAddQuoted Command_, Option_
+					AndroidAddQuoted Command_, Value
+				End If
+			Case "-target", "-x", "-o", "-gen", "-s", "-arch", "-sysroot", "-Wl", "-Wc", "-Wa", "-p", "-l", "-a", "-t", "-prefix", "-buildprefix", "-z", "-fpu", "-fpmode", "-vec", "-O", "-asm", "-profgen", "-entry", "-m"
+				i += 1
+			Case "-e", "-ex", "-exx", "-eassert", "-earray", "-enullptr", "-edebug", "-edebuginfo", "-elocation", "-eunwind"
+				AndroidAddQuoted Command_, Option_
+			End Select
+			i += 1
+		Loop
+		Dim As Boolean Result = AndroidRunTool(Command_, MainFile) = 0
+		If Result Then
+			'The C files are next to the sources
+			Dim As String Files, CFile, Extension = ".c"
+			CFile = Folder
+			CFile += ModuleName
+			CFile += Extension
+			Files = CFile
+			ToolName = "libfbrun.so"
+			Tool = Tools
+			Tool += ToolName
+			Command_ = ""
+			AndroidAddQuoted Command_, Tool
+			Tool = IIf(Parameter = "Run", " -check", " -check -delete")
+			Command_ += Tool
+			AndroidAddQuoted Command_, CFile
+			For j As Integer = 0 To UBound(Modules)
+				CFile = ""
+				If Left(Modules(j), 1) <> "/" Then CFile = Folder
+				Modules(j) = Left(Modules(j), Len(Modules(j)) - 4)
+				CFile += Modules(j)
+				CFile += Extension
+				Files += NewLine
+				Files += CFile
+				AndroidAddQuoted Command_, CFile
+			Next
+			Result = AndroidRunTool(Command_, MainFile) = 0
+			If Result AndAlso Parameter = "Run" Then
+				Dim As String Arguments
+				Erase Words
+				AndroidSplitArguments ToUtf8(ProgramArguments), Words()
+				For j As Integer = 0 To UBound(Words)
+					If j > 0 Then Arguments += NewLine
+					Arguments += Words(j)
+				Next
+				ThreadsEnter()
+				If UsesForms Then AndroidStartProgram(Files) Else AndroidStartConsole(ModuleName, Files, Arguments)
+				ThreadsLeave()
+			End If
+		End If
+		If Not Result Then
+			'The C files which fbc began before an error, or which are not run
+			Dim As String CFile = Folder, Extension = ".c"
+			CFile += ModuleName
+			CFile += Extension
+			If FileExists(CFile) Then Kill CFile
+			For j As Integer = 0 To UBound(Modules)
+				CFile = ""
+				If Left(Modules(j), 1) <> "/" Then CFile = Folder
+				If LCase(Right(Modules(j), 4)) = ".bas" OrElse LCase(Right(Modules(j), 4)) = ".frm" Then Modules(j) = Left(Modules(j), Len(Modules(j)) - 4)
+				CFile += Modules(j)
+				CFile += Extension
+				If FileExists(CFile) Then Kill CFile
+			Next
+		End If
+		ThreadsEnter()
+		If ProblemsCount() > 0 Then
+			tpProblems->Caption = ML("Problems") & " (" & WStr(ProblemsCount()) & " " & ML("Pos") & ")"
+		End If
+		ShowMessages(Str(Time) & ": " & IIf(Result, ML("Layout succeeded!"), ML("Do not build file.")) & " " & ML("Elapsed Time") & ": " & Format(Timer - StartTime, "#0.00") & " " & ML("Seconds"))
+		If CBool(ProblemsCount() > 0) AndAlso Not Result Then tpProblems->SelectTab
+		StopProgress
+		ThreadsLeave()
+		Return Result
+	End Function
+#endif
+
 #ifdef __USE_WINAPI__
 	'A standalone fbc takes llc (-gen llvm) and clang (-gen clang) from its folder bin only and does not look in PATH, but
 	'it reads the variables LLC and CLANG first. A tool that is not in the folder of fbc is found in PATH and given in its
@@ -1934,6 +2296,14 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 			If Not CompileOnWebServer(Parameter, *MainFile, *ProjectPath, *FirstLine & CompileLine) Then CompileResult = 0
 			Continue For
 		#elseif defined(__USE_JNI__) OrElse defined(__USE_UIKIT__)
+			#ifdef __USE_JNI__
+				If CanCompileOnDevice(Parameter, *MainFile, *ProjectPath, *FirstLine & CompileLine) Then
+					Dim As UString ProgramArguments = *RunArguments
+					If Project Then ProgramArguments &= " " & WGet(Project->CommandLineArguments)
+					If Not CompileOnDevice(Parameter, *MainFile, *FirstLine & CompileLine, ProgramArguments) Then CompileResult = 0
+					Continue For
+				End If
+			#endif
 			'Android: the server compiles the files of the project with Use > JNI
 			If Not CompileOnAndroidServer(Parameter, *MainFile, *ProjectPath, *FirstLine & CompileLine, Project <> 0 OrElse FileExists(*ProjectPath & "/Android/app/build.gradle")) Then CompileResult = 0
 			Continue For
