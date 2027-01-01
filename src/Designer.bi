@@ -221,6 +221,9 @@ Namespace My.Sys.Forms
 			'BOOL like WNDENUMPROC (WebAssembly does not call a function of another result type through its pointer)
 			Declare Static Function EnumChildsProc(hDlg As HWND, lParam As LPARAM) As BOOL
 			Declare Function IsDot(hDlg As HWND) As Integer
+			#if defined(__USE_UIKIT__) OrElse defined(__USE_JNI__)
+				Declare Function DotNear(X As Integer, Y As Integer) As HWND
+			#endif
 		#endif
 		Declare Function GetContainerControl(Ctrl As Any Ptr) As Any Ptr
 		Declare Sub HookParent

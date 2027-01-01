@@ -7813,6 +7813,10 @@ Namespace My.Sys.Forms
 				ResizeDirect2D
 			#endif
 			SetScrollsInfo
+			#if defined(__USE_UIKIT__) OrElse defined(__USE_JNI__)
+				'The keyboard of the screen made the window smaller: the line of the caret stays visible
+				If GetFocus = FHandle Then ShowCaretPos True
+			#endif
 			#ifdef __USE_GTK__
 			Case GDK_SCROLL
 			#else

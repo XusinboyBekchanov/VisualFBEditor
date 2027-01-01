@@ -877,6 +877,34 @@ Namespace My.Sys.Forms
 	#endif
 	End Function
 	
+	#if defined(__USE_UIKIT__) OrElse defined(__USE_JNI__)
+		'The nearest dot to the finger (X, Y are in the units of the form): up to 14 from it on a free place, up to 5 over
+		'a control, so that a small control can be moved, too
+		Function Designer.DotNear(X As Integer, Y As Integer) As HWND
+			If ClassExists OrElse SelectedControls.Count = 0 Then Return 0
+			Dim As Any Ptr AtPoint = ControlAt(DesignControl, X, Y)
+			Dim As Integer BestDistance = IIf(AtPoint <> DesignControl, 5, 14) + 1
+			If BestDistance > 6 AndAlso SelectedControls.Contains(DesignControl) Then
+				'The dots of the form are out of it: inside the form a drag selects the controls
+				Dim As ..Rect RC
+				GetClientRect(FDialog, @RC)
+				If X >= 0 AndAlso Y >= 0 AndAlso X < UnScaleX(RC.Right) AndAlso Y < UnScaleY(RC.Bottom) Then BestDistance = 6
+			End If
+			Dim As HWND Best = 0
+			For j As Integer = 0 To Min(SelectedControls.Count - 1, UBound(FDots))
+				For i As Integer = 0 To 7
+					If FDots(j, i) = 0 OrElse IsWindowVisible(FDots(j, i)) = 0 Then Continue For
+					Dim As ..Rect R
+					GetWindowRect(FDots(j, i), @R)
+					MapWindowPoints 0, FDialog, Cast(..Point Ptr, @R), 2
+					Dim As Integer dx = Max(Max(UnScaleX(R.Left) - X, X - UnScaleX(R.Right)), 0), dy = Max(Max(UnScaleY(R.Top) - Y, Y - UnScaleY(R.Bottom)), 0)
+					If Max(dx, dy) < BestDistance Then BestDistance = Max(dx, dy): Best = FDots(j, i)
+				Next i
+			Next j
+			Return Best
+		End Function
+	#endif
+	
 	Sub Designer.MouseDown(X As Integer, Y As Integer, Shift As Integer, Ctrl As Any Ptr = 0)
 		#ifdef __USE_GTK__
 			Dim As Boolean bCtrl = Shift And GDK_CONTROL_MASK
@@ -904,6 +932,10 @@ Namespace My.Sys.Forms
 		FEndY   = FBeginY
 		FNewX   = FBeginX
 		FNewY   = FBeginY
+		#if defined(__USE_UIKIT__) OrElse defined(__USE_JNI__)
+			'A finger does not move over a dot before the press (MouseMove gave FOverControl): the dot under it is found here
+			FOverControl = DotNear(X, Y)
+		#endif
 		HideDots
 		Dim As Any Ptr SelCtrl = ControlAt(DesignControl, X, Y, Ctrl)
 		FDotIndex   = IsDot(FOverControl)

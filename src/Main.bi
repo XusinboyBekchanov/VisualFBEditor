@@ -569,6 +569,14 @@ Declare Sub CopyIncludes(File As Any Ptr, ByRef Incs As WStringList, ByRef IncLi
 #else
 	Const LoadThreadStack = 16 * 1024 * 1024
 #endif
+'A thread for LoadFunctions (@LoadFunctionsSub, @LoadOnly...) and LoadSuggestions. Android: ThreadCreate_ runs the procedure
+'in the main thread for the controls of it, these do not use them: a real thread, the IDE answers while the files are read
+#ifdef __USE_JNI__
+	#define LoadThreadCreate ThreadCreate
+#else
+	#define LoadThreadCreate ThreadCreate_
+#endif
+Declare Sub UpdateLoadFunctionsStatus(Finished As Boolean)
 Declare Sub LoadOnlyFilePath(Param As Any Ptr)
 Declare Sub LoadOnlyFilePathOverwrite(Param As Any Ptr)
 Declare Sub LoadOnlyFilePathOverwriteWithContent(Param As Any Ptr)

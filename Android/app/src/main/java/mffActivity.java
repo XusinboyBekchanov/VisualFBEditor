@@ -208,7 +208,17 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
         new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
             @Override
             public void run() {
-                onCreate(layout);
+                final long startTime = android.os.SystemClock.uptimeMillis();
+                starting = true;
+                startEventsTime = android.os.SystemClock.uptimeMillis();
+                try {
+                    onCreate(layout);
+                } finally {
+                    buttonsSetWaiting();
+                    starting = false;
+                    startProgressHide();
+                    Log.i("mff", "started in " + (android.os.SystemClock.uptimeMillis() - startTime) + " ms");
+                }
                 // the items of the main menu (mainMenuCaptions) are made now
                 invalidateOptionsMenu();
             }
@@ -1452,6 +1462,8 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
                 s.setOnSeekBarChangeListener(this);
                 return s;
             }
+            case "VerticalSeekBar":
+                return new MffVerticalSeekBar(this);
             // UpDown, NumericUpDown: the number with the arrows like the ones of Windows (a NumberPicker is a wheel of
             // three rows, its numbers were one over the other in the height of a text box)
             case "NumberPicker":
@@ -1547,6 +1559,17 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
         static final java.util.WeakHashMap<View, Integer> touchAreas = new java.util.WeakHashMap<>();
         View touchAreaTarget;
 
+        // Is the point (in the content of the parent) on a SeekBar of the parent or of the layouts in it?
+        static boolean scrollBarAt(ViewGroup parent, float x, float y) {
+            for (int i = parent.getChildCount() - 1; i >= 0; i--) {
+                View c = parent.getChildAt(i);
+                if (c.getVisibility() != View.VISIBLE || x < c.getLeft() || x >= c.getRight() || y < c.getTop() || y >= c.getBottom()) continue;
+                if (c instanceof SeekBar) return true;
+                if (c instanceof ViewGroup && scrollBarAt((ViewGroup) c, x - c.getLeft() + c.getScrollX(), y - c.getTop() + c.getScrollY())) return true;
+            }
+            return false;
+        }
+
         public MffLayout(Context context) {
             super(context);
             setWillNotDraw(false);
@@ -1568,7 +1591,8 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
                         // in the view itself the touch goes to it anyway
                         if (x >= c.getLeft() && x < c.getRight() && y >= c.getTop() && y < c.getBottom()) break;
                         if (x >= c.getLeft() - extra && x < c.getRight() + extra && y >= c.getTop() - extra && y < c.getBottom() + extra) {
-                            touchAreaTarget = c;
+                            // a scroll bar next to the splitter is thin too: a press on it stays its own
+                            if (!scrollBarAt(this, x, y)) touchAreaTarget = c;
                             break;
                         }
                     }
@@ -3156,6 +3180,26 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
         });
     }
 
+    // The height of the keyboard of the screen in pixels, 0 - it is closed
+    public int keyboardHeight() {
+        View decor = getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsets insets = decor.getRootWindowInsets();
+            return insets == null ? 0 : insets.getInsets(android.view.WindowInsets.Type.ime()).bottom;
+        }
+        android.graphics.Rect frame = new android.graphics.Rect();
+        decor.getWindowVisibleDisplayFrame(frame);
+        int height = decor.getHeight() - frame.bottom;
+        return height > decor.getHeight() / 5 ? height : 0;
+    }
+
+    // The title bar of the main form is hidden for a while (the keyboard of a phone on its side), its style is kept
+    public void showTitleBar(boolean show) {
+        if (getSupportActionBar() == null || (mainStyle & 1) != 0) return;
+        if (show) getSupportActionBar().show();
+        else getSupportActionBar().hide();
+    }
+
     public void showSoftKeyboard(View v) {
         v.requestFocus();
         android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -3399,6 +3443,11 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
     private final HashSet<Object> modalEnded = new HashSet<>();
 
     private void modalRun(Object wait) {
+        // a MsgBox or a form of ShowModal at the start: the forms are seen with their buttons
+        if (starting && !startEventsRun) {
+            buttonsSetWaiting();
+            startProgressHide();
+        }
         modalWaits.add(wait);
         try {
             while (!modalEnded.contains(wait)) {
@@ -3419,6 +3468,107 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
         if (!modalWaits.contains(wait)) return;
         modalEnded.add(wait);
         if (modalWaits.get(modalWaits.size() - 1) == wait) modalExit();
+    }
+
+    // App.DoEvents while the native onCreate makes the forms. A big program needs many seconds for it on a slow phone:
+    // Android closed it, the main thread did not answer (ANR). The waiting messages are handled in a nested loop, the
+    // views are not ready yet: they are not laid out (GONE), the touches and the keys are dropped (startEventsRun)
+    private boolean starting, startEventsRun;
+    private long startEventsTime;
+    private ProgressBar startProgress;
+
+    private void startProgressHide() {
+        if (startProgress != null) ((ViewGroup) startProgress.getParent()).removeView(startProgress);
+        startProgress = null;
+    }
+
+    public void startEvents() {
+        if (!starting || startEventsRun || !modalWaits.isEmpty()) return;
+        if (android.os.SystemClock.uptimeMillis() - startEventsTime < 250) return;
+        startEventsWait(0);
+    }
+
+    private void startEventsWait(int milliseconds) {
+        ViewGroup content = findViewById(android.R.id.content);
+        boolean first = startProgress == null;
+        if (first) {
+            startProgress = new ProgressBar(this);
+            content.addView(startProgress, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        }
+        ArrayList<View> hidden = new ArrayList<>();
+        for (int i = 0; i < content.getChildCount(); i++) {
+            View v = content.getChildAt(i);
+            if (v == startProgress || v.getVisibility() != View.VISIBLE) continue;
+            v.setVisibility(View.GONE);
+            hidden.add(v);
+        }
+        final Object wait = new Object();
+        // the first time: until the progress is drawn
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                modalEnd(wait);
+            }
+        }, first ? Math.max(milliseconds, 50) : milliseconds);
+        startEventsRun = true;
+        try {
+            modalRun(wait);
+        } finally {
+            startEventsRun = false;
+            for (View v : hidden) v.setVisibility(View.VISIBLE);
+            startEventsTime = android.os.SystemClock.uptimeMillis();
+        }
+    }
+
+    // A long work in another thread of the native side (WaitEvents of SysUtils.bas): the main thread handles its messages
+    // for this time
+    public void waitEvents(int milliseconds) {
+        if (starting && !startEventsRun && modalWaits.isEmpty()) {
+            startEventsWait(milliseconds);
+            return;
+        }
+        final Object wait = new Object();
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                modalEnd(wait);
+            }
+        }, milliseconds);
+        modalRun(wait);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) countTap(e);
+        return startEventsRun || super.dispatchTouchEvent(e);
+    }
+
+    private long lastTapTime;
+    private float lastTapX, lastTapY;
+    private int tapCount, newTapCount;
+
+    // The taps are counted by the time of the touches: the work of the first one can take longer than the time of a double tap
+    private void countTap(android.view.MotionEvent e) {
+        float distance = 24 * getResources().getDisplayMetrics().density;
+        boolean next = e.getEventTime() - lastTapTime < 500 && Math.abs(e.getX() - lastTapX) < distance && Math.abs(e.getY() - lastTapY) < distance;
+        tapCount = next ? tapCount + 1 : 1;
+        newTapCount = tapCount;
+        lastTapTime = e.getEventTime();
+        lastTapX = e.getX();
+        lastTapY = e.getY();
+    }
+
+    // The number of the taps of the touch which is sent now, 0 - it was asked already or the touch is of another window
+    public int touchTapCount() {
+        int count = newTapCount;
+        newTapCount = 0;
+        return count;
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        return startEventsRun || super.dispatchKeyEvent(e);
     }
 
     private void modalExit() {
@@ -3908,6 +4058,77 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
     // ---- Range controls: ProgressBar, SeekBar (TrackBar, ScrollBar), NumberPicker (NumericUpDown, UpDown)
     // ProgressBar.setMin and negative NumberPicker values are not available, so the minimum is an offset.
     private final HashMap<View, Integer> rangeMin = new HashMap<>();
+
+    // The vertical ScrollBarControl: Android has only the horizontal SeekBar, it is turned here, the minimum is at the top
+    public static class MffVerticalSeekBar extends SeekBar {
+        private final mffActivity activity;
+
+        public MffVerticalSeekBar(mffActivity activity) {
+            super(activity);
+            this.activity = activity;
+        }
+
+        @Override
+        protected void onMeasure(int widthSpec, int heightSpec) {
+            super.onMeasure(heightSpec, widthSpec);
+            setMeasuredDimension(getMeasuredHeight(), getMeasuredWidth());
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(h, w, oldh, oldw);
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas canvas) {
+            // the text of an editor is under the bar
+            canvas.drawColor(night(0xFFF0F0F0, 0xFF2B2B2B));
+            canvas.rotate(90);
+            canvas.translate(0, -getWidth());
+            super.onDraw(canvas);
+        }
+
+        // SeekBar places the thumb by its width, here the length is the height
+        private void placeThumb() {
+            if (getWidth() > 0) onSizeChanged(getWidth(), getHeight(), getWidth(), getHeight());
+            invalidate();
+        }
+
+        @Override
+        public void setProgress(int progress) {
+            super.setProgress(progress);
+            placeThumb();
+        }
+
+        @Override
+        public void setMax(int max) {
+            super.setMax(max);
+            placeThumb();
+        }
+
+        @Override
+        public boolean onTouchEvent(android.view.MotionEvent e) {
+            if (!isEnabled()) return false;
+            int action = e.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_DOWN) {
+                setPressed(true);
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+            }
+            if (action == android.view.MotionEvent.ACTION_DOWN || action == android.view.MotionEvent.ACTION_MOVE || action == android.view.MotionEvent.ACTION_UP) {
+                int length = getHeight() - getPaddingLeft() - getPaddingRight();
+                if (length > 0) {
+                    float part = Math.max(0, Math.min(1, (e.getY() - getPaddingLeft()) / length));
+                    int progress = Math.round(part * getMax());
+                    if (progress != getProgress()) {
+                        setProgress(progress);
+                        activity.onListChange(this, progress + activity.minOf(this));
+                    }
+                }
+            }
+            if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) setPressed(false);
+            return true;
+        }
+    }
 
     private int minOf(View v) {
         Integer m = rangeMin.get(v);
@@ -4516,7 +4737,8 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
             @Override
             public void run() {
                 if (timers.get(id) != this) return;
-                onTimer(id);
+                // not while the forms are made (startEvents): the program is not ready yet
+                if (!startEventsRun) onTimer(id);
                 if (timers.get(id) == this) timerHandler.postDelayed(this, Math.max(1, interval));
             }
         };
@@ -4655,9 +4877,25 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
     private final HashMap<View, String> buttonsItems = new HashMap<>();
     private final HashSet<View> buttonsFollowed = new HashSet<>();
 
+    // While the native onCreate makes the forms the buttons are made once at its end: each added button makes all the
+    // buttons of its view again (the toolbox of the IDE took more seconds for it than the whole other start)
+    private final java.util.LinkedHashMap<View, String> buttonsWaiting = new java.util.LinkedHashMap<>();
+
+    private void buttonsSetWaiting() {
+        boolean wasStarting = starting;
+        starting = false;
+        for (java.util.Map.Entry<View, String> e : new ArrayList<>(buttonsWaiting.entrySet())) buttonsSet(e.getKey(), e.getValue());
+        buttonsWaiting.clear();
+        starting = wasStarting;
+    }
+
     public void buttonsSet(View v, String items) {
         if (!(v instanceof ViewGroup)) return;
         final ViewGroup g = (ViewGroup) v;
+        if (starting) {
+            buttonsWaiting.put(g, items);
+            return;
+        }
         buttonsItems.put(g, items);
         if (buttonsFollowed.add(g)) {
             g.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
@@ -4727,7 +4965,8 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
                 column ? ViewGroup.LayoutParams.WRAP_CONTENT : ViewGroup.LayoutParams.MATCH_PARENT));
         row.setGravity(column ? Gravity.START | Gravity.TOP : Gravity.START | Gravity.CENTER_VERTICAL);
         boolean hasGaps = false, expands = false;
-        final boolean narrow = (g.getWidth() > 0 ? g.getWidth() : lp != null ? lp.width : 0) < dp(96);
+        // the style of a ToolPalette (5I - only the pictures) says what it shows, not its width
+        final boolean narrow = first == 1 ? list[0].startsWith("5I") : (g.getWidth() > 0 ? g.getWidth() : lp != null ? lp.width : 0) < dp(96);
         for (int i = first; i < list.length; i++) {
             char flag = list[i].isEmpty() ? '0' : list[i].charAt(0);
             String text = list[i].length() > 1 ? list[i].substring(1) : "";

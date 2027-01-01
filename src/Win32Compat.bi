@@ -565,6 +565,7 @@ Dim Shared As Any Ptr Win32CompatClipData(Any)
 Dim Shared As String Win32CompatClipNames(Any)
 
 Declare Function SendMessage(ByVal hwnd As HWND, ByVal uMsg As UINT, ByVal wParam As WPARAM, ByVal lParam As LPARAM) As LRESULT
+Declare Sub Win32CompatForgetControl(ByVal Ctrl As My.Sys.Forms.Control Ptr)
 Declare Function Win32CompatHook(ByVal Ctrl As My.Sys.Forms.Control Ptr, ByRef msg As Message) As Boolean
 
 '''' Windows and controls
@@ -639,6 +640,7 @@ Private Sub Win32CompatEnableEvents(ByVal hwnd As HWND)
 	If w->EventsOn Then Exit Sub
 	w->EventsOn = True
 	ControlMessageHook = @Win32CompatHook
+	ControlFreeHook = @Win32CompatForgetControl
 	#ifdef __USE_WASM__
 		SetMouseDownEvent(hwnd)
 		SetMouseMoveEvent(hwnd)
@@ -1705,6 +1707,35 @@ Private Function DestroyCaret() As BOOL
 	Return 1
 End Function
 
+'ControlFreeHook of MyFbFramework: the window is gone. The timer of the caret, GetFocus, GetCursorPos, ... must not use
+'its handle any more (the last tab of the code was closed: the blinking of its caret ended the program on iOS)
+Private Sub Win32CompatForgetControl(ByVal Ctrl As My.Sys.Forms.Control Ptr)
+	If Ctrl = 0 OrElse Ctrl->Handle = 0 Then Exit Sub
+	Dim As HWND hwnd = Ctrl->Handle
+	If Win32CompatCaretWnd = hwnd Then DestroyCaret
+	If Win32CompatFocusWnd = hwnd Then Win32CompatFocusWnd = 0
+	If Win32CompatCaptureWnd = hwnd Then Win32CompatCaptureWnd = 0
+	If Win32CompatMouseWnd = hwnd Then Win32CompatMouseWnd = 0
+	'The dots of the designer of a closed form: a press around the next form ended the program (ChildWindowFromPointEx)
+	Win32CompatSetTop hwnd, False
+	For i As Integer = UBound(Win32CompatOverlays) To 0 Step -1
+		If Win32CompatOverlays(i).Wnd = hwnd Then Win32CompatOverlays(i).Wnd = 0
+	Next
+	#ifdef __USE_APPLE__
+		'A new view can get the address of this one
+		Win32CompatRemoveWnd hwnd
+		'Also its DC: it keeps the brush and the pen which are deleted with the designer, and the canvas of the control
+		For i As Integer = UBound(Win32CompatDCs) To 0 Step -1
+			If Win32CompatDCs(i)->IsMemory OrElse Win32CompatDCs(i)->Wnd <> hwnd Then Continue For
+			Delete Win32CompatDCs(i)
+			For j As Integer = i To UBound(Win32CompatDCs) - 1
+				Win32CompatDCs(j) = Win32CompatDCs(j + 1)
+			Next
+			If UBound(Win32CompatDCs) = 0 Then Erase Win32CompatDCs Else ReDim Preserve Win32CompatDCs(UBound(Win32CompatDCs) - 1)
+		Next
+	#endif
+End Sub
+
 Private Function ShowCaret(ByVal hwnd As HWND) As BOOL
 	If hwnd <> Win32CompatCaretWnd Then Return 0
 	Win32CompatCaretShowCount += 1
@@ -2322,6 +2353,7 @@ Private Function CreateWindowEx(ByVal dwExStyle As DWORD, ByRef ClassName As WSt
 		w->Style = dwStyle
 		w->ExStyle = dwExStyle
 		ControlMessageHook = @Win32CompatHook
+		ControlFreeHook = @Win32CompatForgetControl
 		SendMessage(Ctrl->Handle, WM_CREATE, 0, 0)
 	End If
 	Return Ctrl->Handle
@@ -2570,8 +2602,19 @@ Private Function Win32CompatDispatch(ByVal Ctrl As My.Sys.Forms.Control Ptr, ByR
 			Select Case msg.wParam
 			Case 0
 				Win32CompatLButton = True
-				'The second press near the first one in the time of a double click
-				If Timer - Win32CompatLastClickTime < GetDoubleClickTime / 1000 AndAlso Abs(x - Win32CompatLastClickX) < 5 AndAlso Abs(y - Win32CompatLastClickY) < 5 Then
+				'The second press near the first one in the time of a double click (a finger is not so exact as a mouse)
+				#if defined(__USE_UIKIT__) OrElse defined(__USE_JNI__)
+					Const DoubleClickDistance = 24
+				#else
+					Const DoubleClickDistance = 5
+				#endif
+				Dim As Boolean bDoubleClick = Timer - Win32CompatLastClickTime < GetDoubleClickTime / 1000 AndAlso Abs(x - Win32CompatLastClickX) < DoubleClickDistance AndAlso Abs(y - Win32CompatLastClickY) < DoubleClickDistance
+				#ifdef __USE_JNI__
+					'The first press can take longer than the time of a double click (the designer fills the properties): the taps
+					'are counted by the time of the touches (mffActivity.java)
+					If TouchTapCount() = 2 Then bDoubleClick = True
+				#endif
+				If bDoubleClick Then
 					uMsg = WM_LBUTTONDBLCLK
 					Win32CompatLastClickTime = 0
 				Else

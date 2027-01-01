@@ -400,6 +400,9 @@ Common Shared bNotDesignForms As Boolean
 Declare Sub OnLineChangeEdit(ByRef Designer As My.Sys.Object, ByRef Sender As Control, ByVal CurrentLine As Integer, ByVal OldLine As Integer)
 
 Declare Sub FindEvent(tb As TabWindow Ptr, Cpnt As Any Ptr, EventName As String)
+#if defined(__USE_UIKIT__) OrElse defined(__USE_JNI__)
+	Declare Sub ShowEventCode(tb As TabWindow Ptr)
+#endif
 
 Declare Sub cboFunction_Change(ByRef Designer As My.Sys.Object, ByRef Sender As ComboBoxEdit, ItemIndex As Integer)
 

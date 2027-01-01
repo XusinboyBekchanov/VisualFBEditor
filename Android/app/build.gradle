@@ -14,9 +14,9 @@ android {
         versionName "1.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        // libmff-app.so is the IDE itself, built by fbc-android for arm64, x86_64 and x86 (android-21)
+        // libmff-app.so is the IDE itself, built by fbc without a C compiler (build-native.bat, android-21)
         ndk {
-            abiFilters 'arm64-v8a', 'x86_64', 'x86'
+            abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'
         }
     }
     // fbc links libmff-app.so without the debug symbols already (-s)
@@ -28,10 +28,16 @@ android {
         }
     }
     buildTypes {
+        // assembleRelease: the APK for the phones. In a debuggable one (assembleDebug) Android interprets the Java code, the
+        // IDE starts slower. The key is the same: one APK can be installed over the other
         release {
+            signingConfig signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
+    }
+    lint {
+        checkReleaseBuilds false
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8

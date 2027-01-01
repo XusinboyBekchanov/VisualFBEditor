@@ -692,8 +692,8 @@ Sub OnChangeEdit(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
 	'    End With
 End Sub
 
-#ifdef __USE_JNI__
-	'Android: the touch of the editor does not change the focus (it is the only control with the keys), the not pinned
+#if defined(__USE_JNI__) OrElse defined(__USE_UIKIT__)
+	'Android, iOS: the touch of the editor does not change the focus (it is the only control with the keys), the not pinned
 	'panels are closed by the touch
 	Sub OnMouseDownEdit(ByRef Designer As My.Sys.Object, ByRef Sender As Control, MouseButton As Integer, x As Integer, y As Integer, Shift As Integer)
 		CloseUnpinnedPanels @Sender
@@ -1151,7 +1151,7 @@ Function TabWindow.SaveTab As Boolean
 	#endif
 	If IncludeFilesContains(FileName) Then
 		RemoveGlobalTypeElements FileName
-		ThreadCounter(ThreadCreate_(@LoadOnlyFilePathOverwrite, AddLoadPath(FileName), LoadThreadStack))
+		ThreadCounter(LoadThreadCreate(@LoadOnlyFilePathOverwrite, AddLoadPath(FileName), LoadThreadStack))
 	End If
 	Return True
 End Function
@@ -4038,6 +4038,23 @@ Function GetOnlyArguments(ArgumentsLine As String) As String
 	Return "(" & Result & ")"
 End Function
 
+#if defined(__USE_UIKIT__) OrElse defined(__USE_JNI__)
+	'A phone: the code of an event was opened from the form or from the list of the events. The not pinned panels are
+	'closed (the focus does not leave them), and if the form takes the whole width of the Code and Form view, the code is
+	'shown alone
+	Sub ShowEventCode(tb As TabWindow Ptr)
+		If tb = 0 OrElse tb->pnlCode.Visible = False Then Exit Sub
+		'The editor is the active control again (the designer was): the items of the menus for the code are enabled
+		tb->txtCode.SetActiveInForm
+		CloseUnpinnedPanels @tb->txtCode
+		If tb->tbrTop.Buttons.Item("CodeAndForm")->Checked AndAlso tb->pnlCode.Width < 150 Then
+			tb->tbrTop.Buttons.Item("Code")->Checked = True
+			tbrTop_ButtonClick *tb->tbrTop.Designer, tb->tbrTop, *tb->tbrTop.Buttons.Item("Code")
+		End If
+		tb->txtCode.ScrollToCaret
+	End Sub
+#endif
+
 Sub FindEvent(tbw As TabWindow Ptr, Cpnt As Any Ptr, EventName As String)
 	#ifndef __FB_JS__ 'WebAssembly has no computed gotos (fb_ErrorSetHandler)
 		On Error Goto ErrorHandler
@@ -4411,6 +4428,9 @@ Sub DesignerDblClickControl(ByRef Sender As Designer, Ctrl As Any Ptr)
 			Case Else
 				If iItem <> 0 Then FindEvent tb, iItem->Object, "OnClick"
 			End Select
+			#if defined(__USE_UIKIT__) OrElse defined(__USE_JNI__)
+				ShowEventCode tb
+			#endif
 			'In the Code and Form view the view is kept: the code of the event is shown next to the form (#887)
 			'			tb->pnlCode.Visible = True
 			'			tb->pnlForm.Visible = False
@@ -9536,7 +9556,7 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 							End If
 							Dim As Boolean bPathAdded
 							Dim As WString Ptr LoadPath = AddLoadPath(*FPath, bPathAdded)
-							If bPathAdded Then ThreadCounter(ThreadCreate_(@LoadFunctionsSub, LoadPath, LoadThreadStack))
+							If bPathAdded Then ThreadCounter(LoadThreadCreate(@LoadFunctionsSub, LoadPath, LoadThreadStack))
 						Else
 							WLet(FPath, "")
 						End If
@@ -10337,6 +10357,14 @@ Dim Shared As My.Sys.Forms.TimerComponent tmrIncludedNames
 
 Private Sub tmrIncludedNames_Timer(ByRef Designer As My.Sys.Object, ByRef Sender As My.Sys.Forms.TimerComponent)
 	Static As Integer TabsVersion
+	#ifdef __USE_JNI__
+		'The threads of LoadFunctions can not change the status bar (PostLoadFunctionsStatus)
+		Static As Boolean bLoading
+		If Not FormClosing AndAlso bLoading <> (LoadFunctionsCount <> 0) Then
+			bLoading = Not bLoading
+			UpdateLoadFunctionsStatus Not bLoading
+		End If
+	#endif
 	If FormClosing OrElse LoadFunctionsCount <> 0 Then Exit Sub
 	Dim As Integer iVersion = LoadFunctionsVersion
 	If TabsVersion <> iVersion Then
@@ -10494,7 +10522,7 @@ Sub Suggestions
 		Next
 		CurrentSuggestionsJob = Job
 		SetSuggestionsStatus ML("Loading project contents ...")
-		ThreadCounter(ThreadCreate_(@LoadSuggestions, Job, LoadThreadStack))
+		ThreadCounter(LoadThreadCreate(@LoadSuggestions, Job, LoadThreadStack))
 	End If
 	tmrSuggestions.OnTimer = @tmrSuggestions_Timer
 	tmrSuggestions.Interval = 200
@@ -11245,7 +11273,7 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 	'txtCode.Content.LineLabels.Clear
 	'txtCode.Content.Args.Clear
 	'AnyTexts.Clear
-	''ThreadCreate_(@LoadFromTabWindow, @This)
+	''LoadThreadCreate(@LoadFromTabWindow, @This)
 	''LoadFunctions FileName, OnlyFilePath, Types, Procedures, Args, @txtCode
 	t = False
 	Var bT = False
@@ -11597,7 +11625,7 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 							End If
 							Dim As Boolean bPathAdded
 							Dim As WString Ptr LoadPath = AddLoadPath(*FPath, bPathAdded)
-							If bPathAdded Then ThreadCounter(ThreadCreate_(@LoadFunctionsSub, LoadPath, LoadThreadStack))
+							If bPathAdded Then ThreadCounter(LoadThreadCreate(@LoadFunctionsSub, LoadPath, LoadThreadStack))
 						Else
 							WLet(FPath, "")
 						End If
@@ -12891,6 +12919,16 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 	"in module " & ZGet(Ermn()) & " (Handler file: " & __FILE__ & ") "
 End Sub
 
+#if defined(__USE_UIKIT__) OrElse defined(__USE_JNI__)
+	'A phone: the Code and Form view has the code and the form side by side, the form gets two fifths when 350 is too much
+	'for it. During the start the tab is narrow for a while (the panels are open yet): its width does not count, the form
+	'kept the width of this moment, also 0
+	Sub FitFormPanel(tb As TabWindow Ptr)
+		If CBool(tb = 0) OrElse CBool(tb->Width < 200) OrElse CBool(Not tb->pnlForm.Visible) OrElse CBool(tb->pnlForm.Align <> DockStyle.alRight) Then Exit Sub
+		If tb->pnlForm.Width < 40 OrElse tb->pnlForm.Width > tb->Width - 60 Then tb->pnlForm.Width = Min(350, tb->Width * 2 \ 5)
+	End Sub
+#endif
+
 Sub tbrTop_ButtonClick(ByRef Designer As My.Sys.Object, ByRef Sender As ToolBar, ByRef Button As ToolButton)
 	'Var tb = Cast(TabWindow Ptr, Cast(ToolButton Ptr, @Button)->Ctrl->Parent->Parent->Parent)
 	Var tb = Cast(TabWindow Ptr, Cast(ToolButton Ptr, @Button)->Ctrl->Parent)
@@ -12903,6 +12941,11 @@ Sub tbrTop_ButtonClick(ByRef Designer As My.Sys.Object, ByRef Sender As ToolBar,
 			.splForm.Visible = False
 			.rulH.Visible = False
 			.rulV.Visible = False
+			#if defined(__USE_UIKIT__) OrElse defined(__USE_JNI__)
+				'There is no focus which goes to the editor: the not pinned panels (Properties) stayed over the code
+				.txtCode.SetActiveInForm
+				CloseUnpinnedPanels @.txtCode
+			#endif
 			'tpProject->SelectTab
 		Case "Form"
 			'If tb->cboClass.Items.Count < 2 Then Exit Sub
@@ -12920,6 +12963,9 @@ Sub tbrTop_ButtonClick(ByRef Designer As My.Sys.Object, ByRef Sender As ToolBar,
 			.pnlForm.Align = DockStyle.alRight
 			.pnlForm.Width = 350
 			.pnlForm.Visible = True
+			#if defined(__USE_UIKIT__) OrElse defined(__USE_JNI__)
+				FitFormPanel tb
+			#endif
 			.splForm.Visible = True
 			.pnlCode.Visible = True
 			.rulH.Visible = True
@@ -12972,7 +13018,9 @@ End Sub
 Sub TabWindow_Resize(ByRef Designer As My.Sys.Object, ByRef Sender As Control, NewWidth As Integer, NewHeight As Integer)
 	Dim As TabWindow Ptr tb = Cast(TabWindow Ptr, ptabCode->SelectedTab)
 	If tb = 0 Then Exit Sub
-	#ifndef __USE_GTK__
+	#if defined(__USE_UIKIT__) OrElse defined(__USE_JNI__)
+		FitFormPanel Cast(TabWindow Ptr, @Sender)
+	#elseif Not defined(__USE_GTK__)
 		If tb->pnlForm.Visible AndAlso tb->pnlForm.Align = 2 AndAlso tb->pnlForm.Width > tb->Width Then
 			tb->pnlForm.Width = tb->Width - tb->splForm.Width
 		End If
@@ -13326,7 +13374,7 @@ Constructor TabWindow(ByRef wFileName As WString = "", bNew As Boolean = False, 
 	#endif
 	'OnPaste = @OnPasteEdit
 	txtCode.OnMouseMove = @OnMouseMoveEdit
-	#ifdef __USE_JNI__
+	#if defined(__USE_JNI__) OrElse defined(__USE_UIKIT__)
 		txtCode.OnMouseDown = @OnMouseDownEdit
 	#endif
 	txtCode.OnMouseHover = @OnMouseHoverEdit

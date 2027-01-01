@@ -1383,7 +1383,7 @@ Sub RenameReloadFiles(ByRef DiskFiles As WStringList)
 	For i As Integer = 0 To DiskFiles.Count - 1
 		If Not IncludeFilesContains(DiskFiles.Item(i)) Then Continue For
 		RemoveGlobalTypeElements DiskFiles.Item(i)
-		ThreadCounter(ThreadCreate_(@LoadOnlyFilePathOverwrite, AddLoadPath(DiskFiles.Item(i)), LoadThreadStack))
+		ThreadCounter(LoadThreadCreate(@LoadOnlyFilePathOverwrite, AddLoadPath(DiskFiles.Item(i)), LoadThreadStack))
 	Next
 End Sub
 

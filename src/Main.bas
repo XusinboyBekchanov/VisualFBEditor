@@ -1639,6 +1639,30 @@ End Function
 	End Function
 #endif
 
+#ifdef __USE_JNI__
+	'The procedure must not wait in the runtime of FreeBASIC (Line Input of a pipe): it holds its lock
+	'A long work of a compilation in a thread of its own: ThreadCreate_ runs its procedure in the main thread (the JNIEnv
+	'and the views are of it), and Android closes an app whose main thread does not answer (ANR). The procedure must not
+	'use the controls and JNI, the main thread handles the messages until its end
+	Dim Shared As Boolean AndroidThreadRuns
+
+	Private Sub AndroidRunThread(ByVal Proc As Sub(ByVal Param As Any Ptr), ByVal Param As Any Ptr, ByRef Ended As Boolean, ByVal Progress As Sub(ByVal Param As Any Ptr) = 0)
+		AndroidThreadRuns = True
+		Dim As Any Ptr Thread = ThreadCreate(Proc, Param, 1024 * 1024)
+		If Thread = 0 Then
+			Proc(Param)
+		Else
+			Do Until Ended
+				If Not WaitEvents(40) Then Exit Do
+				If Progress Then Progress(Param)
+			Loop
+			ThreadWait Thread
+		End If
+		If Progress Then Progress(Param)
+		AndroidThreadRuns = False
+	End Sub
+#endif
+
 #if defined(__USE_JNI__) OrElse defined(__USE_UIKIT__)
 	'iOS: the same through the server of the IDE on the Mac, with "target ios": the Simulator shares localhost with it
 	'Android: the IDE can not start the compiler. The files of the project are sent with POST /compile to the Web IDE
@@ -1791,9 +1815,23 @@ End Function
 		Return "result=0" & Chr(10) & "error=http://" & ServerName & "/compile: " & IIf(Responce = "", ToUtf8(ML("No answer")), Left(Responce, InStr(Responce & Chr(13), Chr(13)) - 1))
 	End Function
 
+	#ifdef __USE_JNI__
+		Type AndroidPost
+			Body As String
+			Answer As String
+			Ended As Boolean
+		End Type
+
+		Private Sub AndroidPostThread(ByVal Param As Any Ptr)
+			Dim As AndroidPost Ptr Post = Param
+			Post->Answer = AndroidCompilePost(Post->Body)
+			Post->Ended = True
+		End Sub
+	#endif
+
 	'WithSubfolders: the files of the subfolders too (a project); a file without a project is sent with the files next
 	'to it only (the folder of the projects has all the projects in it)
-	Function CompileOnAndroidServer(ByRef Parameter As String, ByRef MainFile As WString, ByRef ProjectPath As WString, ByRef Options As WString, WithSubfolders As Boolean) As Boolean
+	Function CompileOnAndroidServer(ByRef Parameter As String, ByRef MainFile As WString, ByRef ProjectPath As WString, ByRef Options As WString, WithSubfolders As Boolean, ByRef ProgramArguments As WString = "") As Boolean
 		'The folder of the compilations of this IDE on the server
 		Static As String Id
 		If Id = "" Then
@@ -1822,7 +1860,14 @@ End Function
 		Dim As LongInt Total
 		AndroidCompileAddFiles Body, RootUtf8, "", LCase(ToUtf8(GetFileName(MainFile, False))), 0, IIf(WithSubfolders, 8, 0), Total
 		AndroidCompileAddLine Body, "end"
-		Dim As String AnswerUtf8 = AndroidCompilePost(Body)
+		#ifdef __USE_JNI__
+			Dim As AndroidPost Post
+			Post.Body = Body
+			AndroidRunThread @AndroidPostThread, @Post, Post.Ended
+			Dim As String AnswerUtf8 = Post.Answer
+		#else
+			Dim As String AnswerUtf8 = AndroidCompilePost(Body)
+		#endif
 		Dim As WString Ptr pText = FromUtf8(StrPtr(AnswerUtf8))
 		Dim As UString Answer = WGet(pText)
 		WDeAllocate(pText)
@@ -1845,6 +1890,9 @@ End Function
 		Declare Function AndroidCompile_dladdr Alias "dladdr"(ByVal Address As Any Ptr, ByVal Info As Any Ptr) As Long
 		Declare Function AndroidCompile_open Alias "open"(ByVal FileName As ZString Ptr, ByVal Flags As Long) As Long
 		Declare Function AndroidCompile_read Alias "read"(ByVal Fd As Long, ByVal Buffer As Any Ptr, ByVal Size As UInteger) As Integer
+		Declare Function AndroidCompile_popen Alias "popen"(ByVal Command_ As ZString Ptr, ByVal Mode As ZString Ptr) As Any Ptr
+		Declare Function AndroidCompile_fread Alias "fread"(ByVal Buffer As Any Ptr, ByVal Size As UInteger, ByVal Count As UInteger, ByVal Stream As Any Ptr) As UInteger
+		Declare Function AndroidCompile_pclose Alias "pclose"(ByVal Stream As Any Ptr) As Long
 		Declare Function AndroidCompile_flock Alias "flock"(ByVal Fd As Long, ByVal Operation As Long) As Long
 	End Extern
 
@@ -1924,16 +1972,47 @@ End Function
 		Return FileExists(AndroidNativeLibraryFolder() & "libfbform.so") AndAlso FileExists(ExePath & "/Controls/MyFbFramework/mff/Form.bi")
 	End Function
 
+	'A command which runs in a thread: its output
+	Type AndroidTool
+		CommandLine As String
+		Output_ As String
+		Ended As Boolean
+	End Type
+
+	'Not Open Pipe: the runtime of FreeBASIC holds its lock while Line Input waits for the pipe, the first file or event of
+	'the main thread waited for the end of the compiler then (ANR)
+	Private Sub AndroidToolThread(ByVal Param As Any Ptr)
+		Dim As AndroidTool Ptr Tool = Param
+		Dim As Any Ptr Pipe_ = AndroidCompile_popen(StrPtr(Tool->CommandLine), "r")
+		If Pipe_ Then
+			Dim As ZString * 4097 Buffer
+			Dim As Integer Count
+			Do
+				Count = AndroidCompile_fread(@Buffer, 1, 4096, Pipe_)
+				If Count <= 0 Then Exit Do
+				Buffer[Count] = 0
+				Tool->Output_ += Buffer
+			Loop
+			AndroidCompile_pclose Pipe_
+			If Len(Tool->Output_) > 0 AndAlso Tool->Output_[Len(Tool->Output_) - 1] <> 10 Then Tool->Output_ += Chr(10)
+		End If
+		Tool->Ended = True
+	End Sub
+
 	'Runs the command, its output goes to Output and Problems. Returns its exit code
 	Private Function AndroidRunTool(ByRef Command_ As String, ByRef MainFile As WString) As Integer
-		Dim As Integer Fn = FreeFile_, ExitCode = -1
-		Dim As String sLine, ExitMark = "[exit] ", CommandLine = Command_, CommandEnd = " 2>&1; echo ""[exit] $?"""
-		CommandLine += CommandEnd
-		If Open Pipe(CommandLine For Input As #Fn) <> 0 Then Return -1
+		Dim As Integer ExitCode = -1, LineStart = 1, LineStop
+		Dim As String sLine, ExitMark = "[exit] ", CommandEnd = " 2>&1; echo ""[exit] $?""", LineEnd = Chr(10)
+		Dim As AndroidTool Tool
+		Tool.CommandLine = Command_
+		Tool.CommandLine += CommandEnd
+		AndroidRunThread @AndroidToolThread, @Tool, Tool.Ended
 		Dim As WString Ptr ErrFileName, ErrTitle
 		Dim As Integer iLine
-		Do Until EOF(Fn)
-			Line Input #Fn, sLine
+		Do While LineStart <= Len(Tool.Output_)
+			LineStop = InStr(LineStart, Tool.Output_, LineEnd)
+			sLine = Mid(Tool.Output_, LineStart, LineStop - LineStart)
+			LineStart = LineStop + 1
 			If Left(sLine, Len(ExitMark)) = ExitMark Then
 				ExitCode = ValInt(Mid(sLine, Len(ExitMark) + 1))
 				Continue Do
@@ -1956,7 +2035,6 @@ End Function
 			ThreadsLeave()
 			WDeAllocate(pText)
 		Loop
-		CloseFile_(Fn)
 		WDeAllocate(ErrFileName)
 		WDeAllocate(ErrTitle)
 		Return ExitCode
@@ -2910,6 +2988,13 @@ End Function
 #endif
 
 Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
+	#ifdef __USE_JNI__
+		'The user can press F5 again while the compiler works
+		If AndroidThreadRuns Then
+			ShowMessages(Str(Time) & ": " & ML("The compilation is already running"))
+			Return 0
+		End If
+	#endif
 	#ifndef __FB_JS__ 'WebAssembly has no computed gotos (fb_ErrorSetHandler)
 		On Error Goto ErrorHandler
 	#endif
@@ -5012,7 +5097,7 @@ Function AddProject(ByRef FileName As WString = "", pFilesList As WStringList Pt
 					End If
 					If EndsWith(LCase(*ee->FileName), ".bas") OrElse (EndsWith(LCase(*ee->FileName), ".frm") OrElse EndsWith(LCase(*ee->FileName), ".rpt")) OrElse EndsWith(LCase(*ee->FileName), ".bi") OrElse EndsWith(LCase(*ee->FileName), ".inc") Then
 						pFiles->Add *ee->FileName, ppe
-						ThreadCounter(ThreadCreate_(@LoadOnlyFilePath, AddLoadPath(*ee->FileName), LoadThreadStack))
+						ThreadCounter(LoadThreadCreate(@LoadOnlyFilePath, AddLoadPath(*ee->FileName), LoadThreadStack))
 					End If
 					ppe->Files_.Add *ee->FileName
 					If inFolder Then
@@ -5147,7 +5232,7 @@ Function AddProject(ByRef FileName As WString = "", pFilesList As WStringList Pt
 		CloseFile_(Fn)
 		If pFilesList = 0 Then
 			For i As Integer = 0 To pFiles->Count - 1
-				ThreadCounter(ThreadCreate_(@LoadOnlyIncludeFiles, AddLoadPath(pFiles->Item(i)), LoadThreadStack))
+				ThreadCounter(LoadThreadCreate(@LoadOnlyIncludeFiles, AddLoadPath(pFiles->Item(i)), LoadThreadStack))
 			Next
 			If ProjectAutoSuggestions Then
 				For i As Integer = 0 To pFiles->Count - 1
@@ -5156,7 +5241,7 @@ Function AddProject(ByRef FileName As WString = "", pFilesList As WStringList Pt
 					ecc->Globals = @Cast(ProjectElement Ptr, pFiles->Object(i))->Globals
 					ecc->Tag = pFiles->Object(i)
 					Cast(ProjectElement Ptr, pFiles->Object(i))->Contents.Add ecc
-					ThreadCounter(ThreadCreate_(@LoadOnlyFilePathOverwriteWithContent, ecc, LoadThreadStack))
+					ThreadCounter(LoadThreadCreate(@LoadOnlyFilePathOverwriteWithContent, ecc, LoadThreadStack))
 				Next
 			End If
 		End If
@@ -5294,7 +5379,7 @@ Function AddSession(ByRef FileName As WString) As Boolean
 		WDeAllocate(filn)
 		If MainNode = 0 AndAlso tn > 0 Then SetMainNode tn ' For No MainFIle
 		For i As Integer = 0 To Files.Count - 1
-			ThreadCounter(ThreadCreate_(@LoadOnlyIncludeFiles, AddLoadPath(Files.Item(i)), LoadThreadStack))
+			ThreadCounter(LoadThreadCreate(@LoadOnlyIncludeFiles, AddLoadPath(Files.Item(i)), LoadThreadStack))
 		Next
 		If ProjectAutoSuggestions Then
 			For i As Integer = 0 To Files.Count - 1
@@ -5303,7 +5388,7 @@ Function AddSession(ByRef FileName As WString) As Boolean
 				ecc->Globals = @Cast(ProjectElement Ptr, Files.Object(i))->Globals
 				ecc->Tag = Files.Object(i)
 				Cast(ProjectElement Ptr, Files.Object(i))->Contents.Add ecc
-				ThreadCounter(ThreadCreate_(@LoadOnlyFilePathOverwriteWithContent, ecc, LoadThreadStack))
+				ThreadCounter(LoadThreadCreate(@LoadOnlyFilePathOverwriteWithContent, ecc, LoadThreadStack))
 			Next
 		End If
 		CloseFile_(Fn)
@@ -7835,6 +7920,63 @@ Sub LoadContent(ByRef Content As EditControlContent, Project As ProjectElement P
 	LoadFunctionsWithContent Content.FileName, Project, Content
 End Sub
 
+#ifdef __USE_JNI__
+	'The lines of a UTF-8 file with a BOM for LoadFunctions. Line Input reads each character of a wide string by itself:
+	'the files of MyFbFramework took seconds at the start on a phone. False - another encoding
+	Private Function ReadUtf8Lines(ByRef Path As WString, ByRef Lines As WStringList) As Boolean
+		Dim As Integer Fn = FreeFile_
+		If Open(Path For Binary Access Read As #Fn) <> 0 Then Return False
+		Dim As Integer Size = LOF(Fn)
+		Dim As String Text
+		If Size >= 3 Then
+			Text = Space(Size)
+			Get #Fn, , Text
+		End If
+		CloseFile_(Fn)
+		If Size < 3 OrElse Text[0] <> &hEF OrElse Text[1] <> &hBB OrElse Text[2] <> &hBF Then Return False
+		'The longest line is the one of the buffer of LoadFunctions
+		Dim As WString * 2048 sLine
+		Dim As Integer i = 3, n, Extra
+		Dim As ULong c
+		Do While i < Size
+			c = Text[i]
+			i += 1
+			If c = 13 OrElse c = 10 Then
+				If c = 13 AndAlso i < Size AndAlso Text[i] = 10 Then i += 1
+				sLine[n] = 0
+				Lines.Add sLine
+				n = 0
+				Continue Do
+			ElseIf c >= &hC0 Then
+				If c >= &hF0 Then
+					Extra = 3
+					c And= 7
+				ElseIf c >= &hE0 Then
+					Extra = 2
+					c And= 15
+				Else
+					Extra = 1
+					c And= 31
+				End If
+				Do While Extra > 0 AndAlso i < Size AndAlso (Text[i] And &hC0) = &h80
+					c = (c Shl 6) Or (Text[i] And 63)
+					i += 1
+					Extra -= 1
+				Loop
+			End If
+			If n < 2047 Then
+				sLine[n] = c
+				n += 1
+			End If
+		Loop
+		If n > 0 Then
+			sLine[n] = 0
+			Lines.Add sLine
+		End If
+		Return True
+	End Function
+#endif
+
 Sub LoadFunctions(ByRef Path As WString, LoadParameter As LoadParam = FilePathAndIncludeFiles, ByRef Types As WStringOrStringList, ByRef Enums As WStringOrStringList, ByRef Functions As WStringOrStringList, ByRef TypeProcedures As WStringOrStringList, ByRef Args As WStringOrStringList, ec As Control Ptr = 0, CtlLibrary As Library Ptr = 0, CurFileItem As Any Ptr = 0, OldFileItem As Any Ptr = 0)
 	If FormClosing Then Exit Sub
 	Dim As EditControlContent Ptr File = CurFileItem, OldFile = OldFileItem
@@ -7859,7 +8001,12 @@ Sub LoadFunctions(ByRef Path As WString, LoadParameter As LoadParam = FilePathAn
 			End If
 			MutexUnlock tlockIncludeFiles
 		End If
+		'Android: LoadToolBox calls it in another thread, the views are only of the main one
+		#ifdef __USE_JNI__
+		If @Types = @Comps AndAlso Not AndroidThreadRuns Then
+		#else
 		If @Types = @Comps Then
+		#endif
 			pfSplash->ShowPath Path
 			#if defined(__USE_GTK__) OrElse defined(__USE_APPLE__)
 				'GTK, macOS: the label is drawn by the loop of the events (Windows: at once)
@@ -7927,10 +8074,21 @@ Sub LoadFunctions(ByRef Path As WString, LoadParameter As LoadParam = FilePathAn
 		End With
 	Else
 		Dim As Integer ff = FreeFile_
-		Result = Open(PathFunction For Input Encoding "utf-32" As #ff)
-		If Result <> 0 Then Result = Open(PathFunction For Input Encoding "utf-16" As #ff)
-		If Result <> 0 Then Result = Open(PathFunction For Input Encoding "utf-8" As #ff)
-		If Result <> 0 Then Result = Open(PathFunction For Input As #ff)
+		#ifdef __USE_JNI__
+			If ReadUtf8Lines(PathFunction, Lines) Then
+				Result = -1
+			Else
+				Result = Open(PathFunction For Input Encoding "utf-32" As #ff)
+				If Result <> 0 Then Result = Open(PathFunction For Input Encoding "utf-16" As #ff)
+				If Result <> 0 Then Result = Open(PathFunction For Input Encoding "utf-8" As #ff)
+				If Result <> 0 Then Result = Open(PathFunction For Input As #ff)
+			End If
+		#else
+			Result = Open(PathFunction For Input Encoding "utf-32" As #ff)
+			If Result <> 0 Then Result = Open(PathFunction For Input Encoding "utf-16" As #ff)
+			If Result <> 0 Then Result = Open(PathFunction For Input Encoding "utf-8" As #ff)
+			If Result <> 0 Then Result = Open(PathFunction For Input As #ff)
+		#endif
 		If Result = 0 Then
 			inType = False
 			i = 0
@@ -9236,6 +9394,8 @@ End Sub
 Private Sub PostLoadFunctionsStatus(Finished As Boolean)
 	#if defined(__USE_GTK__) AndAlso Not defined(__FB_WIN32__)
 		g_idle_add(Cast(GSourceFunc, @LoadFunctionsStatusIdle), Cast(gpointer, IIf(Finished, 1, 0)))
+	#elseif defined(__USE_JNI__)
+		'Android: tmrIncludedNames_Timer, the main thread, shows it
 	#else
 		UpdateLoadFunctionsStatus Finished
 	#endif
@@ -9750,11 +9910,53 @@ End Function
 	End Function
 #endif
 
+'The files of a library (*.bi of the headers, *.bas of the sources) for the toolbox
+Private Sub LoadToolBoxHeaders(ByVal CtlLibrary As Library Ptr)
+	Dim As String f, IncludePath
+	IncludePath = GetFullPath(GetFullPath(CtlLibrary->HeadersFolder, CtlLibrary->Path))
+	If Not EndsWith(IncludePath, Slash) Then IncludePath &= Slash
+	f = Dir(IncludePath & "*.bi")
+	While f <> ""
+		LoadFunctions GetOSPath(IncludePath & f), LoadParam.OnlyFilePath, Comps, Globals.Enums, Globals.Functions, Globals.TypeProcedures, Globals.Args, , CtlLibrary
+		f = Dir()
+	Wend
+End Sub
+
+Private Sub LoadToolBoxSources(ByVal CtlLibrary As Library Ptr, ByRef Types As WStringOrStringList)
+	Dim As String f, IncludePath
+	IncludePath = GetFullPath(GetFullPath(CtlLibrary->SourcesFolder, CtlLibrary->Path))
+	If Not EndsWith(IncludePath, Slash) Then IncludePath &= Slash
+	f = Dir(IncludePath & "*.bas")
+	While f <> ""
+		LoadFunctions GetOSPath(IncludePath & f), LoadParam.OnlyFilePath, Types, Globals.Enums, Globals.Functions, Globals.TypeProcedures, Globals.Args, , CtlLibrary
+		f = Dir()
+	Wend
+End Sub
+
+#ifdef __USE_JNI__
+	Type AndroidToolBoxLoad
+		CtlLibrary As Library Ptr
+		Ended As Boolean
+	End Type
+
+	Private Sub LoadToolBoxFilesThread(ByVal Param As Any Ptr)
+		Dim As AndroidToolBoxLoad Ptr Load_ = Param
+		LoadToolBoxHeaders Load_->CtlLibrary
+		Load_->Ended = True
+	End Sub
+
+	'The sources are read when the IDE is open already, like the included files of a tab. The types of the toolbox
+	'(Comps) are all in the headers, the main thread uses them without a lock
+	Private Sub LoadToolBoxSourcesThread(ByVal Param As Any Ptr)
+		StartOfLoadFunctions
+		If Not FormClosing Then LoadToolBoxSources Param, Globals.Types
+		EndOfLoadFunctions
+	End Sub
+#endif
+
 Sub LoadToolBox(ForLibrary As Library Ptr = 0)
-	Dim As String f
 	Dim As Integer i, j
 	Dim As My.Sys.Drawing.Cursor cur
-	Dim As String IncludePath
 	Dim As UString MFF, Temp
 	Dim As UInteger Attr
 	Dim As Library Ptr MFFCtlLibrary
@@ -9877,20 +10079,16 @@ Sub LoadToolBox(ForLibrary As Library Ptr = 0)
 			Dim As String RcFile = Dir(RcFolder & "*.rc")
 			If RcFile <> "" Then LoadToolBoxIconNames RcFolder & RcFile
 		#endif
-		IncludePath = GetFullPath(GetFullPath(CtlLibrary->HeadersFolder, CtlLibrary->Path))
-		If Not EndsWith(IncludePath, Slash) Then IncludePath &= Slash
-		f = Dir(IncludePath & "*.bi")
-		While f <> ""
-			LoadFunctions GetOSPath(IncludePath & f), LoadParam.OnlyFilePath, Comps, Globals.Enums, Globals.Functions, Globals.TypeProcedures, Globals.Args, , CtlLibrary
-			f = Dir()
-		Wend
-		IncludePath = GetFullPath(GetFullPath(CtlLibrary->SourcesFolder, CtlLibrary->Path))
-		If Not EndsWith(IncludePath, Slash) Then IncludePath &= Slash
-		f = Dir(IncludePath & "*.bas")
-		While f <> ""
-			LoadFunctions GetOSPath(IncludePath & f), LoadParam.OnlyFilePath, Comps, Globals.Enums, Globals.Functions, Globals.TypeProcedures, Globals.Args, , CtlLibrary
-			f = Dir()
-		Wend
+		#ifdef __USE_JNI__
+			'Seconds on a phone: the main thread answers the system and draws the progress meanwhile
+			Dim As AndroidToolBoxLoad Load_
+			Load_.CtlLibrary = CtlLibrary
+			AndroidRunThread @LoadToolBoxFilesThread, @Load_, Load_.Ended
+			ThreadCounter(LoadThreadCreate(@LoadToolBoxSourcesThread, CtlLibrary, LoadThreadStack))
+		#else
+			LoadToolBoxHeaders CtlLibrary
+			LoadToolBoxSources CtlLibrary, Comps
+		#endif
 	Next i
 	Comps.Sort
 	Var iOld = -1, iNew = 0
@@ -12785,6 +12983,10 @@ Sub ShowLeft()
 		LeftPanelClosed = False
 	#endif
 	tabLeft.SetFocus
+	#if defined(__USE_UIKIT__) OrElse defined(__USE_JNI__)
+		'A finger makes the panel easily as narrow as its tabs: it did not open any more (ShowBottom)
+		If tabLeftWidth < tabLeft.ItemWidth(0) + 60 Then tabLeftWidth = tabLeft.ItemWidth(0) + 60
+	#endif
 	pnlLeft.Width = tabLeftWidth
 	pnlLeft.RequestAlign
 	splLeft.Visible = True
@@ -12813,6 +13015,9 @@ Sub ShowRight()
 		RightPanelClosed = False
 	#endif
 	tabRight.SetFocus
+	#if defined(__USE_UIKIT__) OrElse defined(__USE_JNI__)
+		If tabRightWidth < tabRight.ItemWidth(0) + 60 Then tabRightWidth = tabRight.ItemWidth(0) + 60
+	#endif
 	pnlRight.Width = tabRightWidth
 	pnlRight.RequestAlign
 	splRight.Visible = True
@@ -19827,6 +20032,9 @@ Sub lvEvents_ItemDblClick(ByRef Designer As My.Sys.Object, ByRef Sender As TreeL
 	Dim As TabWindow Ptr tb = tabRight.Tag
 	If tb = 0 OrElse tb->Des = 0 OrElse tb->Des->SelectedControl = 0 Then Exit Sub
 	If Item <> 0 Then FindEvent tb, tb->Des->SelectedControl, Item->Text(0)
+	#if defined(__USE_UIKIT__) OrElse defined(__USE_JNI__)
+		If Item <> 0 Then ShowEventCode tb
+	#endif
 End Sub
 
 Sub lvProperties_EndScroll(ByRef Designer As My.Sys.Object, ByRef Sender As TreeListView)
@@ -20692,7 +20900,13 @@ Sub tabCode_SelChange(ByRef Designer As My.Sys.Object, ByRef Sender As TabContro
 	If pfFind->cboFindRange.ItemIndex <> 2 Then
 		WLet(gSearchSave, "")
 	End If
-	If frmMain.ActiveControl <> tb And frmMain.ActiveControl <> @tb->txtCode Then tb->txtCode.SetFocus
+	If frmMain.ActiveControl <> tb And frmMain.ActiveControl <> @tb->txtCode Then
+		tb->txtCode.SetFocus
+		#if defined(__USE_UIKIT__) OrElse defined(__USE_JNI__)
+			'A view which is not shown yet does not take the focus: the items of the menus for the code stayed disabled
+			tb->txtCode.SetActiveInForm
+		#endif
+	End If
 	txtLabelProperty.Text = ""
 	txtLabelEvent.Text = ""
 	pnlPropertyValue.Visible = False
@@ -21539,7 +21753,65 @@ Sub ApplyToolBarSeparators
 	Next
 End Sub
 
+#if defined(__USE_UIKIT__) OrElse defined(__USE_JNI__)
+	'A phone on its side or with the keyboard of the screen: the toolbars and the bottom panel left no place for the editor
+	Sub FitShortWindow(NewWidth As Integer, NewHeight As Integer)
+		Static As Integer LastHeight
+		Static As Boolean bBarsHidden, bToolBarsHidden
+		'On its side with the keyboard only the editor has place: up to about 250 points are left on the biggest phones,
+		'without the keyboard it is 290 on the smallest ones
+		Dim As Boolean bHideBars = NewHeight < 280, bHideToolBars = bHideBars
+		#ifdef __USE_JNI__
+			'With the keyboard the bottom panel and the status bar are hidden too, the title bar of Android takes the place
+			'which iOS leaves for them. Only the height of the keyboard says it: during a turn the window has other heights
+			'for a while
+			Static As Integer LastWidth
+			Dim As Integer iKeyboard = frmMain.UnScaleY(KeyboardHeight)
+			Dim As Integer FullHeight = NewHeight + iKeyboard
+			'The height of the toolbars upright (0) and on its side (1): after a turn they have the rows of the old width yet
+			Static As Integer BarsHeight(1)
+			Dim As Boolean bTurned = NewWidth <> LastWidth
+			LastWidth = NewWidth
+			bHideBars = iKeyboard > 0
+			'On its side with the keyboard: the title bar is hidden too. Its menus are needed without the keyboard, it is back then
+			Static As Boolean bTitleHidden
+			If bTitleHidden <> CBool(bHideBars AndAlso CBool(NewWidth > FullHeight)) Then
+				bTitleHidden = Not bTitleHidden
+				ShowTitleBar Not bTitleHidden
+				'Only two lines of the code are left under the lists of the classes and the events
+				For j As Integer = 0 To TabPanels.Count - 1
+					Dim As TabControl Ptr ptabCode = @Cast(TabPanel Ptr, TabPanels.Item(j))->tabCode
+					For i As Integer = 0 To ptabCode->TabCount - 1
+						Cast(TabWindow Ptr, ptabCode->Tab(i))->tbrTop.Visible = Not bTitleHidden
+					Next
+				Next
+			End If
+			'Less than about ten lines of the editor are left under the rows of the toolbars
+			Dim As Integer iSide = IIf(NewWidth > FullHeight, 1, 0)
+			If Not bTurned AndAlso MainReBar.Visible Then BarsHeight(iSide) = MainReBar.Height
+			bHideToolBars = bHideBars AndAlso CBool(NewHeight - IIf(BarsHeight(iSide) > 0, BarsHeight(iSide), MainReBar.Height) < 260)
+		#endif
+		'A turn with the open keyboard: only the toolbars change, there is place for them upright
+		If bHideToolBars <> bToolBarsHidden Then
+			bToolBarsHidden = bHideToolBars
+			MainReBar.Visible = ShowMainToolBar AndAlso Not bHideToolBars
+		End If
+		If bHideBars <> bBarsHidden Then
+			bBarsHidden = bHideBars
+			pnlBottom.Visible = Not bHideBars
+			stBar.Visible = Not bHideBars
+		End If
+		If NewHeight < LastHeight AndAlso splBottom.Visible AndAlso NewHeight - IIf(MainReBar.Visible, MainReBar.Height, 0) - stBar.Height - pnlBottom.Height < 55 + 80 Then
+			If GetBottomClosedStyle Then CloseBottom Else SetBottomClosedStyle True
+		End If
+		LastHeight = NewHeight
+	End Sub
+#endif
+
 Sub frmMain_Resize(ByRef Designer As My.Sys.Object, ByRef sender As My.Sys.Object, NewWidth As Integer = -1, NewHeight As Integer = -1)
+	#if defined(__USE_UIKIT__) OrElse defined(__USE_JNI__)
+		If NewHeight > 0 Then FitShortWindow NewWidth, NewHeight
+	#endif
 	#ifndef __USE_GTK__
 		stBar.Panels[0]->Width = Max(stBar.Width - 50 - stBar.Panels[1]->Width - stBar.Panels[2]->Width - stBar.Panels[3]->Width  - stBar.Panels[4]->Width - stBar.Panels[5]->Width, 20)
 		prProgress.Left = stBar.Panels[0]->Width + stBar.Panels[1]->Width
