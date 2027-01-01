@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.visualfbeditor.ide">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Compile sends the project to the Web IDE Server of the desktop IDE (adb reverse tcp:8001 tcp:8001) -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -13,6 +12,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MyApplication">
         <activity android:name=".mffActivity"
+            android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode"
             android:windowSoftInputMode="adjustPan">
             <intent-filter>

@@ -1194,6 +1194,12 @@ End Function
 
 '''' GDI objects and DCs
 
+'The handles of GetStockObject. All the bits are compared: with only the bits 24-31 a 64-bit address of a brush of a canvas
+'(...7Fxxxxxx, one of 256) was taken for a stock brush too, the background of the editor was white then
+Private Function Win32CompatIsStockObject(ByVal h As Any Ptr) As Boolean
+	Return (CUInt(h) And Not CUInt(&hFF)) = &h7F000000
+End Function
+
 Private Function Win32CompatObject(ByVal h As Any Ptr) As Win32CompatObject Ptr
 	If h = 0 Then Return 0
 	For i As Integer = 0 To UBound(Win32CompatObjects)
@@ -1377,7 +1383,7 @@ End Function
 Private Function SelectObject(ByVal hdc As HDC, ByVal h As HGDIOBJ) As HGDIOBJ
 	Dim As Win32CompatDC Ptr dc = Win32CompatFindDC(hdc)
 	If dc = 0 OrElse h = 0 Then Return 0
-	If (CUInt(h) And &hFF000000) = &h7F000000 Then
+	If Win32CompatIsStockObject(h) Then
 		Select Case CInt(h) And &hFF
 		Case NULL_BRUSH, WHITE_BRUSH, BLACK_BRUSH, DC_BRUSH
 			Function = IIf(dc->NullBrush, GetStockObject(NULL_BRUSH), IIf(dc->DCBrush, GetStockObject(DC_BRUSH), Cast(Any Ptr, dc->Brush)))
@@ -1499,7 +1505,7 @@ Private Function Win32CompatBrushColor(ByVal hbr As HBRUSH) As Integer
 	Dim As Win32CompatObject Ptr o = Win32CompatObject(hbr)
 	If o Then Return o->Color
 	If CUInt(hbr) <= 31 Then Return GetSysColor(CInt(hbr) - 1)
-	If (CUInt(hbr) And &hFF000000) = &h7F000000 Then Return IIf((CInt(hbr) And &hFF) = BLACK_BRUSH, 0, &hFFFFFF)
+	If Win32CompatIsStockObject(hbr) Then Return IIf((CInt(hbr) And &hFF) = BLACK_BRUSH, 0, &hFFFFFF)
 	Return Cast(My.Sys.Drawing.Brush Ptr, hbr)->Color
 End Function
 

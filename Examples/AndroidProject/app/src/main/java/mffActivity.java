@@ -181,6 +181,20 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
         super.onCreate(savedInstanceState);
         updateNightMode(getResources().getConfiguration());
         setContentView(R.layout.activity_main);
+        fitSystemBars(this);
+        // Back does not close the activity: the forms of the native side stay in the process (onCreate makes them only
+        // once), a new activity was empty. The app goes to the background like with Home and comes back as it was.
+        // A shown second form (its title bar, formTitleBar) is closed first like with its close button.
+        // (Android 16 does not call onBackPressed any more with targetSdk 36)
+        getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                // the open list of a ComboBox first, then a dialog
+                if (closeSpinnerPopup(getWindow().getDecorView())) return;
+                if (closeTopFormBar(mffActivity.this)) return;
+                moveTaskToBack(true);
+            }
+        });
 
         // The forms of the native side are made when the activity is resumed: a MsgBox or a ShowModal of the program
         // (a nested message loop, modalRun) in onCreate would run the next steps of the life of the activity in it
@@ -217,7 +231,9 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
         }
         scannerIntentExtra = extra != null ? extra : "";
         if (action != null && !action.isEmpty()) {
-            registerReceiver(scannerReceiver, new IntentFilter(action));
+            // Android 14 (targetSdk 34): a receiver of the broadcasts of other apps needs RECEIVER_EXPORTED (2)
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(scannerReceiver, new IntentFilter(action), 2);
+            else registerReceiver(scannerReceiver, new IntentFilter(action));
             scannerReceiverRegistered = true;
         }
     }
@@ -338,6 +354,16 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
 
         // The title and the Up button in the action bar, the style of the form (Form.ApplyAndroidStyle)
         private void showForm(mffActivity main) {
+            fitSystemBars(this);
+            getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+                @Override
+                public void handleOnBackPressed() {
+                    // the open list of a ComboBox, then a full-screen dialog (ShowModal) over the form is closed first
+                    if (closeSpinnerPopup(getWindow().getDecorView())) return;
+                    if (instance != null && instance.closeTopFormBar(FormActivity.this)) return;
+                    close();
+                }
+            });
             setTitle(getIntent().getStringExtra("title"));
             if (getSupportActionBar() != null) getSupportActionBar().setDisplayHomeAsUpEnabled(true);
             Integer style = main.formStyles.get(form);
@@ -361,14 +387,6 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
         public boolean onSupportNavigateUp() {
             close();
             return true;
-        }
-
-        @Override
-        public void onBackPressed() {
-            // the open list of a ComboBox, then a full-screen dialog (ShowModal) over the form is closed first
-            if (closeSpinnerPopup(getWindow().getDecorView())) return;
-            if (instance != null && instance.closeTopFormBar(this)) return;
-            close();
         }
 
         @Override
@@ -465,15 +483,47 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
         }
     }
 
-    // Back does not close the activity: the forms of the native side stay in the process (onCreate makes them only
-    // once), a new activity was empty. The app goes to the background like with Home and comes back as it was.
-    // A shown second form (its title bar, formTitleBar) is closed first like with its close button
-    @Override
-    public void onBackPressed() {
-        // the open list of a ComboBox first, then a dialog
-        if (closeSpinnerPopup(getWindow().getDecorView())) return;
-        if (closeTopFormBar(this)) return;
-        moveTaskToBack(true);
+    // Android 15 with targetSdk 35 and newer draws the window under the bars of the system: the content stays between
+    // them and over the keyboard, the color of the theme is under the status bar as before (statusBarColor has no effect there)
+    private static void fitSystemBars(AppCompatActivity a) {
+        if (Build.VERSION.SDK_INT < 35 || a.getApplicationInfo().targetSdkVersion < 35) return;
+        View root = ((ViewGroup) a.getWindow().getDecorView()).getChildAt(0);
+        if (root == null) return;
+        TypedValue value = new TypedValue();
+        final android.graphics.Paint paint = new android.graphics.Paint();
+        paint.setColor(a.getTheme().resolveAttribute(android.R.attr.statusBarColor, value, true) ? value.data : Color.BLACK);
+        final int[] top = {0};
+        root.setBackground(new android.graphics.drawable.Drawable() {
+            @Override
+            public void draw(android.graphics.Canvas canvas) {
+                canvas.drawRect(0, 0, getBounds().width(), top[0], paint);
+            }
+
+            @Override
+            public void setAlpha(int alpha) {
+            }
+
+            @Override
+            public void setColorFilter(android.graphics.ColorFilter filter) {
+            }
+
+            @Override
+            public int getOpacity() {
+                return android.graphics.PixelFormat.TRANSLUCENT;
+            }
+        });
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public android.view.WindowInsets onApplyWindowInsets(View v, android.view.WindowInsets insets) {
+                android.graphics.Insets bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout()
+                        | android.view.WindowInsets.Type.ime());
+                top[0] = bars.top;
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                v.invalidate();
+                return android.view.WindowInsets.CONSUMED;
+            }
+        });
+        root.requestApplyInsets();
     }
 
     // The full-screen dialog (ShowModal, formTitleBar) shown last in the activity is closed like with its close button
@@ -1480,6 +1530,7 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
     public static class MffLayout extends AbsoluteLayout {
         android.graphics.Bitmap bitmap;
         android.graphics.Canvas canvas;
+        boolean repaintBeforeDraw;
         final android.graphics.Path path = new android.graphics.Path();
         // The view takes the text of the soft keyboard (setKeyEvent): the characters go to onViewKey
         boolean textInput;
@@ -1608,7 +1659,22 @@ public class mffActivity extends AppCompatActivity implements View.OnClickListen
                 bitmap = null;
                 canvas = null;
             }
-            if (getContext() instanceof mffActivity) ((mffActivity) getContext()).canvasRepaint(this);
+            if (!(getContext() instanceof mffActivity)) return;
+            // The new bitmap is empty: it is painted before the next frame. With only a posted repaint this frame was
+            // drawn first, without the text (EditControl was white until the busy thread came to the repaint)
+            if (repaintBeforeDraw) return;
+            repaintBeforeDraw = true;
+            final android.view.ViewTreeObserver.OnPreDrawListener listener = new android.view.ViewTreeObserver.OnPreDrawListener() {
+                @Override
+                public boolean onPreDraw() {
+                    getViewTreeObserver().removeOnPreDrawListener(this);
+                    repaintBeforeDraw = false;
+                    if (canvas != null) ((mffActivity) getContext()).onPaint(MffLayout.this);
+                    return true;
+                }
+            };
+            getViewTreeObserver().addOnPreDrawListener(listener);
+            invalidate();
         }
 
         @Override

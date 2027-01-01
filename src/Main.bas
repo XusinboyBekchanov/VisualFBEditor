@@ -11518,6 +11518,8 @@ Sub ShowBottom()
 		BottomPanelClosed = False
 	#endif
 	ptabBottom->SetFocus
+	'The splitter can make the panel as low as its tabs (easily with a finger): it did not open any more
+	If tabBottomHeight < ptabBottom->ItemHeight(0) + 60 Then tabBottomHeight = ptabBottom->ItemHeight(0) + 60
 	pnlBottom.Height = tabBottomHeight
 	pnlBottom.RequestAlign
 	splBottom.Visible = True
