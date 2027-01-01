@@ -526,6 +526,9 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 	Case "CommandPrompt":                       ThreadCounter(ThreadCreate_(@RunCmd))
 	Case "AddFromTemplates":                    AddFromTemplates
 	Case "AddFilesToProject":                   AddFilesToProject
+	#ifdef __USE_WINAPI__
+		Case "AddComReference":                 AddComReference
+	#endif
 	Case "Rename":                              RenameFile
 	Case "RemoveFileFromProject":               RemoveFileFromProject
 	Case "DeleteFileFromDisk":                  DeleteFileFromDisk
@@ -1542,6 +1545,8 @@ Sub mClick(ByRef Designer_ As My.Sys.Object, Sender As My.Sys.Object)
 	Case "VisualFBEditorRepository":        OpenUrl "https://github.com/XusinboyBekchanov/VisualFBEditor"
 	Case "VisualFBEditorWiKi":              OpenUrl "https://github.com/XusinboyBekchanov/VisualFBEditor/wiki"
 	Case "VisualFBEditorDiscussions":       OpenUrl "https://github.com/XusinboyBekchanov/VisualFBEditor/discussions"
+	Case "VisualFBEditorForum":             OpenUrl "https://www.freebasic.net/forum/viewtopic.php?t=27284"
+	Case "MyFbFrameworkForum":              OpenUrl "https://www.freebasic.net/forum/viewtopic.php?t=28397"
 	Case "MyFbFrameworkRepository":         OpenUrl "https://github.com/XusinboyBekchanov/MyFbFramework"
 	Case "MyFbFrameworkWiKi":               OpenUrl "https://github.com/XusinboyBekchanov/MyFbFramework/wiki"
 	Case "MyFbFrameworkDiscussions":        OpenUrl "https://github.com/XusinboyBekchanov/MyFbFramework/discussions"
@@ -1567,3 +1572,5 @@ MsgBox ErrDescription(Err) & " (" & Err & ") " & _
 #ifdef __USE_JNI__
 	EndOfMainCode:
 #endif
+'Only procedures. Last: the names of the COM headers of mff (TypeName...) are in the way of the other files
+#include once "frmReferences.frm"

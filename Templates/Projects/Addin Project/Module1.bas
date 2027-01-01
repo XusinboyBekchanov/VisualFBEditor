@@ -1,14 +1,14 @@
 ﻿#ifdef __FB_WIN32__
 	#ifdef __FB_64BIT__
-		'#Compile -dll -x "../../AddIns/My Add-In (x64).dll" "My Add-In.rc"
+		'#Compile -dll -x "{IDEPath}/AddIns/My Add-In (x64).dll"
 	#else
-		'#Compile -dll -x "../../AddIns/My Add-In (x32).dll" "My Add-In.rc"
+		'#Compile -dll -x "{IDEPath}/AddIns/My Add-In (x32).dll"
 	#endif
 #else
 	#ifdef __FB_64BIT__
-		'#Compile -dll -x "../../AddIns/MyAddInx64.so"
+		'#Compile -dll -x "{IDEPath}/AddIns/MyAddInx64.so"
 	#else
-		'#Compile -dll -x "../../AddIns/MyAddInx32.so"
+		'#Compile -dll -x "{IDEPath}/AddIns/MyAddInx32.so"
 	#endif
 #endif
 

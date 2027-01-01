@@ -65,7 +65,7 @@ Using My.Sys.Forms
 		With lblProcess
 			.Name = "lblProcess"
 			.Text = ""
-			.SetBounds 18, 366, 380, 30
+			.SetBounds 18, 366, 380, 42
 			.BackColor = 0
 			.Font.Color = 16777215
 			.Font.Size = 8
@@ -115,6 +115,41 @@ Using My.Sys.Forms
 Private Sub frmSplash.lblImage_Click_(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
 	(*Cast(frmSplash Ptr, Sender.Designer)).lblImage_Click(Sender)
 End Sub
+'A path has no spaces where the label could wrap it: a long one is divided after the separators of the folders
+Sub frmSplash.ShowPath(ByRef Path As WString)
+	Dim As UString sResult, sLine, sPart
+	Dim As Integer iStart = 1, n = Len(Path)
+	#ifdef __USE_WINAPI__
+		Dim As HDC Dc = GetDC(lblProcess.Handle)
+		Dim As HGDIOBJ OldFont = SelectObject(Dc, lblProcess.Font.Handle)
+		Dim As Rect rc
+		Dim As ..Size sz
+		GetClientRect lblProcess.Handle, @rc
+	#endif
+	Dim As Boolean bFits
+	For i As Integer = 1 To n
+		If i < n AndAlso Path[i - 1] <> Asc("/") AndAlso Path[i - 1] <> Asc("\") Then Continue For
+		sPart = Mid(Path, iStart, i - iStart + 1)
+		iStart = i + 1
+		#ifdef __USE_WINAPI__
+			GetTextExtentPoint32W Dc, sLine & sPart, Len(sLine & sPart), @sz
+			bFits = sz.cx <= rc.Right
+		#else
+			bFits = Len(sLine & sPart) <= 56
+		#endif
+		If sLine <> "" AndAlso Not bFits Then
+			sResult &= sLine & WChr(13, 10)
+			sLine = ""
+		End If
+		sLine &= sPart
+	Next
+	#ifdef __USE_WINAPI__
+		SelectObject Dc, OldFont
+		ReleaseDC lblProcess.Handle, Dc
+	#endif
+	lblProcess.Text = sResult & sLine
+End Sub
+
 Private Sub frmSplash.lblImage_Click(ByRef Sender As Control)
 	Me.CloseForm
 End Sub

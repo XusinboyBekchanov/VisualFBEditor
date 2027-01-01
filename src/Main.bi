@@ -209,6 +209,8 @@ Common Shared As Boolean AutoSaveSession, SessionOpened
 Common Shared As Boolean AddRelativePathsToRecent
 Common Shared As Boolean UseMakeOnStartWithCompile
 Common Shared As Boolean CreateNonStaticEventHandlers, CreateFormTypesWithoutTypeWord
+'Delete and Backspace: with the procedure of an event also its Declare and the line that sets the event are removed
+Common Shared As Boolean RemoveBindingsOfDeletedEventHandlers
 Common Shared As Boolean PlaceStaticEventHandlersAfterTheConstructor, CreateStaticEventHandlersWithAnUnderscoreAtTheBeginning, CreateEventHandlersWithoutStaticEventHandlerIfEventAllowsIt
 Common Shared As Boolean LimitDebug, DisplayWarningsInDebug, TurnOnEnvironmentVariables
 Common Shared As Boolean UseDebugger, ParameterInfoShow, LockControls
@@ -224,6 +226,15 @@ Common Shared As Boolean mTabSelChangeByError
 'The compilation in progress: End stops it (CompileStopped), on Windows the job of its processes is terminated, on
 'Linux and macOS its process group (CompilePid)
 Common Shared As Boolean CompileRunning, CompileStopped
+'The number of the starts with compile: a start whose program was ended by the next one does not change its buttons
+Common Shared As Integer CompileAndRunCount
+#ifdef __USE_WINAPI__
+	Declare Sub SetProgramRunning(ProcessId As ULong, bRunning As Boolean, hProcess As Any Ptr = 0)
+	'The process that End terminates after the last started one has ended, 0 - there is none
+	Declare Function LastRunningProcess() As Any Ptr
+#endif
+'The buttons after a program has ended: End stays while another program started by the IDE runs
+Declare Sub ChangeEnabledAfterRun()
 'The tab whose code was compiled as Untitled.bas of the temporary folder (GetMainFile of TabWindow.bas: a file not saved
 'or a modified main file of a project): the debuggers find its breakpoints and its lines with TabOfSourceFile
 Common Shared As Any Ptr UntitledCompiledTab
@@ -254,7 +265,7 @@ Common Shared As Boolean WebCompileAndroidConsole
 	'WebIDE_lib.js); 0 - the main file was not compiled
 	Declare Function RunWebPage Alias "WEBRUNPAGE"(MainFile As String) As Long
 #endif
-Common Shared As Boolean DisplayMenuIcons, ShowMainToolBar, DarkMode, ShowStandardToolBar, ShowEditToolBar, ShowProjectToolBar, ShowFormatToolBar, ShowBuildToolBar, ShowDebugToolBar, ShowRunToolBar
+Common Shared As Boolean DisplayMenuIcons, ShowMainToolBar, ShortTitle, DarkMode, ShowStandardToolBar, ShowEditToolBar, ShowProjectToolBar, ShowFormatToolBar, ShowBuildToolBar, ShowDebugToolBar, ShowRunToolBar
 Common Shared As Boolean ShowKeywordsToolTip, ShowTooltipsAtTheTop, ShowHorizontalSeparatorLines, ShowHolidayFrame, ShowTipoftheDay
 'The picture of the holiday frame ("" - Resources/Frame.png) and its opacity in percent (1-100)
 Common Shared As WString Ptr HolidayFrameImage
@@ -415,6 +426,11 @@ Common Shared As Boolean ShowErrors, ShowWarnings, ShowInfos
 
 Declare Sub AddProblem(ByRef Text As WString, ByRef ImageKey As WString, ByRef LineNumber As WString, ByRef FileName As WString)
 Declare Sub ClearProblems
+#ifdef __USE_WINAPI__
+	Declare Sub AddComReference 'frmReferences.frm
+#endif
+Declare Function GetIncludeHint(ByRef sName As WString) As UString 'IncludeHints.bas
+Declare Function GetErrorIncludeHint(ByRef ErrorText As WString) As UString
 Declare Function ProblemsCount As Integer
 Declare Function ProblemRow(Index As Integer) As MessageRow Ptr
 Declare Sub ShowProblems
@@ -466,6 +482,9 @@ Declare Function GetChangedCommas(ByRef Value As WString, FromSecond As Boolean 
 Declare Function GetFileName(ByRef FileName As WString, WithExtension As Boolean = True) As UString
 Declare Function GetExeFileName(ByRef FileName As WString, ByRef sLine As WString) As UString
 Declare Function GetCompileTarget(ByRef CompileWith As WString) As String
+#ifdef __USE_WINAPI__
+	Declare Function GetForeignSystem(ByRef ExeFileName As WString, ByRef Arguments As WString) As String
+#endif
 Declare Function IsExeTarget(ByRef TargetName As String) As Boolean
 
 'The programs of the NT native subsystem of Windows (Project Properties > Subsystem): fbc -c, then ld of the compiler

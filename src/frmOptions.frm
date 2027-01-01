@@ -711,6 +711,21 @@ pfOptions = @fOptions
 			.SetBounds 0, 98, 190, 21
 			.Parent = @vbxGeneral
 		End With
+		' chkAssociateVfp
+		With chkAssociateVfp
+			.Name = "chkAssociateVfp"
+			.Text = ML("Open projects (*.vfp) with Visual FB Editor in Explorer")
+			.TabIndex = 104
+			.ExtraMargins.Top = 0
+			.Align = DockStyle.alTop
+			.Constraints.Height = 21
+			.AutoSize = True
+			.SetBounds 0, 119, 190, 21
+			#ifndef __USE_WINAPI__
+				.Visible = False
+			#endif
+			.Parent = @vbxGeneral
+		End With
 		' grbIncludePaths
 		With grbIncludePaths
 			.Name = "grbIncludePaths"
@@ -1783,6 +1798,17 @@ pfOptions = @fOptions
 			.Constraints.Height = 21
 			.AutoSize = True
 			.SetBounds 10, 81, 145, 21
+			.Parent = @grbThemes
+		End With
+		' chkShortTitle
+		With chkShortTitle
+			.Name = "chkShortTitle"
+			.Text = ML("Show only the names of the file and the project in the title")
+			.Align = DockStyle.alTop
+			.TabIndex = 300
+			.Constraints.Height = 21
+			.AutoSize = True
+			.SetBounds 10, 101, 330, 21
 			.Parent = @grbThemes
 		End With
 		'chkShowToolBoxLocal
@@ -3235,6 +3261,15 @@ pfOptions = @fOptions
 			.Text = "100"
 			.Parent = @pnlAutoSaveCharMax
 		End With
+		' chkRemoveBindingsOfDeletedEventHandlers
+		With chkRemoveBindingsOfDeletedEventHandlers
+			.Name = "chkRemoveBindingsOfDeletedEventHandlers"
+			.Text = ML("Remove the declaration and the binding of a deleted event handler")
+			.TabIndex = 307
+			.SetBounds 12, 243, 400, 24
+			.Designer = @This
+			.Parent = @pnlDesigner
+		End With
 		' chkCreateEventHandlersWithoutStaticEventHandlerIfEventAllowsIt
 		With chkCreateEventHandlersWithoutStaticEventHandlerIfEventAllowsIt
 			.Name = "chkCreateEventHandlersWithoutStaticEventHandlerIfEventAllowsIt"
@@ -3901,12 +3936,16 @@ Sub frmOptions.LoadSettings()
 		.chkAutoCreateRC.Checked = AutoCreateRC
 		.chkAutoCreateBakFiles.Checked = AutoCreateBakFiles
 		.chkAutoSaveSession.Checked = AutoSaveSession
+		#ifdef __USE_WINAPI__
+			.chkAssociateVfp.Checked = IsVfpAssociated()
+		#endif
 		.chkAddRelativePathsToRecent.Checked = AddRelativePathsToRecent
 		.chkCreateNonStaticEventHandlers.Checked = CreateNonStaticEventHandlers
 		.chkPlaceStaticEventHandlersAfterTheConstructor.Checked = PlaceStaticEventHandlersAfterTheConstructor
 		.chkCreateStaticEventHandlersWithAnUnderscoreAtTheBeginning.Checked = CreateStaticEventHandlersWithAnUnderscoreAtTheBeginning
 		.chkCreateEventHandlersWithoutStaticEventHandlerIfEventAllowsIt.Checked = CreateEventHandlersWithoutStaticEventHandlerIfEventAllowsIt
 		.chkCreateFormTypesWithoutTypeWord.Checked = CreateFormTypesWithoutTypeWord
+		.chkRemoveBindingsOfDeletedEventHandlers.Checked = RemoveBindingsOfDeletedEventHandlers
 		.chkCreateNonStaticEventHandlers_Click(.chkCreateNonStaticEventHandlers)
 		.optMainFileFolder.Checked = OpenCommandPromptInMainFileFolder
 		.optInFolder.Checked = Not OpenCommandPromptInMainFileFolder
@@ -3942,6 +3981,7 @@ Sub frmOptions.LoadSettings()
 		.cboLanguage.Clear
 		.chkDisplayIcons.Checked = DisplayMenuIcons
 		.chkShowMainToolbar.Checked = ShowMainToolBar
+		.chkShortTitle.Checked = ShortTitle
 		.chkDarkMode.Checked = DarkMode
 		'.chkShowToolBoxLocal.Checked = gLocalToolBox
 		.chkShowPropLocal.Checked = gLocalProperties
@@ -4847,12 +4887,19 @@ Private Sub frmOptions.cmdApply_Click(ByRef Designer As My.Sys.Object, ByRef Sen
 		AutoCreateRC = .chkAutoCreateRC.Checked
 		AutoCreateBakFiles = .chkAutoCreateBakFiles.Checked
 		AutoSaveSession = .chkAutoSaveSession.Checked
+		#ifdef __USE_WINAPI__
+			If .chkAssociateVfp.Checked <> IsVfpAssociated() Then
+				If Not AssociateVfp(.chkAssociateVfp.Checked) Then MsgBox ML("The opening of *.vfp could not be changed"), , mtWarning
+				.chkAssociateVfp.Checked = IsVfpAssociated()
+			End If
+		#endif
 		AddRelativePathsToRecent = .chkAddRelativePathsToRecent.Checked
 		CreateNonStaticEventHandlers = .chkCreateNonStaticEventHandlers.Checked
 		PlaceStaticEventHandlersAfterTheConstructor = .chkPlaceStaticEventHandlersAfterTheConstructor.Checked
 		CreateEventHandlersWithoutStaticEventHandlerIfEventAllowsIt = .chkCreateEventHandlersWithoutStaticEventHandlerIfEventAllowsIt.Checked
 		CreateStaticEventHandlersWithAnUnderscoreAtTheBeginning = .chkCreateStaticEventHandlersWithAnUnderscoreAtTheBeginning.Checked
 		CreateFormTypesWithoutTypeWord = .chkCreateFormTypesWithoutTypeWord.Checked
+		RemoveBindingsOfDeletedEventHandlers = .chkRemoveBindingsOfDeletedEventHandlers.Checked
 		OpenCommandPromptInMainFileFolder = .optMainFileFolder.Checked
 		WLet(CommandPromptFolder, .txtInFolder.Text)
 		If .cboDefaultProjectFile.ItemIndex = -1 Then
@@ -4921,6 +4968,7 @@ Private Sub frmOptions.cmdApply_Click(ByRef Designer As My.Sys.Object, ByRef Sen
 		InterfaceFontSize = .InterfFontSize
 		DisplayMenuIcons = .chkDisplayIcons.Checked
 		ShowMainToolBar = .chkShowMainToolbar.Checked
+		ShortTitle = .chkShortTitle.Checked
 		DarkMode = .chkDarkMode.Checked
 		'gLocalToolBox = .chkShowToolBoxLocal.Checked
 		gLocalProperties = .chkShowPropLocal.Checked
@@ -5163,6 +5211,7 @@ Private Sub frmOptions.cmdApply_Click(ByRef Designer As My.Sys.Object, ByRef Sen
 		piniSettings->WriteBool "Options", "CreateStaticEventHandlersWithAnUnderscoreAtTheBeginning", CreateStaticEventHandlersWithAnUnderscoreAtTheBeginning
 		piniSettings->WriteBool "Options", "CreateEventHandlersWithoutStaticEventHandlerIfEventAllowsIt", CreateEventHandlersWithoutStaticEventHandlerIfEventAllowsIt
 		piniSettings->WriteBool "Options", "CreateFormTypesWithoutTypeWord", CreateFormTypesWithoutTypeWord
+		piniSettings->WriteBool "Options", "RemoveBindingsOfDeletedEventHandlers", RemoveBindingsOfDeletedEventHandlers
 		piniSettings->WriteBool "Options", "OpenCommandPromptInMainFileFolder", OpenCommandPromptInMainFileFolder
 		piniSettings->WriteString "Options", "CommandPromptFolder", *CommandPromptFolder
 		piniSettings->WriteBool "Options", "SyntaxHighlightingIdentifiers", SyntaxHighlightingIdentifiers
@@ -5185,11 +5234,13 @@ Private Sub frmOptions.cmdApply_Click(ByRef Designer As My.Sys.Object, ByRef Sen
 		
 		piniSettings->WriteBool "Options", "DisplayMenuIcons", DisplayMenuIcons
 		piniSettings->WriteBool "Options", "ShowMainToolbar", ShowMainToolBar
+		piniSettings->WriteBool "Options", "ShortTitle", ShortTitle
 		piniSettings->WriteBool "Options", "DarkMode", DarkMode
 		'piniSettings->WriteBool "Options", "ShowToolBoxLocal", gLocalToolBox
 		piniSettings->WriteBool("Options", "PropertiesLocal", gLocalProperties) 'David Change
 		pfrmMain->Menu->ImagesList = IIf(DisplayMenuIcons, pimgList, 0)
 		MainReBar.Visible = ShowMainToolBar
+		If ptabCode->SelectedTab <> 0 Then Cast(TabWindow Ptr, ptabCode->SelectedTab)->UpdateMainCaption
 		pfrmMain->RequestAlign
 		SetDarkMode DarkMode, False
 		#ifdef __USE_WINAPI__

@@ -575,6 +575,9 @@ Namespace My.Sys.Forms
 		Declare Sub ChangePos(CharTo As Integer)
 		Declare Function InStartOfLine(i As Integer, X As Integer, Y As Integer) As Boolean
 		Declare Function InCollapseRect(i As Integer, X As Integer, Y As Integer) As Boolean
+		Declare Function InCollapsedMark(i As Integer, X As Integer, Y As Integer) As Boolean
+		Declare Function RegionLineFromPoint(i As Integer, X As Integer, Y As Integer) As Integer
+		Declare Sub DeleteSelectedText(ByRef Comment As WString)
 		Declare Function InIncludeFileRect(i As Integer, X As Integer, Y As Integer) As Boolean
 		Declare Function HasRealSelection() As Boolean
 		Declare Function PointIsInsideSelection(X As Integer, Y As Integer) As Boolean
@@ -837,6 +840,8 @@ Namespace My.Sys.Forms
 		OnLineAdding              As Sub(ByRef Designer As My.Sys.Object, ByRef Sender As EditControl, ByVal CurrentLine As Integer)
 		OnLineAdded               As Sub(ByRef Designer As My.Sys.Object, ByRef Sender As EditControl, ByVal CurrentLine As Integer)
 		OnLineRemoving            As Sub(ByRef Designer As My.Sys.Object, ByRef Sender As EditControl, ByVal CurrentLine As Integer)
+		'The selected text is deleted by Delete or Backspace; Handled - the handler has deleted it itself
+		OnDeletingSelection       As Sub(ByRef Designer As My.Sys.Object, ByRef Sender As EditControl, ByRef Comment As WString, ByRef Handled As Boolean)
 		OnLineRemoved             As Sub(ByRef Designer As My.Sys.Object, ByRef Sender As EditControl, ByVal CurrentLine As Integer)
 		OnUndoing                 As Sub(ByRef Designer As My.Sys.Object, ByRef Sender As EditControl)
 		OnTextChanging            As Sub(ByRef Designer As My.Sys.Object, ByRef Sender As EditControl)

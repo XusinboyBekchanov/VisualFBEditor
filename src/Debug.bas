@@ -4493,8 +4493,15 @@ runtype = RTOFF
 		'Set the priority class
 		pclass = NORMAL_PRIORITY_CLASS Or CREATE_NEW_CONSOLE Or DEBUG_PROCESS Or DEBUG_ONLY_THIS_PROCESS
 		'Start the program
-		If CreateProcess(exename, @cmdl, ByVal NULL, ByVal NULL, False, pclass, _
-			NULL, @workdir, @sinfo, @pinfo) Then
+		#ifdef __USE_WINAPI__
+			Dim As WString Ptr OldPath = RunPathBegin()
+		#endif
+		Dim As Long bStarted = CreateProcess(exename, @cmdl, ByVal NULL, ByVal NULL, False, pclass, _
+			NULL, @workdir, @sinfo, @pinfo)
+		#ifdef __USE_WINAPI__
+			RunPathEnd OldPath
+		#endif
+		If bStarted Then
 			'Wait
 			WaitForSingleObject pinfo.hProcess, 10
 			dbgprocid=pinfo.dwProcessId
@@ -15572,7 +15579,14 @@ End Sub
 			si.hStdError   = hWriteChildPipe
 			si.hStdInput   = hReadChildPipe
 			
-			If CreateProcess(0, *szCmd & " " & *szCmdParam & " " & *szCmdParam2, 0, 0, True, DETACHED_PROCESS, 0, 0, @si, @pi) = 0 Then
+			#ifdef __USE_WINAPI__
+				Dim As WString Ptr OldPath = RunPathBegin()
+			#endif
+			Dim As Long bStarted = CreateProcess(0, *szCmd & " " & *szCmdParam & " " & *szCmdParam2, 0, 0, True, DETACHED_PROCESS, 0, 0, @si, @pi)
+			#ifdef __USE_WINAPI__
+				RunPathEnd OldPath
+			#endif
+			If bStarted = 0 Then
 				MessageBox(0,"Error creating a child process","",MB_ICONERROR)
 			End If
 			CloseHandle(hWriteChildPipe)
@@ -18012,6 +18026,9 @@ Sub RunWithDebug(Debugger As String = "", ByRef ProjectFileName As WString, ByRe
 			If GetFullPathNameW(@exename, 300, @FullExeName, NULL) > 0 Then exename = FullExeName
 		#endif
 		mainfolder = GetFolderName(MainFile)
+		#ifdef __USE_WINAPI__
+			SetRunDllFolder exename, FirstLine & " " & CompileLine
+		#endif
 		'#EndIf
 		'Attach to Process: the program and its folder (the sources without path are in it, not in the folder of the file of the IDE)
 		If AttachPid <> 0 Then exename = AttachExe: mainfolder = GetFolderName(AttachExe)
@@ -18029,6 +18046,18 @@ Sub RunWithDebug(Debugger As String = "", ByRef ProjectFileName As WString, ByRe
 		ThreadsLeave()
 		Exit Sub
 	End If
+	#ifdef __USE_WINAPI__
+		If AttachPid = 0 AndAlso GetForeignSystem(exename, CompileLine & " " & FirstLine) <> "" Then
+			ThreadsEnter()
+			ShowMessages(Time & ": " & ML("A program for another system can not be debugged here, it is run without the debugger"))
+			ThreadsLeave()
+			RunPr Debugger, ProjectFileName, ProjectCommandLineArguments, MainFile, CompileLine, FirstLine
+			ThreadsEnter()
+			ChangeEnabledDebug True, False, False
+			ThreadsLeave()
+			Exit Sub
+		End If
+	#endif
 	#ifdef __USE_EXTERNAL_DEBUGGERS__
 		'Integrated LLDB Debugger, the interfaces MI and DAP: this thread waits for the end of the debugger
 		Dim As UString DbgArguments = Trim(*RunArguments & " " & ProjectCommandLineArguments)
@@ -18248,7 +18277,14 @@ Sub RunWithDebug(Debugger As String = "", ByRef ProjectFileName As WString, ByRe
 			pClass = CREATE_UNICODE_ENVIRONMENT Or CREATE_NEW_CONSOLE
 			Dim As WString Ptr pEnv = NULL
 			If TurnOnEnvironmentVariables AndAlso *EnvironmentVariables <> "" Then WLet(pEnv, *EnvironmentVariables & Chr(0))
-			If CreateProcessW(@exename, CmdL, ByVal NULL, ByVal NULL, False, pClass, pEnv, Workdir, @SInfo, @pinfo) Then
+			#ifdef __USE_WINAPI__
+				Dim As WString Ptr OldPath = RunPathBegin()
+			#endif
+			Dim As Long bStarted = CreateProcessW(@exename, CmdL, ByVal NULL, ByVal NULL, False, pClass, pEnv, Workdir, @SInfo, @pinfo)
+			#ifdef __USE_WINAPI__
+				RunPathEnd OldPath
+			#endif
+			If bStarted Then
 				WaitForSingleObject pinfo.hProcess, INFINITE
 				GetExitCodeProcess(pinfo.hProcess, @ExitCode)
 				CloseHandle(pinfo.hProcess)

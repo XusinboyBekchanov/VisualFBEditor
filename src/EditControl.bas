@@ -6653,6 +6653,44 @@ Namespace My.Sys.Forms
 		'Y >= (i - VScrollPos) * dwCharY + 3 AndAlso Y <= (i - VScrollPos) * dwCharY + 12) AndAlso _
 	End Function
 	
+	'Over the "'...'" at the end of a collapsed line
+	Function EditControl.InCollapsedMark(i As Integer, X As Integer, Y As Integer) As Boolean
+		Dim As EditControlLine Ptr ECLine = Content.Lines.Items[i]
+		If Not ECLine->Collapsed OrElse Not EndsWith(*ECLine->Text, "'...'") Then Return False
+		Dim As Integer CodePane = IIf((bDividedX AndAlso X < iDividedX) OrElse (bDividedY AndAlso Y < iDividedY), 0, 1)
+		Dim As Integer iLeft = LeftMargin - IIf(CodePane = 0, HScrollPosLeft, HScrollPosRight) * dwCharX + IIf(bDividedX AndAlso CodePane = 1, iDividedX + 7, 0)
+		If X < LeftMargin + IIf(bDividedX AndAlso CodePane = 1, iDividedX + 7, 0) Then Return False
+		Return X >= iLeft + TextWidth(GetTabbedText(.Left(*ECLine->Text, Len(*ECLine->Text) - 5))) AndAlso X <= iLeft + TextWidth(GetTabbedText(*ECLine->Text))
+	End Function
+	
+	'The line of the "'#Region" whose "'#Region" or "'#End Region" (without the name) is at the point, -1 - another place
+	Function EditControl.RegionLineFromPoint(i As Integer, X As Integer, Y As Integer) As Integer
+		Dim As EditControlLine Ptr ECLine = Content.Lines.Items[i]
+		If ECLine->ConstructionIndex <> C_P_Region OrElse X < LeftMargin + IIf(bDividedX AndAlso X > iDividedX, iDividedX + 7, 0) Then Return -1
+		Dim As Integer iIndent = Len(*ECLine->Text) - Len(LTrim(*ECLine->Text, Any !"\t ")), iNested
+		Dim As Integer CharIdx = CharIndexFromPoint(X, Y)
+		If CharIdx < iIndent OrElse CharIdx >= iIndent + Len(IIf(ECLine->ConstructionPart = 2, "'#End Region", "'#Region")) Then Return -1
+		If ECLine->ConstructionPart = 0 Then Return i
+		For j As Integer = i - 1 To 0 Step -1
+			ECLine = Content.Lines.Items[j]
+			If ECLine->ConstructionIndex <> C_P_Region Then Continue For
+			If ECLine->ConstructionPart = 2 Then
+				iNested += 1
+			ElseIf iNested = 0 Then
+				Return j
+			Else
+				iNested -= 1
+			End If
+		Next
+		Return -1
+	End Function
+	
+	Sub EditControl.DeleteSelectedText(ByRef Comment As WString)
+		Dim As Boolean Handled
+		If OnDeletingSelection Then OnDeletingSelection(*Designer, This, Comment, Handled)
+		If Not Handled Then ChangeText "", 0, Comment
+	End Sub
+	
 	Function EditControl.InStartOfLine(i As Integer, X As Integer, Y As Integer) As Boolean
 		Var CodePaneX = IIf(bDividedX AndAlso X > iDividedX, iDividedX + 7, 0)
 		Return CInt(X > CodePaneX AndAlso X <= dwCharY + CodePaneX)
@@ -8090,7 +8128,7 @@ Namespace My.Sys.Forms
 				ElseIf InStartOfLine(iCursorLine, UnScaleX(poPoint.X), UnScaleY(poPoint.Y)) Then
 					msg.Result = Cast(LRESULT, SetCursor(hHand))
 					Return
-				ElseIf InCollapseRect(iCursorLine, UnScaleX(poPoint.X), UnScaleY(poPoint.Y)) Then
+				ElseIf InCollapseRect(iCursorLine, UnScaleX(poPoint.X), UnScaleY(poPoint.Y)) OrElse InCollapsedMark(iCursorLine, UnScaleX(poPoint.X), UnScaleY(poPoint.Y)) Then
 					msg.Result = Cast(LRESULT, SetCursor(hHand))
 					Return
 				ElseIf Not bShifted AndAlso HasRealSelection() AndAlso PointIsInsideSelection(UnScaleX(poPoint.X), UnScaleY(poPoint.Y)) Then
@@ -8344,7 +8382,7 @@ Namespace My.Sys.Forms
 					If FSelEndLine = Content.Lines.Count - 1 And FSelEndChar = Len(*Cast(EditControlLine Ptr, Content.Lines.Item(Content.Lines.Count - 1))->Text) And FSelStartLine = FSelEndLine And FSelStartChar = FSelEndChar Then
 						Return
 					ElseIf FSelStartLine <> FSelEndLine Or FSelStartChar <> FSelEndChar Then
-						ChangeText "", 0, "Belgilangan matnni o`chirish"
+						DeleteSelectedText "Belgilangan matnni o`chirish"
 					ElseIf bCtrl Then
 						WordRight
 						ChangeText "", 0, "Olddagi so`zni o`chirish"
@@ -8357,7 +8395,7 @@ Namespace My.Sys.Forms
 					If FSelStartLine = 0 And FSelEndLine = 0 And FSelStartChar = 0 And FSelEndChar = 0 Then
 						Return
 					ElseIf FSelStartLine <> FSelEndLine Or FSelStartChar <> FSelEndChar Then
-						ChangeText "", 0, "Belgilangan matn o`chirildi"
+						DeleteSelectedText "Belgilangan matn o`chirildi"
 					ElseIf bCtrl Then
 						WordLeft
 						ChangeText "", 0, "Ortdagi so`z o`chirildi"
@@ -8738,7 +8776,7 @@ Namespace My.Sys.Forms
 				If FSelStartLine = 0 And FSelEndLine = 0 And FSelStartChar = 0 And FSelEndChar = 0 Then
 					Return
 				ElseIf FSelStartLine <> FSelEndLine Or FSelStartChar <> FSelEndChar Then
-					ChangeText "", 0, "Belgilangan matn o`chirildi"
+					DeleteSelectedText "Belgilangan matn o`chirildi"
 				ElseIf bCtrl Then
 					WordLeft
 					ChangeText "", 0, "Ortdagi so`z o`chirildi"
@@ -9103,6 +9141,16 @@ Namespace My.Sys.Forms
 			ElseIf (Not bDividedY) AndAlso X >= dwClientX - 17 AndAlso y <= 7 Then
 				SplittedHorizontally = True
 			ElseIf InCollapseRect(FSelEndLine, X, y) Then
+			ElseIf RegionLineFromPoint(FSelEndLine, X, y) <> -1 Then
+				'A double click on "'#Region" or "'#End Region" collapses and expands the region
+				FSelEndLine = RegionLineFromPoint(FSelEndLine, X, y)
+				FSelStartLine = FSelEndLine
+				FSelStartChar = 0
+				FSelEndChar = 0
+				ChangeCollapseState FSelEndLine, Not Cast(EditControlLine Ptr, Content.Lines.Items[FSelEndLine])->Collapsed
+				ScrollToCaret
+				OldnCaretPosX = nCaretPosX
+				OldCharIndex = GetOldCharIndex
 			Else
 				FSelEndChar = CharIndexFromPoint(X, y)
 				FECLine = Content.Lines.Items[FSelEndLine]
@@ -9164,6 +9212,20 @@ Namespace My.Sys.Forms
 					ActiveCodePane = 1
 				End If
 				DownButton = 0
+				'A click on the "'...'" of a collapsed line expands it
+				LineIndex = LineIndexFromPoint(X, Y)
+				If InCollapsedMark(LineIndex, X, Y) Then
+					ChangeCollapseState LineIndex, False
+					FSelStartLine = LineIndex
+					FSelEndLine = LineIndex
+					FSelStartChar = LineLength(LineIndex)
+					FSelEndChar = FSelStartChar
+					If Not Focused Then This.SetFocus
+					ScrollToCaret
+					OldnCaretPosX = nCaretPosX
+					OldCharIndex = GetOldCharIndex
+					Exit Select
+				End If
 				#ifdef __USE_GTK__
 					If Not bShifted AndAlso HasRealSelection() Then
 						If PointIsInsideSelection(X, Y) Then
@@ -9428,9 +9490,9 @@ Namespace My.Sys.Forms
 						gdk_window_set_cursor(win, gdkCursorARROW)
 					End If
 				#ifdef __USE_GTK4__
-					ElseIf InCollapseRect(iCursorLine, gtk4compat_event_x(e), gtk4compat_event_y(e)) Then
+					ElseIf InCollapseRect(iCursorLine, gtk4compat_event_x(e), gtk4compat_event_y(e)) OrElse InCollapsedMark(iCursorLine, gtk4compat_event_x(e), gtk4compat_event_y(e)) Then
 				#else
-					ElseIf InCollapseRect(iCursorLine, e->button.x, e->button.y) Then
+					ElseIf InCollapseRect(iCursorLine, e->button.x, e->button.y) OrElse InCollapsedMark(iCursorLine, e->button.x, e->button.y) Then
 				#endif
 					gdk_window_set_cursor(win, gdkCursorHand)
 				#ifdef __USE_GTK4__

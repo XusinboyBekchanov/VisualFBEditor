@@ -519,7 +519,16 @@ Function AddTab(ByRef FileName As WString = "", bNew As Boolean = False, TreeN A
 				ptabCode->Add(@.btnClose)
 			#endif
 			tb->ImageKey = GetIconName(FileNameNew)
-			If Not bNoActivate Then .SelectTab Else .Visible = True: ptabCode->RequestAlign: .Visible = False
+			If Not bNoActivate Then
+				.SelectTab
+			Else
+				.Visible = True
+				ptabCode->RequestAlign
+				#ifndef __USE_GTK__
+					'GtkNotebook hides the pages itself, the tab of a page hidden here is not shown
+					.Visible = False
+				#endif
+			End If
 			.tbrTop.Buttons.Item(1)->Checked = True
 			If FileNameNew <> "" Then
 				pApp = @VisualFBEditorApp
@@ -979,6 +988,19 @@ End Property
 
 'The title of the main window: the file name of this tab
 Sub TabWindow.UpdateMainCaption
+	If ShortTitle Then
+		'Only the names of the file and of its project
+		Dim As UString Title = GetFileName(FileName)
+		Dim As TreeNode Ptr ptn = IIf(tn, GetParentNode(tn), 0)
+		If ptn <> 0 AndAlso ptn <> tn AndAlso ptn->ImageKey = "Project" Then
+			Dim As UString ProjectName = ptn->Text
+			If EndsWith(ProjectName, "*") Then ProjectName = ..Left(ProjectName, Len(ProjectName) - 1)
+			If EndsWith(LCase(ProjectName), ".vfp") Then ProjectName = ..Left(ProjectName, Len(ProjectName) - 4)
+			Title &= " - " & ProjectName
+		End If
+		pfrmMain->Caption = Title & " - " & App.Title
+		Exit Sub
+	End If
 	pfrmMain->Caption = FileName & " - " & App.Title
 End Sub
 
@@ -1159,6 +1181,7 @@ Function TabWindow.SaveAs As Boolean
 		End If
 		Caption = GetFileName(pSaveD->FileName)
 		tn->Text = Caption
+		tn->Hint = pSaveD->FileName
 		mi->Caption = Caption
 		FileName = pSaveD->FileName
 		CheckExtension *FFileName
@@ -3564,6 +3587,237 @@ Sub OnLineRemovingEdit(ByRef Designer As My.Sys.Object, ByRef Sender As Control,
 	Var tb = Cast(TabWindow Ptr, Sender.Tag)
 	If tb = 0 Then Exit Sub
 	QuitThread tb->Project, tb
+End Sub
+
+'The names (in lower case) of the line "[Private] Sub|Function [Type.]Name(...", with bDeclare of "Declare [Static] Sub ..."
+Private Function GetProcedureNames(ByRef sLine As WString, bDeclare As Boolean, ByRef TypeName As String, ByRef ProcName As String) As Boolean
+	Dim As String s = LCase(Trim(sLine, Any !"\t "))
+	Dim As Integer Pos1
+	If bDeclare Then
+		If Not StartsWith(s, "declare ") Then Return False
+		s = LTrim(Mid(s, 9), Any !"\t ")
+	End If
+	Do
+		Pos1 = InStr(s, " ")
+		Select Case ..Left(s, Pos1)
+		Case "private ", "public ", "static ", "virtual ", "const "
+			s = LTrim(Mid(s, Pos1 + 1), Any !"\t ")
+		Case "sub ", "function "
+			s = LTrim(Mid(s, Pos1 + 1), Any !"\t ")
+			Exit Do
+		Case Else
+			Return False
+		End Select
+	Loop
+	Pos1 = InStr(s, Any !"(\t ")
+	If Pos1 > 0 Then s = ..Left(s, Pos1 - 1)
+	Pos1 = InStrRev(s, ".")
+	TypeName = ..Left(s, IIf(Pos1 > 0, Pos1 - 1, 0))
+	ProcName = Mid(s, Pos1 + 1)
+	Return ProcName <> ""
+End Function
+
+'"Control.OnEvent = @Name", also "= Cast(Sub(...), @Name)"
+Private Function IsEventBinding(ByRef sLine As WString, ByRef TypeName As String, ByRef ProcName As String) As Boolean
+	Dim As String s = LCase(Trim(sLine, Any !"\t ")), sLeft, sRight
+	Dim As Integer Pos1 = InStr(s, "=")
+	If Pos1 < 2 Then Return False
+	sLeft = RTrim(..Left(s, Pos1 - 1), Any !"\t ")
+	sRight = Mid(s, Pos1 + 1)
+	If InStr(sLeft, Any !"\t '") > 0 OrElse Mid(sLeft, InStrRev(sLeft, Any ".>") + 1, 2) <> "on" Then Return False
+	Pos1 = InStr(sRight, "'")
+	If Pos1 > 0 Then sRight = ..Left(sRight, Pos1 - 1)
+	sRight = Trim(sRight, Any !"\t ")
+	If StartsWith(sRight, "cast(") AndAlso EndsWith(sRight, ")") Then
+		Pos1 = InStrRev(sRight, ",")
+		If Pos1 = 0 Then Return False
+		sRight = Trim(Mid(sRight, Pos1 + 1, Len(sRight) - Pos1 - 1), Any !"\t ")
+	End If
+	Return sRight = "@" & ProcName OrElse sRight = "@" & TypeName & "." & ProcName
+End Function
+
+'The line of "Declare Sub ProcName" in the type TypeName, -1 - there is none
+Private Function FindDeclareLine(ByRef txt As EditControl, ByRef TypeName As String, ByRef ProcName As String) As Integer
+	Dim As String s, sType, sProc
+	Dim As Boolean bInType
+	For i As Integer = 0 To txt.LinesCount - 1
+		s = LCase(Trim(txt.Lines(i), Any !"\t ")) & " "
+		If Not bInType Then
+			bInType = StartsWith(s, "type " & TypeName & " ") OrElse StartsWith(s, "class " & TypeName & " ")
+		ElseIf StartsWith(s, "end type ") OrElse StartsWith(s, "end class ") Then
+			bInType = False
+		ElseIf GetProcedureNames(txt.Lines(i), True, sType, sProc) AndAlso sProc = ProcName Then
+			Return i
+		End If
+	Next
+	Return -1
+End Function
+
+Private Type DeletedEventHandler
+	TypeName As String
+	ProcName As String
+	'The static procedure that only calls the handler
+	StaticName As String
+	StaticStart As Integer
+	StaticEnd As Integer
+	Bound As Boolean
+	Overloaded As Boolean
+End Type
+
+'Option RemoveBindingsOfDeletedEventHandlers (#689): the selection to delete has whole procedures of events, their Declare,
+'the static procedures that call them and the lines that set the events are removed too, in one step of Undo. Cut does not
+'come here: a procedure that was cut is pasted at another place
+Sub OnDeletingSelectionEdit(ByRef Designer As My.Sys.Object, ByRef Sender As EditControl, ByRef Comment As WString, ByRef Handled As Boolean)
+	If Not RemoveBindingsOfDeletedEventHandlers Then Exit Sub
+	Var tb = Cast(TabWindow Ptr, Sender.Tag)
+	If tb = 0 OrElse Sender.Content.CStyle Then Exit Sub
+	Dim As Integer iStartLine, iEndLine, iStartChar, iEndChar, iLast, n, iStart, iBodyLines, iLine
+	Sender.GetSelection iStartLine, iEndLine, iStartChar, iEndChar
+	If iStartLine = iEndLine Then Exit Sub
+	'The last line of the selection stays when the selection ends at its start
+	iLast = iEndLine
+	If iEndChar = 0 AndAlso Trim(..Left(Sender.Lines(iStartLine), iStartChar), Any !"\t ") = "" Then iLast -= 1
+	Dim As DeletedEventHandler Handlers(Any)
+	Dim As String s, sType, sProc, sTypeOld, sProcOld, sBody
+	Dim As Boolean bInProc
+	For i As Integer = iStartLine To iLast
+		s = LCase(Trim(Sender.Lines(i), Any !"\t ")) & " "
+		If Not bInProc Then
+			If i = iStartLine AndAlso Trim(..Left(Sender.Lines(i), iStartChar), Any !"\t ") <> "" Then Continue For
+			If Cast(EditControlLine Ptr, Sender.Content.Lines.Items[i])->CommentIndex > 0 Then Continue For
+			bInProc = GetProcedureNames(Sender.Lines(i), False, sType, sProc) AndAlso sType <> ""
+		ElseIf StartsWith(s, "end sub ") OrElse StartsWith(s, "end function ") Then
+			bInProc = False
+			If i < iEndLine OrElse iEndChar >= Len(RTrim(Sender.Lines(i), Any !"\t ")) Then
+				ReDim Preserve Handlers(0 To n)
+				Handlers(n).TypeName = sType
+				Handlers(n).ProcName = sProc
+				Handlers(n).StaticStart = -1
+				n += 1
+			End If
+		End If
+	Next
+	If n = 0 Then Exit Sub
+	'The procedures that stay: the static ones of the handlers and the ones with the same names
+	bInProc = False
+	For i As Integer = 0 To Sender.LinesCount - 1
+		If i >= iStartLine AndAlso i <= iLast Then bInProc = False: Continue For
+		s = LCase(Trim(Sender.Lines(i), Any !"\t "))
+		If Not bInProc Then
+			bInProc = GetProcedureNames(Sender.Lines(i), False, sTypeOld, sProcOld)
+			iStart = i: iBodyLines = 0: sBody = ""
+		ElseIf StartsWith(s & " ", "end sub ") OrElse StartsWith(s & " ", "end function ") Then
+			bInProc = False
+			For j As Integer = 0 To n - 1
+				If sTypeOld <> Handlers(j).TypeName Then Continue For
+				If sProcOld = Handlers(j).ProcName Then
+					Handlers(j).Overloaded = True
+				ElseIf (sProcOld = Handlers(j).ProcName & "_" OrElse sProcOld = "_" & Handlers(j).ProcName) AndAlso iBodyLines = 1 AndAlso InStr(sBody, "." & Handlers(j).ProcName & "(") > 0 Then
+					Handlers(j).StaticName = sProcOld
+					Handlers(j).StaticStart = iStart
+					Handlers(j).StaticEnd = i
+				End If
+			Next
+		ElseIf s <> "" Then
+			iBodyLines += 1
+			sBody = s
+		End If
+	Next
+	'The lines that set the events: in the constructor and in the other procedures of the type
+	ReDim As Boolean bRemove(0 To Sender.LinesCount - 1)
+	sTypeOld = ""
+	For i As Integer = 0 To Sender.LinesCount - 1
+		s = LCase(Trim(Sender.Lines(i), Any !"\t ")) & " "
+		If StartsWith(s, "end constructor ") OrElse StartsWith(s, "end sub ") OrElse StartsWith(s, "end function ") Then
+			sTypeOld = ""
+		ElseIf StartsWith(s, "constructor ") OrElse StartsWith(s, "private constructor ") OrElse StartsWith(s, "public constructor ") Then
+			sTypeOld = LTrim(Mid(s, InStr(s, "constructor ") + 12), Any !"\t ")
+			sTypeOld = ..Left(sTypeOld, InStr(sTypeOld, Any !"(\t ") - 1)
+		ElseIf sTypeOld = "" Then
+			If GetProcedureNames(Sender.Lines(i), False, sType, sProc) Then sTypeOld = sType
+		Else
+			For j As Integer = 0 To n - 1
+				If Handlers(j).Overloaded OrElse Handlers(j).TypeName <> sTypeOld Then Continue For
+				If IsEventBinding(Sender.Lines(i), sTypeOld, Handlers(j).ProcName) OrElse (CBool(Handlers(j).StaticName <> "") AndAlso IsEventBinding(Sender.Lines(i), sTypeOld, Handlers(j).StaticName)) Then
+					Handlers(j).Bound = True
+					bRemove(i) = True
+				End If
+			Next
+		End If
+	Next
+	'The declarations: in this file or in its .bi
+	Dim As UString BiFileName
+	If EndsWith(LCase(tb->FileName), ".frm") OrElse EndsWith(LCase(tb->FileName), ".bas") OrElse EndsWith(LCase(tb->FileName), ".rpt") Then BiFileName = ..Left(tb->FileName, Len(tb->FileName) - 4) & ".bi"
+	Dim As WStringList BiTypes, BiProcs
+	For j As Integer = 0 To n - 1
+		If Not Handlers(j).Bound Then Continue For
+		For k As Integer = 0 To 1
+			sProc = IIf(k = 0, Handlers(j).ProcName, Handlers(j).StaticName)
+			If sProc = "" Then Continue For
+			iLine = FindDeclareLine(Sender, Handlers(j).TypeName, sProc)
+			If iLine <> -1 Then
+				bRemove(iLine) = True
+			ElseIf BiFileName <> "" Then
+				BiTypes.Add Handlers(j).TypeName
+				BiProcs.Add sProc
+			End If
+			'The events of the designer
+			For i As Integer = tb->Events.Count - 1 To 0 Step -1
+				If LCase(tb->Events.Item(i)->Text) = sProc Then tb->Events.Remove i
+			Next
+		Next
+		If Handlers(j).StaticStart <> -1 Then
+			For i As Integer = Handlers(j).StaticStart To Handlers(j).StaticEnd
+				bRemove(i) = True
+			Next
+			'With the empty line after it
+			iLine = Handlers(j).StaticEnd + 1
+			If iLine < Sender.LinesCount AndAlso Trim(Sender.Lines(iLine), Any !"\t ") = "" Then bRemove(iLine) = True
+		End If
+	Next
+	Dim As Boolean bFind
+	For i As Integer = 0 To UBound(bRemove)
+		If i >= iStartLine AndAlso i <= iLast Then bRemove(i) = False
+		If bRemove(i) Then bFind = True
+	Next
+	If (Not bFind) AndAlso BiProcs.Count = 0 Then Exit Sub
+	Handled = True
+	Sender.Changing Comment
+	Sender.ChangeText "", 0, , , , True
+	For i As Integer = UBound(bRemove) To 0 Step -1
+		If bRemove(i) Then Sender.DeleteLine i - IIf(i > iLast, iEndLine - iStartLine, 0)
+	Next
+	Sender.GetSelection iStartLine, iEndLine, iStartChar, iEndChar
+	iStartChar = Min(iStartChar, Sender.LineLength(iStartLine))
+	Sender.SetSelection iStartLine, iStartLine, iStartChar, iStartChar, True
+	Sender.Changed Comment
+	If BiProcs.Count = 0 Then Exit Sub
+	Dim As TabWindow Ptr tbBi = GetTab(BiFileName)
+	If tbBi = 0 Then
+		If Not FileExists(BiFileName) Then Exit Sub
+		Dim As EditControl txtCodeBi
+		Dim As FileEncodings FileEncoding
+		Dim As NewLineTypes NewLineType
+		txtCodeBi.LoadFromFile(BiFileName, FileEncoding, NewLineType)
+		bFind = False
+		For i As Integer = 0 To BiProcs.Count - 1
+			If FindDeclareLine(txtCodeBi, BiTypes.Item(i), BiProcs.Item(i)) <> -1 Then bFind = True
+		Next
+		If Not bFind Then Exit Sub
+		tbBi = AddTab(BiFileName, , , True)
+		If tbBi = 0 Then Exit Sub
+		tb->SelectTab
+		tb->txtCode.SetFocus
+	End If
+	bFind = False
+	For i As Integer = 0 To BiProcs.Count - 1
+		iLine = FindDeclareLine(tbBi->txtCode, BiTypes.Item(i), BiProcs.Item(i))
+		If iLine = -1 Then Continue For
+		If Not bFind Then tbBi->txtCode.Changing Comment
+		bFind = True
+		tbBi->txtCode.DeleteLine iLine
+	Next
+	If bFind Then tbBi->txtCode.Changed Comment
 End Sub
 
 Sub OnLineChangeEdit(ByRef Designer As My.Sys.Object, ByRef Sender As Control, ByVal CurrentLine As Integer, ByVal OldLine As Integer)
@@ -8177,7 +8431,7 @@ Private Function AnalyzeContents(Param As Any Ptr, ByRef Rows As List) As Boolea
 											If (Not CStyle) AndAlso CBool(IsParameterOfType(*s, MatnBoshi, j, OldMatnLCase) = False) AndAlso CBool(Matn <> "_") AndAlso CBool(OldMatnLCase <> "defined") AndAlso CBool(OldMatnLCase <> "ifdef") AndAlso CBool(OldMatnLCase <> "ifndef") AndAlso CBool(r <> Asc("&")) AndAlso (Not StartsWith(Trim(LCase(*s), Any !"\t "), "#define")) AndAlso (Not StartsWith(Trim(LCase(*s), Any !"\t "), "#undef")) Then
 												If GetQuitThread(Project, tb) Then Return False
 												Dim As MessageRow Ptr Row = _New(MessageRow)
-												Row->Texts(0) = ML("Error: Identifier not declared") & ", " & Matn & ". " & ML("Declare it")
+												Row->Texts(0) = ML("Error: Identifier not declared") & ", " & Matn & ". " & ML("Declare it") & GetIncludeHint(MatnWithoutOldSymbol)
 												Row->Texts(1) = WStr(z + 1)
 												Row->Texts(2) = WStr(MatnBoshi)
 												Row->Texts(3) = ecc->FileName
@@ -12770,6 +13024,39 @@ Sub tabCode_MouseUp(ByRef Designer As My.Sys.Object, ByRef Sender As Control, Mo
 	End With
 End Sub
 
+'Switches between the code and the form like Goto Code/Form
+Sub tabCode_DblClick(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
+	Dim As TabWindow Ptr tb = Cast(TabWindow Ptr, Cast(TabControl Ptr, @Sender)->SelectedTab)
+	If tb = 0 Then Exit Sub
+	#ifdef __USE_WINAPI__
+		'Not the empty place at the right of the tabs
+		Dim As TCHITTESTINFO ht
+		GetCursorPos @ht.pt
+		ScreenToClient Sender.Handle, @ht.pt
+		If SendMessage(Sender.Handle, TCM_HITTEST, 0, Cast(LPARAM, @ht)) <> tb->Index Then Exit Sub
+	#elseif defined(__USE_GTK__)
+		Dim As GtkWidget Ptr TabLabel = gtk_notebook_get_tab_label(GTK_NOTEBOOK(Sender.Handle), tb->Handle)
+		If TabLabel = 0 Then Exit Sub
+		#ifdef __USE_GTK4__
+			Dim As gdouble px, py
+			gtk4compat_widget_get_pointer TabLabel, @px, @py
+		#else
+			Dim As gint px, py
+			gtk_widget_get_pointer TabLabel, @px, @py
+		#endif
+		'With the margins of the tab around its label
+		Dim As GtkAllocation LabelAllocation
+		gtk_widget_get_allocation(TabLabel, @LabelAllocation)
+		If px < -20 OrElse px > LabelAllocation.width + 20 Then Exit Sub
+	#endif
+	If Not tb->tbrTop.Buttons.Item("Form")->Enabled Then Exit Sub
+	Dim As String ButtonName = "Code"
+	If tb->tbrTop.Buttons.Item("Code")->Checked Then ButtonName = tb->LastButton
+	tb->tbrTop.Buttons.Item(ButtonName)->Checked = True
+	tbrTop_ButtonClick *tb->tbrTop.Designer, tb->tbrTop, *tb->tbrTop.Buttons.Item(ButtonName)
+	If ButtonName = "Code" Then tb->txtCode.SetFocus
+End Sub
+
 Sub tabCode_Paint(ByRef Designer As My.Sys.Object, ByRef Sender As Control, ByRef Canvas As My.Sys.Drawing.Canvas)
 	TabCtl.MoveCloseButtons Cast(TabControl Ptr, @Sender)
 End Sub
@@ -12834,6 +13121,7 @@ Constructor TabPanel
 	tabCode.OnSelChange = @tabCode_SelChange
 	tabCode.OnSelChanging = @tabCode_SelChanging
 	tabCode.OnMouseUp = @tabCode_MouseUp
+	tabCode.OnDblClick = @tabCode_DblClick
 	tabCode.OnTabAdded = @tabCode_TabAdded
 	tabCode.OnTabRemoved = @tabCode_TabRemoved
 	tabCode.ContextMenu = @mnuTabs
@@ -12853,6 +13141,7 @@ Constructor TabWindow(ByRef wFileName As WString = "", bNew As Boolean = False, 
 	txtCode.OnLineChange = @OnLineChangeEdit
 	txtCode.OnLineAdding = @OnLineAddingEdit
 	txtCode.OnLineRemoving = @OnLineRemovingEdit
+	txtCode.OnDeletingSelection = @OnDeletingSelectionEdit
 	txtCode.OnLineChange = @OnLineChangeEdit
 	txtCode.OnSelChange = @OnSelChangeEdit
 	txtCode.OnLinkClicked = @OnLinkClickedEdit
@@ -13071,6 +13360,8 @@ Constructor TabWindow(ByRef wFileName As WString = "", bNew As Boolean = False, 
 		If tn = 0 Then
 			Dim As String IconName = GetIconName(FileName)
 			tn = ptvExplorer->Nodes.Add(This.Caption, , , IconName, IconName)
+			'A new file has only a name
+			If InStr(FileName, Any "\/") > 0 Then tn->Hint = FileName
 		End If
 	End If
 	ptn = GetParentNode(tn)
@@ -13493,6 +13784,8 @@ Function SplitError(ByRef sLine As WString, ByRef ErrFileName As WString Ptr, By
 	If bFlagErr = "Warning"  Then
 		Return 1
 	ElseIf bFlagErr = "Error"  Then
+		Dim As UString sHint = GetErrorIncludeHint(sLine)
+		If sHint <> "" Then WAdd(ErrTitle, sHint)
 		Return 2
 	Else
 		Return 0
@@ -14553,6 +14846,8 @@ Function GetFirstCompileLine(ByRef FileName As WString, ByRef Project As Project
 			Result += " -x """ & DriverName & ".sys"""
 		End If
 	End If
+	'The folder of the IDE in '#Compile: an Add-In is loaded from its AddIns folder, wherever the project is saved
+	If InStr(Result, "{IDEPath}") > 0 Then Result = Replace(Result, "{IDEPath}", Replace(ExePath, "\", "/"))
 	Return Result
 End Function
 
@@ -15077,31 +15372,7 @@ End Sub
 		If Value <> "" AndAlso FolderExists(Value) Then Exit Sub
 		Dim As UString NewValue = WebIDEAndroidPropertiesValue(PropertiesFile, Key)
 		If NewValue = "" Then Exit Sub
-		'The escapes of .properties: C\:\\Folder
-		Dim As String NewLine = Key & "=" & ToUtf8(Replace(Replace(NewValue, "\", "\\"), ":", "\:")), Text, Result
-		Dim As Integer Fn = FreeFile_
-		If Open(FileName For Binary Access Read As #Fn) = 0 Then
-			Text = Space(LOF(Fn))
-			If Len(Text) Then Get #Fn, , Text
-			CloseFile_(Fn)
-		End If
-		Dim As Boolean Found
-		Dim As Integer Position = 1
-		Do While Position <= Len(Text)
-			Dim As String sLine = WebCompileReadLine(Text, Position)
-			If StartsWith(Trim(sLine, Any !"\r\t "), Key & "=") Then
-				sLine = NewLine
-				Found = True
-			End If
-			Result &= sLine & Chr(10)
-		Loop
-		If Not Found Then Result &= NewLine & Chr(10)
-		If FileExists(FileName) Then Kill FileName
-		Fn = FreeFile_
-		If Open(FileName For Binary Access Write As #Fn) = 0 Then
-			Put #Fn, , Result
-			CloseFile_(Fn)
-		End If
+		SetPropertiesValue FileName, Key, NewValue
 	End Sub
 
 	Private Sub WebCompileAndroidProperties(ByRef AndroidFolder As WString)
@@ -15394,6 +15665,38 @@ Function GetAndroidProjectFolder(ByRef ProjectFileName As WString, ByRef MainFil
 	Return ""
 End Function
 
+'Writes a path to a .properties file of a Gradle project, in place of the old one
+Sub SetPropertiesValue(ByRef FileName As WString, ByRef Key As String, ByRef NewValue As WString)
+	'The escapes of .properties: C\:\\Folder
+	Dim As String NewLine = Key & "=" & ToUtf8(Replace(Replace(NewValue, "\", "\\"), ":", "\:")), Text, Result
+	Dim As Integer Fn = FreeFile_
+	If Open(FileName For Binary Access Read As #Fn) = 0 Then
+		Text = Space(LOF(Fn))
+		If Len(Text) Then Get #Fn, , Text
+		CloseFile_(Fn)
+	End If
+	Dim As Boolean Found
+	Dim As Integer Position = 1
+	Do While Position <= Len(Text)
+		Dim As Integer PosEnd = InStr(Position, Text, Chr(10))
+		If PosEnd = 0 Then PosEnd = Len(Text) + 1
+		Dim As String sLine = RTrim(Mid(Text, Position, PosEnd - Position), Chr(13))
+		Position = PosEnd + 1
+		If StartsWith(Trim(sLine, Any !"\r\t "), Key & "=") Then
+			sLine = NewLine
+			Found = True
+		End If
+		Result &= sLine & Chr(10)
+	Loop
+	If Not Found Then Result &= NewLine & Chr(10)
+	If FileExists(FileName) Then Kill FileName
+	Fn = FreeFile_
+	If Open(FileName For Binary Access Write As #Fn) = 0 Then
+		Put #Fn, , Result
+		CloseFile_(Fn)
+	End If
+End Sub
+
 'The value of Key in a .properties file (local.properties, gradle.properties), without its escapes (C\:\\Folder)
 Function GetPropertiesValue(ByRef FileName As WString, ByRef Key As WString) As UString
 	Dim As UString Result
@@ -15514,6 +15817,69 @@ Function GetAndroidDeviceAbis(ByRef AndroidFolder As WString) As String
 	Return Output_
 End Function
 
+#ifdef __USE_WINAPI__
+	'The system of a program which Windows can not start (made with -target): "linux", "freebsd", "darwin"... "" - a program of Windows
+	'The first bytes of the file decide, -target names the systems with the same format
+	Function GetForeignSystem(ByRef ExeFileName As WString, ByRef Arguments As WString) As String
+		Dim As UByte Header(0 To 19)
+		Dim As Integer Fn = FreeFile_
+		If Open(ExeFileName For Binary Access Read As #Fn) <> 0 Then Return ""
+		Get #Fn, 1, Header()
+		CloseFile_(Fn)
+		Dim As String TargetName = GetCompileTarget(Arguments)
+		Dim As Integer Pos1 = InStr(TargetName, "-")
+		If Pos1 > 0 Then TargetName = Left(TargetName, Pos1 - 1)
+		If Header(0) = &h7F AndAlso Header(1) = Asc("E") AndAlso Header(2) = Asc("L") AndAlso Header(3) = Asc("F") Then
+			If Header(7) = 9 Then Return "freebsd"
+			Select Case TargetName
+			Case "freebsd", "openbsd", "netbsd", "dragonfly", "solaris", "android": Return TargetName
+			End Select
+			Return "linux"
+		End If
+		Select Case *Cast(ULong Ptr, @Header(0))
+		Case &hFEEDFACF, &hFEEDFACE, &hBEBAFECA: Return "darwin"
+		End Select
+		Return ""
+	End Function
+
+	'wsl.exe with an installed distribution, "" without it (Windows before 10 has no WSL)
+	Function GetWslFileName() As UString
+		Dim As WString * 260 SystemFolder
+		GetWindowsDirectoryW(@SystemFolder, 259)
+		'The 32-bit IDE in Windows 64-bit: System32 is SysWOW64 for it, there is no wsl.exe
+		Dim As UString FileName = SystemFolder & "\Sysnative\wsl.exe"
+		If GetFileAttributesW(FileName) = INVALID_FILE_ATTRIBUTES Then FileName = SystemFolder & "\System32\wsl.exe"
+		If GetFileAttributesW(FileName) = INVALID_FILE_ATTRIBUTES Then Return ""
+		Dim As HKEY hKey
+		If RegOpenKeyExW(HKEY_CURRENT_USER, "Software\Microsoft\Windows\CurrentVersion\Lxss", 0, KEY_READ, @hKey) <> ERROR_SUCCESS Then Return ""
+		Dim As Boolean bInstalled = RegQueryValueExW(hKey, "DefaultDistribution", 0, 0, 0, 0) = ERROR_SUCCESS
+		RegCloseKey hKey
+		If Not bInstalled Then Return ""
+		Return FileName
+	End Function
+
+	'The command which runs a program in the folder of the Linux program. -e: without the shell of Linux, it would change $ and quotes
+	Function GetWslCommand(ByRef WslFileName As WString, ByRef ExeFileName As WString) As UString
+		Dim As UString FileName = Replace(ExeFileName, "/", "\")
+		'"." at the end: a backslash before the quote would be a part of the path
+		Return """" & WslFileName & """ --cd """ & Left(FileName, InStrRev(FileName, "\")) & "."" -e "
+	End Function
+
+	'The libraries which Linux does not find for the program
+	Function GetWslMissingLibraries(ByRef WslFileName As WString, ByRef ExeFileName As WString) As UString
+		Dim As String Lines = GetCommandOutput(GetWslCommand(WslFileName, ExeFileName) & "ldd ""./" & GetFileName(ExeFileName) & """"), Result
+		Dim As Integer Pos1 = 1, Pos2
+		Do While Pos1 <= Len(Lines)
+			Pos2 = InStr(Pos1, Lines, Chr(10))
+			If Pos2 = 0 Then Pos2 = Len(Lines) + 1
+			Dim As String sLine = Trim(Mid(Lines, Pos1, Pos2 - Pos1), Any !"\r\t ")
+			If InStr(sLine, "=> not found") > 0 Then Result &= IIf(Result = "", "", ", ") & Left(sLine, InStr(sLine, " ") - 1)
+			Pos1 = Pos2 + 1
+		Loop
+		Return Result
+	End Function
+#endif
+
 Sub RunPr(Debugger As String = "", ByRef ProjectFileName As WString, ByRef ProjectCommandLineArguments As WString, ByRef MainFile As WString, ByRef CompileLine As WString, ByRef FirstLine As WString)
 	#ifdef __USE_UIKIT__
 		'The server of the Mac installed and started the program (Compile with Run)
@@ -15523,6 +15889,7 @@ Sub RunPr(Debugger As String = "", ByRef ProjectFileName As WString, ByRef Proje
 		On Error Goto ErrorHandler
 	#endif
 	Dim Result As Integer
+	Dim As Integer RunNumber = CompileAndRunCount
 	Dim ExeFileName As WString Ptr
 	'An Android project (a folder with Gradle), or with Use > JNI the Android folder of the project
 	Dim As UString AndroidFolder
@@ -15788,7 +16155,27 @@ Sub RunPr(Debugger As String = "", ByRef ProjectFileName As WString, ByRef Proje
 			Dim As Integer pClass
 			Dim As WString Ptr Workdir, CmdL
 			Dim As ULong ExitCode
-			If EndsWith(*ExeFileName, ".html") Then
+			'A program made with -target for another system: WSL runs the ones of Linux
+			Dim As String ForeignSystem = GetForeignSystem(*ExeFileName, CompileLine & " " & FirstLine)
+			Dim As UString WslFileName
+			If ForeignSystem <> "" Then
+				If ForeignSystem = "linux" Then WslFileName = GetWslFileName()
+				If WslFileName = "" Then
+					If ForeignSystem = "linux" Then
+						ShowMessages(Time & ": " & ML("WSL is needed to run a program for Linux, install it with the command") & ": wsl --install")
+					Else
+						ShowMessages(Time & ": " & ML("The program is compiled, but Windows can not run it, copy it to its own system") & ": " & ForeignSystem & ", " & *ExeFileName)
+					End If
+					If RunNumber = CompileAndRunCount Then ChangeEnabledAfterRun
+					RestoreStatusText
+					_Deallocate(ExeFileName)
+					Exit Sub
+				End If
+				Dim As UString ExeName = Replace(*ExeFileName, "/", "\")
+				WLet(Workdir, Left(ExeName, InStrRev(ExeName, "\")))
+				WLet(CmdL, GetWslCommand(WslFileName, ExeName) & """./" & GetFileName(*ExeFileName) & """ " & *RunArguments)
+				If ProjectCommandLineArguments <> "" Then WAdd(CmdL, " " & ProjectCommandLineArguments)
+			ElseIf EndsWith(*ExeFileName, ".html") Then
 				If Not StartWebPageServer(GetFolderName(*ExeFileName)) Then
 					ShowMessages(Time & ": " & ML("Unable to start the web server at http://localhost:8000/ (the port is used by another program)"))
 				End If
@@ -15814,6 +16201,7 @@ Sub RunPr(Debugger As String = "", ByRef ProjectFileName As WString, ByRef Proje
 					WLet(ExeFileName, Replace(WGet(TerminalPath), BackSlash, Slash))
 				End If
 			End If
+			SetRunDllFolder GetExeFileName(MainFile, CompileLine & " " & FirstLine), FirstLine & " " & CompileLine
 			ShowMessages(Time & ": " & ML("Run") & ": " & *CmdL + " ...")
 			If InStr(FirstLine & CompileLine, "-s gui") Then
 				#define BufferSize 2048
@@ -15846,7 +16234,10 @@ Sub RunPr(Debugger As String = "", ByRef ProjectFileName As WString, ByRef Proje
 				si.wShowWindow = SW_SHOW
 				pClass = NORMAL_PRIORITY_CLASS Or CREATE_UNICODE_ENVIRONMENT Or CREATE_NEW_CONSOLE
 				ChDir(GetFolderName(*ExeFileName))
-				If CreateProcess(0, *CmdL, @sa, @sa, 1, pClass, 0, 0, @si, @pi) = 0 Then
+				Dim As WString Ptr OldPath = RunPathBegin()
+				Dim As Long bStarted = CreateProcess(0, *CmdL, @sa, @sa, 1, pClass, 0, 0, @si, @pi)
+				RunPathEnd OldPath
+				If bStarted = 0 Then
 					ShowMessages(ML("Error: Couldn't Create Process"), False)
 					If Workdir Then _Deallocate(Workdir)
 					If CmdL Then _Deallocate(CmdL)
@@ -15854,6 +16245,13 @@ Sub RunPr(Debugger As String = "", ByRef ProjectFileName As WString, ByRef Proje
 					Exit Sub
 				End If
 				CloseHandle hWritePipe
+				SetProgramRunning pi.dwProcessId, True
+				'Start With Compile again: Compile asks whether to end this program (#689)
+				'and Start opens one more
+				mnuStartWithCompile->Enabled = True
+				tbtStartWithCompile->Enabled = True
+				mnuStart->Enabled = True
+				tbtStart->Enabled = True
 				Do
 					result1 = ReadFile(hReadPipe, @zBuffer, BufferSize, @bytesRead, ByVal 0)
 					Var bExistsNull = False
@@ -15900,6 +16298,7 @@ Sub RunPr(Debugger As String = "", ByRef ProjectFileName As WString, ByRef Proje
 				If sOutput <> "" Then
 					ShowMessages sOutput
 				End If
+				SetProgramRunning pi.dwProcessId, False
 				CloseHandle pi.hProcess
 				CloseHandle pi.hThread
 				CloseHandle hReadPipe
@@ -15914,14 +16313,30 @@ Sub RunPr(Debugger As String = "", ByRef ProjectFileName As WString, ByRef Proje
 				SInfo.wShowWindow = SW_NORMAL
 				pClass = CREATE_UNICODE_ENVIRONMENT Or CREATE_NEW_CONSOLE
 				ChDir(GetFolderName(*ExeFileName))
-				If CreateProcessW(NULL, CmdL, ByVal NULL, ByVal NULL, False, pClass, NULL, Workdir, @SInfo, @PInfo) Then
+				Dim As WString Ptr OldPath = RunPathBegin()
+				Dim As Long bStarted = CreateProcessW(NULL, CmdL, ByVal NULL, ByVal NULL, False, pClass, NULL, Workdir, @SInfo, @PInfo)
+				If bStarted = 0 Then Result = GetLastError()
+				RunPathEnd OldPath
+				If bStarted Then
 					dbghand = PInfo.hProcess
 					prun = True
+					SetProgramRunning PInfo.dwProcessId, True, PInfo.hProcess
+					'Start With Compile again: Compile asks whether to end this program (#689)
+					'and Start opens one more
+					mnuStartWithCompile->Enabled = True
+					tbtStartWithCompile->Enabled = True
+					mnuStart->Enabled = True
+					tbtStart->Enabled = True
 					WaitForSingleObject PInfo.hProcess, INFINITE
 					GetExitCodeProcess(PInfo.hProcess, @ExitCode)
+					SetProgramRunning PInfo.dwProcessId, False
+					If dbghand = PInfo.hProcess Then
+						'End terminates then the program that still runs
+						dbghand = LastRunningProcess()
+						prun = dbghand <> 0
+					End If
 					CloseHandle(PInfo.hProcess)
 					CloseHandle(PInfo.hThread)
-					prun = False
 					Result = ExitCode
 					'Result = Shell(Debugger & """" & *ExeFileName + """")
 					'explorer returns 1 after it opened the URL: its exit code is not the one of the web application
@@ -15929,10 +16344,14 @@ Sub RunPr(Debugger As String = "", ByRef ProjectFileName As WString, ByRef Proje
 						ShowMessages(Time & ": " & ML("Opened in browser"))
 					Else
 						ShowMessages(Time & ": " & ML("Application finished. Returned code") & ": " & Result & " - " & Err2Description(Result))
+						'127: the loader of Linux did not start the program, its message was in the closed window
+						If WslFileName <> "" AndAlso Result = 127 Then
+							Dim As UString Missing = GetWslMissingLibraries(WslFileName, *ExeFileName)
+							If Missing <> "" Then ShowMessages(Time & ": " & ML("Linux of WSL has no libraries of the program, install their packages in it") & ": " & Missing)
+						End If
 						CheckProfiler *Workdir, *ExeFileName
 					End If
 				Else
-					Result = GetLastError()
 					ShowMessages(Time & ": " & ML("Application do not run. Error code") & ": " & Result & " - " & GetErrorString(Result))
 				End If
 				'		Else
@@ -15942,7 +16361,7 @@ Sub RunPr(Debugger As String = "", ByRef ProjectFileName As WString, ByRef Proje
 				'			ShowMessages(Time & ": " & ML("The application finished. Returned code") & ": " & Result & " - " & Err2Description(Result))
 				'		End If
 			End If
-			ChangeEnabledDebug True, False, False
+			If RunNumber = CompileAndRunCount Then ChangeEnabledAfterRun
 			'End If
 			RestoreStatusText
 			If Workdir Then _Deallocate(Workdir)

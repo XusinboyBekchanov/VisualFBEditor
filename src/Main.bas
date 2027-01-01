@@ -405,7 +405,10 @@ LoadSettings
 
 #include once "file.bi"
 #include once "Designer.bi"
+#include once "TargetPacks.bas"
 #include once "TabWindow.bi"
+#include once "IncludeHints.bas"
+#include once "FileAssociation.bas"
 #include once "Debug.bi"
 #include once "DebugView.bas"
 #include once "frmFind.bi"
@@ -1565,6 +1568,9 @@ End Function
 					If Parameter = "Run" Then ShowMessages(Str(Time) & ": " & ML("Run") & ": " & Mid(sLine, 6), False)
 				ElseIf StartsWith(sLine, "error=") Then
 					ShowMessages(Str(Time) & ": " & ML("Error") & ": " & Mid(sLine, 7), False)
+				ElseIf StartsWith(sLine, "unable=") Then
+					'The Web IDE: the compiler of the browser could not compile the program, this is the answer of the server
+					ShowMessages(Str(Time) & ": " & ML("Compilation on the server") & ": " & Mid(sLine, 8), False)
 				End If
 			ElseIf sLine = "[problems]" Then
 				InProblems = True
@@ -1589,9 +1595,10 @@ End Function
 #endif
 
 #ifdef __USE_WASM__
-	'Sends the files of the folder Root (the folder of the project) to the server, which compiles them for the Web
-	'(WebIDEServer of the desktop IDE, TabWindow.bas). Waits (ASYNCIFY) for the answer, RunPage opens the page of the
-	'program in a new tab. Returns 0 when another wait runs. WebIDE_lib.js
+	'The files of the folder Root (the folder of the project) are compiled for the Web in the browser (Compilers/Web,
+	'src/WebCompiler) or, when it can not do it, by the server (WebIDEServer of the desktop IDE, TabWindow.bas). Waits
+	'(ASYNCIFY) for the answer, RunPage opens the page of the program in a new tab. Returns 0 when another wait runs.
+	'WebIDE_lib.js
 	Declare Function CompileOnServer_ Alias "COMPILEONSERVER"(Root As String, MainFile As String, Options As String, ByVal RunPage As Long) As ZString Ptr
 
 	Function CompileOnWebServer(ByRef Parameter As String, ByRef MainFile As WString, ByRef ProjectPath As WString, ByRef Options As WString) As Boolean
@@ -1599,7 +1606,7 @@ End Function
 		If Not EndsWith(Root, "/") Then Root &= "/"
 		If Not StartsWith(Replace(MainFile, "\", "/"), Root) Then Root = Replace(GetFolderName(MainFile), "\", "/")
 		ThreadsEnter()
-		ShowMessages(Str(Time) & ": " & ML("Compilation on the server") & ": " & MainFile)
+		ShowMessages(Str(Time) & ": " & ML("Compilation") & ": " & MainFile)
 		ThreadsLeave()
 		Dim As ZString Ptr pAnswer = CompileOnServer_(ToUtf8(Root), ToUtf8(MainFile), ToUtf8(Options), IIf(Parameter = "Run", 1, 0))
 		ThreadsEnter()
@@ -2204,6 +2211,692 @@ End Function
 	End Sub
 #endif
 
+#ifdef __USE_WINAPI__
+	#include once "win/tlhelp32.bi"
+	
+	'The processes started by Start With Compile and Start that still run (0 - a free place): End stays
+	'enabled while one of them runs
+	Dim Shared As ULong RunningPrograms(0 To 15)
+	Dim Shared As Any Ptr RunningProcesses(0 To 15)
+	
+	Sub SetProgramRunning(ProcessId As ULong, bRunning As Boolean, hProcess As Any Ptr = 0)
+		For i As Integer = 0 To UBound(RunningPrograms)
+			If RunningPrograms(i) = IIf(bRunning, 0, ProcessId) Then
+				RunningPrograms(i) = IIf(bRunning, ProcessId, 0)
+				RunningProcesses(i) = hProcess
+				Exit For
+			End If
+		Next
+	End Sub
+	
+	Function LastRunningProcess() As Any Ptr
+		For i As Integer = UBound(RunningProcesses) To 0 Step -1
+			If RunningProcesses(i) <> 0 Then Return RunningProcesses(i)
+		Next
+		Return 0
+	End Function
+	
+	'Deletes the exe of a program that is still running: asks whether to end the program (#689), also when the IDE
+	'did not start it. False - the user refused, or the file is used by something else (this IDE itself, a debugger)
+	Private Function EndRunningProgram(ByRef ExeName As WString) As Boolean
+		'QueryFullProcessImageNameW: Windows Vista and later (the headers declare it only for _WIN32_WINNT >= &h0600)
+		Dim QueryImageName As Function(ByVal As HANDLE, ByVal As DWORD, ByVal As LPWSTR, ByVal As PDWORD) As WINBOOL = DyLibSymbol(GetModuleHandle("kernel32.dll"), "QueryFullProcessImageNameW")
+		If QueryImageName = 0 Then Return False
+		Dim As WString * 1024 FullName, wPath
+		If GetFullPathNameW(@ExeName, 1023, @FullName, NULL) = 0 Then Return False
+		Dim As HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+		If hSnap = INVALID_HANDLE_VALUE Then Return False
+		Dim As HANDLE Processes(0 To 31)
+		Dim As Integer Count
+		Dim As Boolean bThisIDE
+		Dim pe As PROCESSENTRY32W
+		pe.dwSize = SizeOf(PROCESSENTRY32W)
+		If Process32FirstW(hSnap, @pe) Then
+			Do
+				Dim As HANDLE hp = OpenProcess(&h1000 Or PROCESS_TERMINATE Or SYNCHRONIZE, False, pe.th32ProcessID) 'PROCESS_QUERY_LIMITED_INFORMATION
+				If hp Then
+					Dim As DWORD nSize = 1023
+					If QueryImageName(hp, 0, @wPath, @nSize) <> 0 AndAlso LCase(wPath) = LCase(FullName) AndAlso Count <= UBound(Processes) Then
+						If pe.th32ProcessID = GetCurrentProcessId() Then bThisIDE = True
+						Processes(Count) = hp
+						Count += 1
+					Else
+						CloseHandle hp
+					End If
+				End If
+			Loop While Process32NextW(hSnap, @pe)
+		End If
+		CloseHandle hSnap
+		Dim As Boolean bResult
+		If Count > 0 AndAlso Not bThisIDE Then
+			ThreadsEnter()
+			bResult = MsgBox(ML("The program is now running. End it?") & WChr(13, 10) & FullName & WChr(13, 10, 13, 10) & ML("The program is terminated, its unsaved data can be lost."), App.Title, mtWarning, btYesNo) = mrYes
+			ThreadsLeave()
+		End If
+		For i As Integer = 0 To Count - 1
+			If bResult Then
+				'The handle is kept since the search: a new process with the same PID can not be ended
+				TerminateProcess(Processes(i), 1)
+				WaitForSingleObject(Processes(i), 3000)
+			End If
+			CloseHandle Processes(i)
+		Next
+		If Not bResult Then Return False
+		'The file is released a little later than the process ends (antivirus)
+		For i As Integer = 1 To 20
+			If Dir(ExeName) = "" OrElse Kill(ExeName) = 0 Then Return True
+			Sleep 100
+		Next
+		Return False
+	End Function
+#endif
+
+#ifdef __USE_TARGETPACKS__
+	Private Function TargetPackProgress(Done As LongInt, Total As LongInt) As Boolean
+		Static As LongInt LastStep
+		Dim As LongInt CurrentStep = IIf(Total > 0, Done * 10 \ Total, Done \ 10485760)
+		If CurrentStep < LastStep Then LastStep = 0
+		If CurrentStep > LastStep Then
+			LastStep = CurrentStep
+			ThreadsEnter()
+			ShowMessages("  " & Format(Done / 1048576, "0.0") & IIf(Total > 0, " / " & Format(Total / 1048576, "0.0"), "") & " MB", False)
+			If Done = Total Then ShowMessages("  " & ML("Unpacking") & "...", False)
+			ThreadsLeave()
+		End If
+		Return Not CompileStopped
+	End Function
+	
+	Private Function TargetPackUnpacking() As Boolean
+		Return Not CompileStopped
+	End Function
+	
+	Private Sub TargetPackMessage(ByRef Text As WString, bTime As Boolean = True)
+		ThreadsEnter()
+		If bTime Then ShowMessages(Str(Time) & ": " & Text) Else ShowMessages("  " & Text, False)
+		ThreadsLeave()
+	End Sub
+	
+	Private Function TargetPackList() As UString
+		Return GetOSPath(ExePath & "/Settings/TargetPacks.ini")
+	End Function
+	
+	'The packages which are not in the folder of the compiler: next to the IDE on Windows, in the folder of the user on the
+	'other systems (an AppImage, /usr and the package of macOS can not be changed)
+	Private Function TargetPacksFolder() As UString
+		#ifdef __FB_WIN32__
+			Return ExePath & "\Targets"
+		#else
+			Dim As UString sFolder = GetUserDataPath("Targets/")
+			If Right(sFolder, 1) = "/" Then sFolder = Left(sFolder, Len(sFolder) - 1)
+			Return sFolder
+		#endif
+	End Function
+	
+	'The package of a target or of GTK: asks, downloads it and unpacks it to the folder. False: it is not there
+	Private Function InstallTargetPack(ByRef TargetName As WString, ByRef CompilerVersion As WString, ByRef FolderName As WString) As Boolean
+		Dim As TargetPack Pack
+		If FindTargetPack(TargetPackList(), TargetName, CompilerVersion, Pack) = False OrElse Pack.FileCount = 0 Then
+			TargetPackMessage ML("There is no package for this target and compiler in the list") & ": " & TargetName & " (" & PackHost & "): " & TargetPackList(), False
+			Return False
+		End If
+		'Asked once until the IDE is closed
+		Static As UString Declined
+		If InStr(Declined, "|" & Pack.Section & "|") > 0 Then Return False
+		'The name, the source, the size and the licence
+		Dim As UString Sources
+		For i As Integer = 0 To Pack.FileCount - 1
+			Dim As UString Source = Pack.Files(i).URL
+			If Pack.FileCount > 1 Then
+				Source = Left(Source, InStrRev(Source, "/"))
+			End If
+			If InStr(Sources & WChr(10), Source & WChr(10)) = 0 Then Sources &= IIf(Sources = "", "", WChr(13, 10)) & Source
+		Next
+		If Pack.FileCount > 1 Then Sources = ML("Files") & ": " & Pack.FileCount & WChr(13, 10) & Sources
+		ThreadsEnter()
+		Dim As Boolean bYes = MsgBox(ML("Files for the target are missing. Download them?") & WChr(13, 10, 13, 10) & Pack.Title & IIf(Pack.Size > 0, " (" & Format(Pack.Size / 1048576, "0.0") & " MB)", "") & WChr(13, 10) & Sources & IIf(Pack.Notes = "", "", WChr(13, 10) & Pack.Notes) & WChr(13, 10, 13, 10) & ML("Folder") & ": " & FolderName, App.Title, mtQuestion, btYesNo) = mrYes
+		Dim As Boolean bOldEndEnabled = tbtEnd->Enabled
+		If bYes Then
+			'End stops the download
+			tbtEnd->Enabled = True
+			mnuEnd->Enabled = True
+			ShowMessages(Str(Time) & ": " & ML("Download") & ": " & Pack.Title)
+			For i As Integer = 0 To Pack.FileCount - 1
+				ShowMessages("  " & Pack.Files(i).URL, False)
+			Next
+		End If
+		ThreadsLeave()
+		If Not bYes Then
+			Declined &= "|" & Pack.Section & "|"
+			Return False
+		End If
+		CompileStopped = False
+		CompileRunning = True
+		Dim As UString sError = InstallPack(Pack, GetUserTempPath(), FolderName, @TargetPackProgress, @TargetPackUnpacking)
+		#ifdef __FB_WIN32__
+			If sError = "" AndAlso StartsWith(TargetName, "gtk") Then FinishGtkFolder FolderName
+		#endif
+		CompileRunning = False
+		ThreadsEnter()
+		tbtEnd->Enabled = bOldEndEnabled
+		mnuEnd->Enabled = bOldEndEnabled
+		ShowMessages(Str(Time) & ": " & IIf(sError = "", ML("The package is installed") & ": " & FolderName, sError))
+		ThreadsLeave()
+		Return sError = ""
+	End Function
+	
+	#ifndef __FB_WIN32__
+		Private Function HasSystemCommand(ByRef CommandLine As String) As Boolean
+			Return Shell(CommandLine & " >/dev/null 2>&1") = 0
+		End Function
+		
+		'The programs of this system: gcc and the development files of GTK are installed by its own package manager, which needs
+		'the password of the administrator. The missing ones are shown with the command
+		Private Sub CheckSystemFiles(GtkVersion As Integer)
+			Static As Integer Checked(4)
+			If Checked(GtkVersion) Then Exit Sub
+			Checked(GtkVersion) = 1
+			Dim As Boolean bGcc = HasSystemCommand("command -v gcc || command -v cc"), bGtk = True
+			If GtkVersion > 0 AndAlso HasSystemCommand("command -v pkg-config") Then bGtk = HasSystemCommand("pkg-config --exists " & IIf(GtkVersion = 4, "gtk4", "gtk+-" & GtkVersion & ".0"))
+			If bGcc AndAlso bGtk Then Exit Sub
+			Dim As String sCommand, sGcc = "gcc", sGtk
+			If HasSystemCommand("command -v apt-get") Then
+				sCommand = "sudo apt-get install": sGtk = Choose(GtkVersion, "", "libgtk2.0-dev", "libgtk-3-dev", "libgtk-4-dev")
+			ElseIf HasSystemCommand("command -v dnf") Then
+				sCommand = "sudo dnf install": sGtk = Choose(GtkVersion, "", "gtk2-devel", "gtk3-devel", "gtk4-devel")
+			ElseIf HasSystemCommand("command -v zypper") Then
+				sCommand = "sudo zypper install": sGtk = Choose(GtkVersion, "", "gtk2-devel", "gtk3-devel", "gtk4-devel")
+			ElseIf HasSystemCommand("command -v pacman") Then
+				sCommand = "sudo pacman -S": sGtk = Choose(GtkVersion, "", "gtk2", "gtk3", "gtk4")
+			ElseIf HasSystemCommand("command -v pkg") Then
+				sCommand = "sudo pkg install": sGtk = Choose(GtkVersion, "", "gtk2", "gtk3", "gtk4")
+			ElseIf HasSystemCommand("command -v brew") Then
+				sCommand = "brew install": sGtk = Choose(GtkVersion, "", "gtk+", "gtk+3", "gtk4")
+			Else
+				Exit Sub
+			End If
+			#ifdef __FB_DARWIN__
+				If Not bGcc Then TargetPackMessage ML("Files for the target are missing") & ": gcc. " & ML("Command") & ": xcode-select --install"
+				bGcc = True
+				If bGtk Then Exit Sub
+			#endif
+			TargetPackMessage ML("Files for the target are missing") & ": " & IIf(bGcc, "", "gcc ") & IIf(bGtk, "", "GTK" & GtkVersion) & ". " & ML("Command") & ": " & sCommand & IIf(bGcc, "", " " & sGcc) & IIf(bGtk, "", " " & sGtk)
+		End Sub
+	#endif
+	
+	'emcc of Emscripten: the variable EMCC, PATH, then the package of the IDE. fbc takes its tools from the variables, emcc takes
+	'its settings from the file EM_CONFIG (the same way as emsdk does). "" - there is none
+	Private Function GetEmccPath() As UString
+		Dim As UString EmccPath = Environ("EMCC")
+		If EmccPath <> "" Then Return EmccPath
+		EmccPath = GetFullPathInSystem("emcc")
+		If EmccPath <> "" Then Return EmccPath
+		Dim As UString sFolder = TargetPacksFolder() & "/emscripten", ToolFolder
+		#ifdef __FB_WIN32__
+			'Older versions have only emcc.bat
+			Dim As WString * MAX_PATH BatPath
+			Dim As WString Ptr FilePart
+			If SearchPathW(NULL, "emcc", ".bat", MAX_PATH - 1, @BatPath, @FilePart) <> 0 Then
+				ToolFolder = GetFolderName(BatPath)
+				sFolder = ""
+			End If
+			Dim As String Ext = ".bat"
+		#else
+			Dim As String Ext = ""
+		#endif
+		If ToolFolder = "" Then ToolFolder = PackPath(sFolder & "/upstream/emscripten/")
+		If Not PackFileExists(ToolFolder & "emcc" & Ext) Then Return ""
+		If sFolder <> "" Then
+			Dim As UString ConfigFile = PackPath(sFolder & "/.emscripten")
+			If Not PackFileExists(ConfigFile) Then
+				Dim As Integer Fn = FreeFile_
+				If Open(ConfigFile For Output As #Fn) <> 0 Then Return ""
+				Print #Fn, "import os"
+				Print #Fn, "root = os.path.dirname(os.environ['EM_CONFIG']).replace('\\', '/')"
+				Print #Fn, "NODE_JS = root + '/node/" & IIf(PackExe = "", "bin/node", "node.exe") & "'"
+				Print #Fn, "LLVM_ROOT = root + '/upstream/bin'"
+				Print #Fn, "BINARYEN_ROOT = root + '/upstream'"
+				Print #Fn, "EMSCRIPTEN_ROOT = root + '/upstream/emscripten'"
+				CloseFile_(Fn)
+			End If
+			SetEnvVar "EM_CONFIG=" & ConfigFile
+			#ifdef __FB_WIN32__
+				SetEnvVar "EMSDK_PYTHON=" & sFolder & "\python\python.exe"
+			#endif
+		End If
+		EmccPath = ToolFolder & "emcc" & Ext
+		SetEnvVar "EMCC=" & EmccPath
+		SetEnvVar "EMLD=" & EmccPath
+		SetEnvVar "EMAS=" & EmccPath
+		SetEnvVar "EMAR=" & ToolFolder & "emar" & Ext
+		Return EmccPath
+	End Function
+	
+	Private Function GetEmccCommand() As UString
+		Dim As UString EmccPath = GetEmccPath()
+		Return IIf(EmccPath = "", "emcc", """" & EmccPath & """")
+	End Function
+	
+	'The version of the compiler: 1.20.0
+	Private Function GetCompilerVersion(ByRef FbcExe As WString) As String
+		Dim As String VersionLine = AskCompiler(FbcExe, "-version"), Result
+		Dim As Integer Pos1 = InStr(LCase(VersionLine), "version ")
+		If Pos1 > 0 Then
+			Result = Mid(VersionLine, Pos1 + 8)
+			Pos1 = InStr(Result, " ")
+			If Pos1 > 0 Then Result = Left(Result, Pos1 - 1)
+		End If
+		Return Result
+	End Function
+	
+	'Before a compilation: the files which -target needs, gcc of the target if the backend is gcc, and GTK for a program of
+	'Windows (#689). Returns the options which fbc needs for them. Without the files fbc shows its own error
+	Private Function PrepareTargetFiles(ByRef FbcExe As WString, ByRef Arguments As WString, Bit32 As Boolean) As UString
+		If InStr(Arguments, "-target js") > 0 Then GetEmccPath
+		'Nobody answers on the Web IDE server
+		If WGet(WebCompileMainFile) <> "" Then Return ""
+		Dim As String TargetName = GetCompileTarget(Arguments), CompilerVersion
+		Dim As Integer GtkVersion = GetGtkVersion(Arguments)
+		For i As Integer = 0 To Len(TargetName) - 1
+			Select Case TargetName[i]
+			Case Asc("a") To Asc("z"), Asc("0") To Asc("9"), Asc("_"), Asc("-"), Asc(".")
+			Case Else: Return ""
+			End Select
+		Next
+		Dim As Integer Bitness = IIf(Bit32 OrElse InStr(Arguments, "-arch 32") > 0, 32, 64)
+		Dim As Boolean bGen = CBool(InStr(Arguments, "-gen ") > 0), bGas = CBool(InStr(Arguments, "-gen gas") > 0)
+		If TargetName = "" Then
+			#ifdef __FB_WIN32__
+				'gcc of the own target of the compiler: 32-bit fbc has gas without -gen. fbc of MSYS2 has no bin\win64
+				Dim As String OwnTarget = IIf(Bitness = 32, "win32", "win64")
+				If (Not bGas) AndAlso (bGen OrElse CBool(Bitness = 64)) AndAlso CBool(InStr(Arguments, "-gen clang") = 0) AndAlso CBool(Environ("GCC") = "") Then
+					Dim As UString ToolFolder = GetFolderName(FbcExe) & "bin\" & OwnTarget & "\"
+					If FileExists(ToolFolder & "as.exe") AndAlso Not FileExists(ToolFolder & "gcc.exe") Then
+						TargetPackMessage ML("Files for the target are missing") & " (" & OwnTarget & "): bin/" & OwnTarget & "/gcc.exe"
+						InstallTargetPack OwnTarget & "-gcc", "", GetFolderName(FbcExe, False)
+					End If
+				End If
+			#else
+				CheckSystemFiles GtkVersion
+				Return ""
+			#endif
+			If GtkVersion = 0 OrElse CompileStopped Then Return ""
+		End If
+		Dim As UString sOptions
+		If TargetName <> "" Then
+			'fbc knows its other names (x86_64-linux-gnu: linux-x86_64). "" - it has no such target and shows its error
+			Dim As String TargetId = AskCompiler(FbcExe, "-target " & TargetName & " -print target")
+			If TargetId = "" OrElse InStr(TargetId, " ") > 0 Then Return ""
+			Dim As UString LibFolder = Replace(AskCompiler(FbcExe, "-target " & TargetName & " -print fblibdir"), "\", "/")
+			CompilerVersion = GetCompilerVersion(FbcExe)
+			Dim As UString sFolder, IncludeFolder
+			If InStr(LCase(LibFolder), "/lib/" & TargetId) > 0 Then
+				'A standalone compiler has bin/<target> and lib/<target>
+				sFolder = GetFolderName(FbcExe, False)
+			#ifndef __FB_WIN32__
+			ElseIf CBool(InStr(LibFolder, "/freebasic/") > 0) AndAlso Not StartsWith(TargetId, "darwin") AndAlso Not StartsWith(TargetId, "android") AndAlso Not StartsWith(TargetId, "js") AndAlso Not PackFileExists(LibFolder & "/libfb.a") Then
+				'The other ones have lib/freebasic/<target>. If it has the libraries, its tools are from the system too
+				sFolder = TargetPacksFolder() & "/fbc-" & CompilerVersion
+				IncludeFolder = Left(LibFolder, InStrRev(LibFolder, "/freebasic/") - 1)
+				IncludeFolder = IncludeFolder & "/../include/freebasic"
+			#endif
+			End If
+			If sFolder <> "" Then
+				Dim As UString Missing
+				Dim As TargetPack Pack
+				FindTargetPack(TargetPackList(), TargetId, CompilerVersion, Pack)
+				If Pack.Needs = "" Then Pack.Needs = "bin/" & TargetId & "/as{exe};bin/" & TargetId & "/ld{exe};lib/" & TargetId & "/libfb.a"
+				If Environ("AS") <> "" Then Pack.Needs = Replace(Pack.Needs, "bin/" & TargetId & "/as{exe}", "")
+				If Environ("LD") <> "" Then Pack.Needs = Replace(Pack.Needs, "bin/" & TargetId & "/ld{exe}", "")
+				Missing = MissingPackFiles(sFolder, Pack.Needs)
+				If Missing <> "" Then
+					TargetPackMessage ML("Files for the target are missing") & " (" & TargetId & "): " & Missing
+					InstallTargetPack TargetId, CompilerVersion, sFolder
+				End If
+				'gas and gas64 are in fbc itself, the other backends need gcc of the target: without it gas of x86 is taken
+				Dim As UString GccName = "bin/" & TargetId & "/gcc" & PackExe
+				If (Not StartsWith(TargetId, "js-")) AndAlso (Not bGas) AndAlso CBool(InStr(Arguments, "-gen clang") = 0) AndAlso CBool(Environ("GCC") = "") AndAlso (Not PackFileExists(PackPath(sFolder & "/" & GccName))) AndAlso Not CompileStopped Then
+					If CBool(Not bGen) AndAlso (EndsWith(TargetId, "-x86_64") OrElse CBool(TargetId = "win64")) Then
+						sOptions = " -gen gas64"
+					ElseIf CBool(Not bGen) AndAlso (EndsWith(TargetId, "-x86") OrElse CBool(TargetId = "win32")) Then
+						sOptions = " -gen gas"
+					Else
+						TargetPackMessage ML("Files for the target are missing") & " (" & TargetId & "): " & GccName
+						InstallTargetPack TargetId & "-gcc", CompilerVersion, sFolder
+					End If
+				End If
+				#ifndef __FB_WIN32__
+					If IncludeFolder <> "" AndAlso PackFileExists(sFolder & "/lib/" & TargetId & "/libfb.a") Then
+						If LinkPackPrefix(sFolder, IncludeFolder) Then sOptions &= " -prefix """ & sFolder & """ -buildprefix " & TargetId & "/"
+					End If
+				#endif
+			End If
+			'The code in C for the Web is compiled by emcc of Emscripten, not by a gcc of the target
+			If StartsWith(TargetId, "js-") AndAlso CBool(Not CompileStopped) AndAlso CBool(GetEmccPath() = "") AndAlso (CBool(sFolder = "") OrElse Not PackFileExists(PackPath(sFolder & "/bin/" & TargetId & "/emcc" & PackExe))) Then
+				TargetPackMessage ML("Files for the target are missing") & " (" & TargetId & "): emcc (Emscripten, https://emscripten.org)"
+				If InstallTargetPack("emscripten", "", TargetPacksFolder()) Then GetEmccPath
+				#ifndef __FB_WIN32__
+					If GetEmccPath() <> "" AndAlso Not HasSystemCommand("command -v python3") Then TargetPackMessage "python3 " & ML("is needed for Emscripten")
+				#endif
+			End If
+			If TargetId = "win32" Then
+				Bitness = 32
+			ElseIf TargetId = "win64" Then
+				Bitness = 64
+			Else
+				'GTK of the other systems is not the one of Windows
+				Return sOptions
+			End If
+		End If
+		If GtkVersion = 0 OrElse CompileStopped Then Return sOptions
+		Dim As String GtkName = "gtk" & GtkVersion & "-win" & Bitness
+		Dim As UString PacksFolder = TargetPacksFolder()
+		Dim As UString GtkFolder = FindGtkFolder(PacksFolder, GtkVersion, Bitness)
+		If GtkFolder = "" Then
+			TargetPackMessage ML("GTK for Windows with its .dll and .dll.a files was not found") & ": " & GtkName
+			If InstallTargetPack(GtkName, CompilerVersion, GetOSPath(PacksFolder & "/" & GtkName)) Then GtkFolder = FindGtkFolder(PacksFolder, GtkVersion, Bitness)
+			If GtkFolder = "" Then Return sOptions
+		End If
+		Dim As UString LibraryFolder = GetUserTempPath(GtkName)
+		If Not CopyGtkLibraries(GtkFolder, LibraryFolder) Then
+			TargetPackMessage ML("Unable to write to the folder") & ": " & LibraryFolder
+			Return sOptions
+		End If
+		TargetPackMessage "GTK: " & GtkFolder
+		Return sOptions & " -p """ & LibraryFolder & """"
+	End Function
+	
+	'A JDK which Gradle of the project can use: Gradle 6 needs Java 8 to 14, 7 - 11 to 17, 8 - 17 or newer
+	Private Function IsJdkFolder(ByRef FolderName As WString, GradleVersion As Integer) As Boolean
+		If FolderName = "" OrElse Not PackFileExists(PackPath(FolderName & "/bin/java" & PackExe)) Then Return False
+		Dim As String JavaVersion = Replace(GetPropertiesValue(FolderName & "/release", "JAVA_VERSION"), """", "")
+		If StartsWith(JavaVersion, "1.") Then JavaVersion = Mid(JavaVersion, 3)
+		Select Case GradleVersion
+		Case Is < 7: Return Val(JavaVersion) >= 8 AndAlso Val(JavaVersion) <= 14
+		Case 7: Return Val(JavaVersion) >= 11 AndAlso Val(JavaVersion) <= 17
+		Case Else: Return Val(JavaVersion) >= 17 AndAlso Val(JavaVersion) <= 21
+		End Select
+	End Function
+	
+	'The first folder of the list (one in a line) with a tool of Android: 0 - the NDK with gcc, 1 - the SDK, 2 - the JDK
+	Private Function FindAndroidTool(ByRef Folders As WString, Kind As Integer, GradleVersion As Integer) As UString
+		Dim As UString Rest = Folders & Chr(10)
+		Dim As Integer Pos1 = InStr(Rest, Chr(10))
+		Do While Pos1 > 0
+			Dim As UString sFolder = Trim(Left(Rest, Pos1 - 1))
+			Rest = Mid(Rest, Pos1 + 1)
+			If Right(sFolder, 1) = "/" OrElse Right(sFolder, 1) = "\" Then sFolder = Left(sFolder, Len(sFolder) - 1)
+			If sFolder <> "" Then
+				Select Case Kind
+				Case 0: If PackFolderExists(PackPath(sFolder & "/toolchains/arm-linux-androideabi-4.9")) Then Return PackPath(sFolder)
+				Case 1: If PackFolderExists(PackPath(sFolder & "/platform-tools")) OrElse PackFolderExists(PackPath(sFolder & "/platforms")) Then Return PackPath(sFolder)
+				Case 2: If IsJdkFolder(sFolder, GradleVersion) Then Return PackPath(sFolder)
+				End Select
+			End If
+			Pos1 = InStr(Rest, Chr(10))
+		Loop
+		Return ""
+	End Function
+	
+	'The packages of the SDK are installed by its own sdkmanager in a window of the console: it shows the licence of Google, only
+	'the user can accept it
+	Private Sub RunSdkManager(ByRef SdkFolder As WString, ByRef JdkFolder As WString, ByRef Packages As String)
+		TargetPackMessage ML("Accept the licence of the Android SDK in the opened window")
+		CompileStopped = False
+		CompileRunning = True
+		ThreadsEnter()
+		Dim As Boolean bOldEndEnabled = tbtEnd->Enabled
+		tbtEnd->Enabled = True
+		mnuEnd->Enabled = True
+		ThreadsLeave()
+		#ifdef __FB_WIN32__
+			Dim As String OldJavaHome = Environ("JAVA_HOME")
+			If JdkFolder <> "" Then SetEnvVar "JAVA_HOME=" & JdkFolder
+			Dim As WString Ptr CommandLine
+			WLet(CommandLine, "cmd.exe /c """"" & SdkFolder & "\cmdline-tools\latest\bin\sdkmanager.bat"" --sdk_root=""" & SdkFolder & """ """ & Replace(Packages, " ", """ """) & """ || pause""")
+			Dim As STARTUPINFOW si
+			Dim As PROCESS_INFORMATION pi
+			si.cb = SizeOf(si)
+			If CreateProcessW(NULL, CommandLine, NULL, NULL, False, CREATE_NEW_CONSOLE, NULL, NULL, @si, @pi) Then
+				Do While WaitForSingleObject(pi.hProcess, 300) = WAIT_TIMEOUT
+					If CompileStopped Then Exit Do 'the window stays, the user closes it
+				Loop
+				CloseHandle pi.hThread
+				CloseHandle pi.hProcess
+			End If
+			WDeAllocate(CommandLine)
+			SetEnvVar "JAVA_HOME=" & OldJavaHome
+		#else
+			'The commands are in a script: the terminals take their command differently
+			Dim As UString ScriptFile = GetUserTempPath("sdkmanager.command"), EndFile = GetUserTempPath("sdkmanager.end")
+			Dim As String SdkName = "'" & ToUtf8(Replace(SdkFolder, "'", "'\''")) & "'"
+			Dim As String ScriptName = "'" & ToUtf8(Replace(ScriptFile, "'", "'\''")) & "'", EndName = "'" & ToUtf8(Replace(EndFile, "'", "'\''")) & "'"
+			PackDeleteFile EndFile
+			Dim As Integer Fn = FreeFile_
+			If Open(ScriptFile For Output As #Fn) = 0 Then
+				Print #Fn, "#!/bin/sh"
+				Print #Fn, "trap ""touch " & EndName & """ EXIT HUP TERM"
+				If JdkFolder <> "" Then Print #Fn, "export JAVA_HOME='" & ToUtf8(Replace(JdkFolder, "'", "'\''")) & "'"
+				Print #Fn, SdkName & "/cmdline-tools/latest/bin/sdkmanager --sdk_root=" & SdkName & " '" & Replace(Packages, " ", "' '") & "' || { echo; echo Enter; read x; }"
+				CloseFile_(Fn)
+				#ifdef __FB_DARWIN__
+					Shell "chmod +x " & ScriptName & "; open -a Terminal " & ScriptName & " || touch " & EndName
+				#else
+					Shell "(for t in x-terminal-emulator gnome-terminal konsole xfce4-terminal mate-terminal lxterminal tilix kitty alacritty xterm; do" & _
+						" command -v $t >/dev/null 2>&1 || continue;" & _
+						" case $t in gnome-terminal|tilix) exec $t -- sh " & ScriptName & ";; *) exec $t -e sh " & ScriptName & ";; esac; done; touch " & EndName & ") >/dev/null 2>&1 &"
+				#endif
+				Do While Not PackFileExists(EndFile) AndAlso Not CompileStopped
+					Sleep 300, 1
+				Loop
+				PackDeleteFile EndFile
+			End If
+		#endif
+		CompileRunning = False
+		ThreadsEnter()
+		tbtEnd->Enabled = bOldEndEnabled
+		mnuEnd->Enabled = bOldEndEnabled
+		ThreadsLeave()
+		If Not PackFolderExists(PackPath(SdkFolder & "/platform-tools")) Then
+			TargetPackMessage ML("The Android SDK is not installed") & ". " & ML("Command") & ": " & PackPath(SdkFolder & "/cmdline-tools/latest/bin/sdkmanager") & " """ & Replace(Packages, " ", """ """) & """"
+		End If
+	End Sub
+	
+	'gradlew of the template starts fbc for each processor, which looks for <triple>-gcc in PATH
+	Private Sub AddNdkToPath(ByRef NdkFolder As WString)
+		Static As UString Added
+		If CBool(NdkFolder = "") OrElse CBool(Added = NdkFolder) OrElse Not FolderExists(NdkFolder & "/toolchains") Then Exit Sub
+		Added = NdkFolder
+		#ifdef __FB_WIN32__
+			Dim As String Separator = ";"
+		#else
+			Dim As String Separator = ":"
+		#endif
+		Dim As UString NewPath = Environ("PATH")
+		For i As Integer = 1 To 4
+			Dim As UString ToolFolder = NdkFolder & "/toolchains/" & Str(Choose(i, "aarch64-linux-android", "arm-linux-androideabi", "x86", "x86_64")) & "-4.9/prebuilt/"
+			Dim As String HostFolder = Dir(ToolFolder & "*", fbDirectory)
+			Do While HostFolder = "." OrElse HostFolder = ".."
+				HostFolder = Dir()
+			Loop
+			If HostFolder <> "" Then NewPath &= Separator & PackPath(ToolFolder & HostFolder & "/bin")
+		Next
+		SetEnvVar "PATH=" & NewPath
+	End Sub
+	
+	'The files of Gradle which are not in the Android project (gradlew and its wrapper are often left out of an archive or of a
+	'repository) are taken from the template Android Project. The ones which are there are not changed
+	Private Sub RestoreGradleFiles(ByRef AndroidFolder As WString, bCompilesItself As Boolean)
+		Dim As UString TemplateFolder = ExePath & "/Templates/Projects/Android Project/"
+		Dim As ZString * 48 FileNames(6) = {"gradlew.bat", "gradlew", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties", "gradle.properties", "settings.gradle", "build.gradle"}
+		For i As Integer = 0 To 6
+			Dim As UString Target = PackPath(AndroidFolder & "/" & FileNames(i)), Source = PackPath(TemplateFolder & FileNames(i))
+			If PackFileExists(Target) Then Continue For
+			PackMakeFolder Left(Target, InStrRev(Target, PackSlash) - 1)
+			Dim As Boolean bOk = PackFileExists(Source)
+			If bOk AndAlso CBool(CBool(i = 0) OrElse CBool(i = 3)) Then
+				Dim As Integer FileSize
+				Dim As UByte Ptr Buffer = PackReadFile(Source, FileSize)
+				Dim As String Text = Space(FileSize), Result
+				If Buffer Then memcpy(StrPtr(Text), Buffer, FileSize): Deallocate Buffer
+				If i = 0 Then
+					'gradlew.bat of the template compiles app/src/main/bas/Form1.bas itself, a program with Use > JNI is compiled by the IDE
+					If Not bCompilesItself Then
+						Dim As Integer Position = 1
+						Do While Position <= Len(Text)
+							Dim As Integer PosEnd = InStr(Position, Text, Chr(10))
+							If PosEnd = 0 Then PosEnd = Len(Text)
+							Dim As String sLine = Mid(Text, Position, PosEnd - Position + 1)
+							Position = PosEnd + 1
+							If StartsWith(sLine, "set FBC=") OrElse StartsWith(sLine, "set MFF=") OrElse StartsWith(sLine, "set NDK=") OrElse StartsWith(sLine, """%FBC%""") OrElse StartsWith(sLine, "@rem make ") OrElse (StartsWith(sLine, "if ""%ERRORLEVEL%""") AndAlso CBool(InStr(sLine, "goto omega") > 0)) Then Continue Do
+							Result &= sLine
+						Loop
+						Text = Result
+					End If
+				Else
+					'The version of Gradle is the one which the plugin of the project needs
+					Dim As String GradleVersion = "6.5", BuildText
+					Buffer = PackReadFile(PackPath(AndroidFolder & "/build.gradle"), FileSize)
+					If Buffer Then
+						BuildText = Space(FileSize)
+						memcpy(StrPtr(BuildText), Buffer, FileSize)
+						Deallocate Buffer
+					End If
+					Dim As Integer Pos1 = InStr(BuildText, "com.android.tools.build:gradle:"), Pos2
+					If Pos1 > 0 Then
+						Select Case Val(Mid(BuildText, Pos1 + 31, 4))
+						Case Is >= 8: GradleVersion = "8.11.1"
+						Case Is >= 7: GradleVersion = "7.5"
+						Case Is >= 4.2: GradleVersion = "6.7.1"
+						End Select
+					End If
+					Pos1 = InStr(Text, "/gradle-")
+					Pos2 = InStr(Pos1 + 8, Text, "-")
+					If Pos1 > 0 AndAlso Pos2 > 0 Then Text = Left(Text, Pos1 + 7) & GradleVersion & Mid(Text, Pos2)
+				End If
+				Dim As FILE Ptr f = PackOpenFile(Target, True)
+				bOk = f <> 0
+				If bOk Then
+					bOk = CBool(fwrite(StrPtr(Text), 1, Len(Text), f) = Len(Text))
+					If fclose(f) <> 0 Then bOk = False
+				End If
+			ElseIf bOk Then
+				bOk = PackCopyFile(Source, Target)
+			End If
+			#ifndef __FB_WIN32__
+				If bOk AndAlso CBool(i = 1) Then pack_chmod(ToUtf8(Target), &o755)
+			#endif
+			If bOk Then
+				TargetPackMessage ML("The missing file is taken from the template") & ": " & Target
+			Else
+				TargetPackMessage ML("File not found") & ": " & Target
+			End If
+		Next
+	End Sub
+	
+	'Use > JNI: the NDK, the JDK and the SDK of the Gradle project. The folders of its .properties files which are on this computer
+	'are kept, for the other ones the tools are looked for and, if there are none, offered as packages
+	Private Sub PrepareAndroidFiles(ByRef AndroidFolder As WString, Project As ProjectElement Ptr, bCompilesItself As Boolean = False)
+		'The Web IDE server has its own properties and nobody answers there
+		If WGet(WebCompileMainFile) <> "" OrElse WGet(WebCompileAndroidFolder) <> "" Then Exit Sub
+		RestoreGradleFiles AndroidFolder, bCompilesItself
+		Dim As UString PacksFolder = TargetPacksFolder(), LocalFile = AndroidFolder & "/local.properties", GradleFile = AndroidFolder & "/gradle.properties"
+		Dim As UString Url = GetPropertiesValue(AndroidFolder & "/gradle/wrapper/gradle-wrapper.properties", "distributionUrl")
+		Dim As Integer GradleVersion = Val(Mid(Url, InStrRev(Url, "/gradle-") + 8))
+		Dim As String Lf = Chr(10)
+		'The NDK r12b: the last ones with gcc are up to r17
+		Dim As UString Value = GetPropertiesValue(LocalFile, "ndk.dir"), Found, Folders
+		If Value = "" OrElse Not PackFolderExists(PackPath(Value)) Then
+			If Project Then Folders = WGet(Project->AndroidNDKLocation)
+			Folders &= Lf & Environ("ANDROID_NDK_HOME") & Lf & Environ("ANDROID_NDK_ROOT") & Lf & PacksFolder & "/android-ndk-r12b"
+			Found = FindAndroidTool(Folders, 0, 0)
+			If Found = "" Then
+				TargetPackMessage ML("Files for the target are missing") & " (Android): NDK" & IIf(Value = "", "", " (" & Value & ")")
+				If InstallTargetPack("android-ndk", "", PacksFolder) Then Found = FindAndroidTool(Folders, 0, 0)
+			End If
+			If Found <> "" Then
+				SetPropertiesValue LocalFile, "ndk.dir", Found
+				TargetPackMessage "ndk.dir=" & Found & " (" & LocalFile & ")", False
+			End If
+			If CompileStopped Then Exit Sub
+		End If
+		'The JDK
+		Dim As UString JdkFolder = GetPropertiesValue(GradleFile, "org.gradle.java.home"), SystemJdk
+		If JdkFolder = "" OrElse Not PackFolderExists(PackPath(JdkFolder)) Then
+			Value = JdkFolder
+			Folders = Environ("JAVA_HOME")
+			If Project Then Folders &= Lf & WGet(Project->JDKLocation)
+			SystemJdk = FindAndroidTool(Folders, 2, GradleVersion)
+			#ifdef __FB_WIN32__
+				Folders &= Lf & Environ("ProgramW6432") & "\Android\Android Studio\jre" & Lf & Environ("ProgramW6432") & "\Android\Android Studio\jbr"
+			#elseif defined(__FB_DARWIN__)
+				Folders &= Lf & "/Applications/Android Studio.app/Contents/jre/Contents/Home" & Lf & "/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+			#endif
+			Dim As String JdkName = IIf(GradleVersion >= 8, "jdk-17", "jdk-11")
+			Folders &= Lf & PacksFolder & "/" & JdkName
+			JdkFolder = FindAndroidTool(Folders, 2, GradleVersion)
+			'Without the property gradlew takes JAVA_HOME or java of PATH itself
+			If CBool(JdkFolder = "") AndAlso CBool(CBool(Value <> "") OrElse CBool(GetFullPathInSystem("java") = "")) Then
+				TargetPackMessage ML("Files for the target are missing") & " (Android): JDK" & IIf(Value = "", "", " (" & Value & ")")
+				If InstallTargetPack(JdkName, "", PacksFolder) Then JdkFolder = FindAndroidTool(Folders, 2, GradleVersion)
+			End If
+			If CBool(JdkFolder <> "") AndAlso CBool(CBool(Value <> "") OrElse CBool(SystemJdk = "")) Then
+				SetPropertiesValue GradleFile, "org.gradle.java.home", JdkFolder
+				TargetPackMessage "org.gradle.java.home=" & JdkFolder & " (" & GradleFile & ")", False
+			End If
+			If CompileStopped Then Exit Sub
+		End If
+		'The SDK
+		Value = GetPropertiesValue(LocalFile, "sdk.dir")
+		Dim As UString SdkFolder = PackPath(PacksFolder & "/android-sdk")
+		If CBool(Value = "") OrElse CBool(Not PackFolderExists(PackPath(Value))) OrElse CBool(PackPath(Value) = SdkFolder) Then
+			Folders = ""
+			If Project Then Folders = WGet(Project->AndroidSDKLocation)
+			Folders &= Lf & Environ("ANDROID_HOME") & Lf & Environ("ANDROID_SDK_ROOT") & Lf
+			#ifdef __FB_WIN32__
+				Folders &= Environ("LOCALAPPDATA") & "\Android\Sdk"
+			#elseif defined(__FB_DARWIN__)
+				Folders &= Environ("HOME") & "/Library/Android/sdk"
+			#else
+				Folders &= Environ("HOME") & "/Android/Sdk"
+			#endif
+			Folders &= Lf & SdkFolder
+			Found = FindAndroidTool(Folders, 1, 0)
+			If Found = "" Then
+				Dim As Boolean bManager = PackFolderExists(PackPath(SdkFolder & "/cmdline-tools/latest"))
+				If Not bManager Then
+					TargetPackMessage ML("Files for the target are missing") & " (Android): SDK" & IIf(Value = "", "", " (" & Value & ")")
+					bManager = InstallTargetPack("android-sdk", "", PacksFolder)
+				End If
+				If bManager Then
+					'Gradle installs the other packages itself when the licence is accepted
+					Dim As String Packages = "platform-tools", BuildLine
+					Dim As Integer Fn = FreeFile_
+					If Open(AndroidFolder & "/app/build.gradle" For Input As #Fn) = 0 Then
+						Do Until EOF(Fn)
+							Line Input #Fn, BuildLine
+							BuildLine = Trim(Replace(BuildLine, "=", " "), Any !"\t ")
+							If StartsWith(BuildLine, "compileSdk") AndAlso Val(Mid(BuildLine, InStrRev(BuildLine, " ") + 1)) > 0 Then
+								Packages &= " platforms;android-" & Val(Mid(BuildLine, InStrRev(BuildLine, " ") + 1))
+							ElseIf StartsWith(BuildLine, "buildToolsVersion ") Then
+								Packages &= " build-tools;" & Trim(Mid(BuildLine, 19), Any " ""'")
+							End If
+						Loop
+						CloseFile_(Fn)
+					End If
+					RunSdkManager SdkFolder, JdkFolder, Packages
+					Found = FindAndroidTool(Folders, 1, 0)
+				End If
+			End If
+			If Found <> "" AndAlso Found <> Value Then
+				SetPropertiesValue LocalFile, "sdk.dir", Found
+				TargetPackMessage "sdk.dir=" & Found & " (" & LocalFile & ")", False
+			End If
+		End If
+	End Sub
+#else
+	#define GetEmccCommand() GetFullPath("emcc")
+#endif
+
 Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 	#ifndef __FB_JS__ 'WebAssembly has no computed gotos (fb_ErrorSetHandler)
 		On Error Goto ErrorHandler
@@ -2312,7 +3005,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 		'to the project) and Gradle makes the APK of them. A batch compilation file (gradlew.bat of the Android projects
 		'which compiles itself) is used as before
 		Dim As Boolean UseJNI
-		Dim As UString AndroidFolder
+		Dim As UString AndroidFolder, BatchAndroidFolder
 		If InStr(*FirstLine & CompileLine, "__USE_JNI__") > 0 AndAlso Parameter <> "Check" AndAlso Parameter <> "Make" AndAlso Parameter <> "MakeClean" Then
 			Dim As WString Ptr BatchFile
 			If Project Then
@@ -2333,7 +3026,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 				End If
 				If AndroidFolder = "" Then
 					ThreadsEnter()
-					ShowMessages ML("Android project not found") & ": " & ML("the folder Android with app/build.gradle next to the project is needed")
+					ShowMessages ML("Android project not found") & ": " & ML("the folder Android with app/build.gradle next to the project is needed") & " (" & ML("File") & " > " & ML("New Project") & " > Android Project)"
 					ThreadsLeave()
 					CompileResult = 0
 					Continue For
@@ -2417,11 +3110,22 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 			End If
 		Next
 		ChDir(GetFolderName(*MainFile))
+		'ld does not make the folder of -x (the AddIns folder of an Add-In)
+		If Parameter <> "Check" AndAlso InStr(" " & CompileLine & " " & *FirstLine, " -x ") > 0 Then EnsureFolderExists GetFolderName(*ExeName)
 		If Parameter <> "Check" Then
 			If Dir(*ExeName) <> "" Then 'delete exe if exist
-				If *ExeName = ExePath OrElse Kill(*ExeName) <> 0 Then
+				Dim As Boolean bLocked = *ExeName = ExePath OrElse Kill(*ExeName) <> 0
+				#ifdef __USE_WINAPI__
+					'Only Start With Compile asks; nobody answers the question on the Web IDE server
+					If bLocked AndAlso CBool(Parameter = "Run" OrElse Parameter = "RunWithDebug") AndAlso CBool(WGet(WebCompileMainFile) = "") Then bLocked = Not EndRunningProgram(*ExeName)
+				#endif
+				If bLocked Then
 					ThreadsEnter()
-					ShowMessages(Str(Time) & ": " &  ML("Cannot compile - the program is now running") & " " & *ExeName) '
+					If StartsWith(Replace(*ExeName, "\", "/"), Replace(ExePath, "\", "/") & "/AddIns/") Then
+						ShowMessages(Str(Time) & ": " & ML("Cannot compile - the Add-In is loaded, turn it off in Service > Add-Ins") & ": " & *ExeName)
+					Else
+						ShowMessages(Str(Time) & ": " &  ML("Cannot compile - the program is now running") & " " & *ExeName) '
+					End If
 					ThreadsLeave()
 					Band = True
 					CompileResult = 0
@@ -2513,6 +3217,18 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 		For i As Integer = 0 To pLibraryPaths->Count - 1
 			WAdd(CompileWith, " -p """ & pLibraryPaths->Item(i) & """")
 		Next
+		#ifdef __USE_TARGETPACKS__
+			If CBool(Parameter <> "Make") AndAlso CBool(Parameter <> "MakeClean") AndAlso CBool(Not UseJNI) Then
+				CompileStopped = False
+				WAdd(CompileWith, PrepareTargetFiles(*FbcExe, *CompileWith & " " & CompileLine, Bit32))
+				'End was pressed while a package was downloaded
+				If CompileStopped Then CompileResult = 0: Exit For
+			ElseIf UseJNI Then
+				CompileStopped = False
+				PrepareAndroidFiles AndroidFolder, Project
+				If CompileStopped Then CompileResult = 0: Exit For
+			End If
+		#endif
 		WAdd(CompileWith, " -d _DebugWindow_=" & Str(txtImmediate.Handle))
 		'WLet LogFileName, ExePath & "/Temp/debug_compil.log"
 		WLet(LogFileName2, GetUserTempPath("Compile.log"))
@@ -2582,6 +3298,16 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 		If WGet(BatchCompilationFileName) <> "" AndAlso Parameter <> "Make" AndAlso Parameter <> "MakeClean" Then 'CBool(Project <> 0) AndAlso (Not EndsWith(*Project->FileName, ".vfp")) AndAlso FileExists(*Project->FileName & "/gradlew") Then
 			If EndsWith(LCase(*BatchCompilationFileName), "gradlew.bat") OrElse EndsWith(LCase(*BatchCompilationFileName), "/gradlew") Then
 				Dim As String gradlewFile, gradlewCommand
+				#ifdef __USE_TARGETPACKS__
+					'The Android projects which compile themselves (the template): their tools are needed too
+					If FileExists(GetFolderName(*BatchCompilationFileName) & "app/build.gradle") Then
+						BatchAndroidFolder = GetFolderName(*BatchCompilationFileName, False)
+						CompileStopped = False
+						PrepareAndroidFiles BatchAndroidFolder, Project, True
+						If CompileStopped Then CompileResult = 0: Exit For
+						AddNdkToPath GetPropertiesValue(BatchAndroidFolder & "/local.properties", "ndk.dir")
+					End If
+				#endif
 				If Parameter = "Bundle" Then
 					gradlewCommand = "bundleRelease"
 				ElseIf Parameter = "APK" Then
@@ -2627,7 +3353,10 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 				ElseIf StartsWith(Lines.Item(i), "set MFF=") Then
 					Print #Fn2, "set MFF=" & *MFFPathC
 				ElseIf StartsWith(Lines.Item(i), "set NDK=") Then
-					Print #Fn2, "set NDK=" & *Project->AndroidNDKLocation
+					Dim As UString NdkFolder = *Project->AndroidNDKLocation
+					'The project may be from another computer
+					If BatchAndroidFolder <> "" AndAlso Not FolderExists(NdkFolder) Then NdkFolder = GetPropertiesValue(BatchAndroidFolder & "/local.properties", "ndk.dir")
+					Print #Fn2, "set NDK=" & NdkFolder
 				Else
 					Print #Fn2, Lines.Item(i)
 				End If
@@ -2692,6 +3421,9 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 			'A program of the server for the iOS Simulator (WebCompile): UIKit and its runtime in lib/freebasic/iossim-<cpu> of the compiler
 			Dim As Boolean ForIOS = InStr(PipeNoLog, "__USE_UIKIT__") > 0
 			Dim As Boolean UseGas64 = InStr(PipeNoLog, " -gen gas64") > 0
+			'-target of another system: fbc makes the program itself with the tools of the target (PrepareTargetFiles)
+			Dim As String OtherTarget = GetCompileTarget(PipeNoLog)
+			Dim As Boolean ForOther = CBool(Not ForIOS) AndAlso CBool(OtherTarget <> "") AndAlso CBool(InStr(OtherTarget, "darwin") = 0) AndAlso CBool(InStr(OtherTarget, "ios") = 0)
 			'The trailing space lets " -g " match an option at the end of the command too; compute it once
 			Dim As UString PaddedOptions = PipeNoLog & " "
 			Dim As Boolean HasDebugInfo = InStr(PaddedOptions, " -g ") > 0
@@ -2704,13 +3436,13 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 					IIf(tbt32Bit->Checked, CurrentDebuggerType32, CurrentDebuggerType64) = IntegratedIDEDebugger
 			#endif
 			'gas64 of macOS writes no information for lldb (-g): the program for lldb is compiled with -gen gcc
-			If UseGas64 AndAlso HasDebugInfo AndAlso Not ForIDEDebugger Then
+			If UseGas64 AndAlso HasDebugInfo AndAlso (Not ForIDEDebugger) AndAlso Not ForOther Then
 				PipeNoLog = Replace(PipeNoLog, " -gen gas64", " -gen gcc")
 				UseGas64 = False
 				ShowMessages(Str(Time) & ": " & ML("Use Debugger") & ": -gen gas64 -> -gen gcc")
 			End If
 			'-e, -ex and -exx generate computed gotos, which clang does not accept in the C code of fbc
-			If Not UseGas64 Then
+			If (Not UseGas64) AndAlso Not ForOther Then
 				For iOpt As Integer = 0 To 2
 					Dim As String ErrorOption = IIf(iOpt = 0, " -exx ", IIf(iOpt = 1, " -ex ", " -e "))
 					PaddedOptions = PipeNoLog & " "
@@ -2720,13 +3452,14 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 					End If
 				Next
 			End If
-			If (Not ForIOS) AndAlso InStr(PipeNoLog, "__USE_COCOA__") = 0 Then PipeNoLog &= " -d __USE_COCOA__"
+			If (Not ForIOS) AndAlso (Not ForOther) AndAlso InStr(PipeNoLog, "__USE_COCOA__") = 0 Then PipeNoLog &= " -d __USE_COCOA__"
 			#ifdef __FB_ARM__
 				If InStr(PipeNoLog, " -target ") = 0 Then PipeNoLog &= " -target darwin-aarch64"
 			#else
 				If InStr(PipeNoLog, " -target ") = 0 Then PipeNoLog &= " -target darwin-x86_64"
 			#endif
-			If UseGas64 AndAlso ForIOS Then
+			If ForOther Then
+			ElseIf UseGas64 AndAlso ForIOS Then
 				'iOS: fbc writes the assembler of the program, the clang of the Simulator builds it (mff/UIKit/build.sh)
 				If InStr(PipeNoLog, " -r ") = 0 Then PipeNoLog &= " -r"
 			ElseIf UseGas64 Then
@@ -2754,13 +3487,13 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 			'(the folder of the main file and not CurDir: the other threads of the IDE change the current folder)
 			Dim As UString ExeBase = Replace(GetFolderName(*MainFile), "\", "/") & MainNoExt
 			If InStr(ExeBase, "/") = 0 Then ExeBase = CurDir & "/" & MainNoExt
-			WLet(ExeName, ExeBase & IIf(ForIOS, ".app/" & MainNoExt, ""))
+			If Not ForOther Then WLet(ExeName, ExeBase & IIf(ForIOS, ".app/" & MainNoExt, ""))
 			Dim As UString BuildScript = Replace(*MFFPathC, "\", "/") & IIf(ForIOS, "/mff/UIKit/build.sh", "/mff/Cocoa/build.sh")
 			'With -g (Use Debugger) the program keeps the information for lldb in Program.dSYM (DebugLLDB.bas)
 			Dim As String BuildDebug = IIf((Not ForIOS) AndAlso InStr(PipeNoLog & " ", " -g ") > 0, "MFF_DEBUG=1 ", "")
 			'The runtime of FreeBASIC for the Simulator (mff/UIKit/build-rtlib.sh) is in lib/freebasic/iossim-<cpu> of the
 			'compiler, next to darwin-<cpu> of macOS
-			If Parameter <> "Check" AndAlso (ForIOS OrElse Not UseGas64) Then CompileCommands.Add "linking :      ", BuildDebug & "sh """ & BuildScript & """ """ & ExeBase & IIf(UseGas64, ".asm", ".c") & """ """ & ExeBase & """ """ & FbcRoot & """"
+			If CBool(Parameter <> "Check") AndAlso (Not ForOther) AndAlso (ForIOS OrElse Not UseGas64) Then CompileCommands.Add "linking :      ", BuildDebug & "sh """ & BuildScript & """ """ & ExeBase & IIf(UseGas64, ".asm", ".c") & """ """ & ExeBase & """ """ & FbcRoot & """"
 		#else
 		If UseWasm Then
 			Dim FbcFolder As UString = GetFolderName(*FbcExe)
@@ -2794,7 +3527,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 			If Project = 0 OrElse Not Project->ShowUnusedButSetVariableWarnings Then WarningOptions &= " -Wno-unused-but-set-variable"
 			If Project = 0 OrElse Not Project->ShowMainWarnings Then WarningOptions &= " -Wno-main"
 			WarningOptions &= " -Wno-incompatible-library-redeclaration -Wno-varargs -Wno-absolute-value"
-			CompileCommands.Add "compiling C :  ", GetFullPath("emcc") & " -c -O1 -nostdlib -nostdinc -Wall" & WarningOptions & " -Wno-warn-absolute-paths -Werror-implicit-function-declaration -fno-strict-aliasing -fno-math-errno -fwrapv -fno-exceptions -fno-asynchronous-unwind-tables -funwind-tables -Wno-format """ & *MainFileNameOnly & ".c"" -o """ & *MainFileNameOnly & ".o"""
+			CompileCommands.Add "compiling C :  ", GetEmccCommand() & " -c -O1 -nostdlib -nostdinc -Wall" & WarningOptions & " -Wno-warn-absolute-paths -Werror-implicit-function-declaration -fno-strict-aliasing -fno-math-errno -fwrapv -fno-exceptions -fno-asynchronous-unwind-tables -funwind-tables -Wno-format """ & *MainFileNameOnly & ".c"" -o """ & *MainFileNameOnly & ".o"""
 			'CompileCommands.Add "linking :      ", GetFullPath("emcc") & " -o """ & *MainFileNameOnly & ".html"" -O0 -Wno-warn-absolute-paths -s CASE_INSENSITIVE_FS=1 -s TOTAL_MEMORY=67108864 -s ALLOW_MEMORY_GROWTH=1 -s RETAIN_COMPILER_SETTINGS=1 --shell-file """ & FbcFolder & "lib\js-asmjs\fb_shell.html"" --post-js """ & FbcFolder & "lib\js-asmjs\fb_rtlib.js"" --post-js """ & FbcFolder & "lib\js-asmjs\termlib_min.js"" -L""" & FbcFolder & "lib\js-asmjs"" -L""."" """ & *MainFileNameOnly & ".o"" -lfb -lfb  -s ASYNCIFY=1 -s ERROR_ON_UNDEFINED_SYMBOLS=0 -s WASM=1 -s EXPORTED_FUNCTIONS=""['_ONLOAD']"" --post-js " & *MFFPathC & "\mff\Web\mff.js"
 			'The options of -Wl (comma separated, like for ld) go to emcc: fbc does not link with -r
 			Dim As UString LinkOptions, AllOptions = " " & *FirstLine & " " & CompileLine & " "
@@ -2830,7 +3563,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 			'Next
 			'-O2: binaryen optimizes the code after ASYNCIFY. With -O0 the instrumented functions are so big that the browser
 			'(V8, the optimizing compiler of a hot function) takes gigabytes of memory and the page crashes
-			CompileCommands.Add "linking :      ", GetFullPath("emcc") & " -o """ & HtmlFile & """ -O2 -Wno-warn-absolute-paths" & LinkOptions & " -s CASE_INSENSITIVE_FS=1 -s TOTAL_MEMORY=67108864 -s ALLOW_MEMORY_GROWTH=1 -s DEFAULT_LIBRARY_FUNCS_TO_INCLUDE=$stringToNewUTF8 -s RETAIN_COMPILER_SETTINGS=1 --shell-file """ & *MFFPathC & "\mff\Web\mff.html"" --post-js """ & FbcFolder & "lib\js-asmjs\fb_rtlib.js"" --post-js """ & FbcFolder & "lib\js-asmjs\termlib_min.js"" -L""" & FbcFolder & "lib\js-asmjs"" -L""."" """ & *MainFileNameOnly & ".o"" -lfb -lfb  -s ASYNCIFY=1 -s ASYNCIFY_STACK_SIZE=1048576 -s STACK_SIZE=8388608 -s ERROR_ON_UNDEFINED_SYMBOLS=0 -s WASM=1 -s EXPORTED_FUNCTIONS=""[" & EXPORTED_FUNCTIONS & "]"" --js-library """ & *MFFPathC & "\mff\Web\mff_lib.js"" --post-js """ & *MFFPathC & "\mff\Web\mff.js"""
+			CompileCommands.Add "linking :      ", GetEmccCommand() & " -o """ & HtmlFile & """ -O2 -Wno-warn-absolute-paths" & LinkOptions & " -s CASE_INSENSITIVE_FS=1 -s TOTAL_MEMORY=67108864 -s ALLOW_MEMORY_GROWTH=1 -s DEFAULT_LIBRARY_FUNCS_TO_INCLUDE=$stringToNewUTF8 -s RETAIN_COMPILER_SETTINGS=1 --shell-file """ & *MFFPathC & "/mff/Web/mff.html"" --post-js """ & FbcFolder & "lib/js-asmjs/fb_rtlib.js"" --post-js """ & FbcFolder & "lib/js-asmjs/termlib_min.js"" -L""" & FbcFolder & "lib/js-asmjs"" -L""."" """ & *MainFileNameOnly & ".o"" -lfb -lfb  -s ASYNCIFY=1 -s ASYNCIFY_STACK_SIZE=1048576 -s STACK_SIZE=8388608 -s ERROR_ON_UNDEFINED_SYMBOLS=0 -s WASM=1 -s EXPORTED_FUNCTIONS=""[" & EXPORTED_FUNCTIONS & "]"" --js-library """ & *MFFPathC & "/mff/Web/mff_lib.js"" --post-js """ & *MFFPathC & "/mff/Web/mff.js"""
 		ElseIf UseJNI Then
 			'The ABIs are abiFilters of app/build.gradle (else the folders of app/src/main/jniLibs), the API level of the
 			'sysroot is minSdkVersion (or the nearest lower one of the NDK)
@@ -2916,6 +3649,16 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 					Exit For
 				End Select
 				'lib/<target> of a standalone compiler, lib/freebasic/<target> next to bin of the other ones
+				#ifdef __USE_TARGETPACKS__
+					If CBool(WGet(WebCompileAndroidFolder) = "") AndAlso FolderExists(FbcFolder & "inc") AndAlso Not FolderExists(FbcFolder & "lib/" & FbcTarget) Then
+						Dim As TargetPack Pack
+						Dim As String CompilerVersion = GetCompilerVersion(*FbcExe)
+						If FindTargetPack(TargetPackList(), FbcTarget, CompilerVersion, Pack) AndAlso Pack.FileCount > 0 Then
+							TargetPackMessage ML("Files for the target are missing") & " (" & FbcTarget & "): lib/" & FbcTarget
+							InstallTargetPack FbcTarget, CompilerVersion, GetFolderName(*FbcExe, False)
+						End If
+					End If
+				#endif
 				If Dir(FbcFolder & "lib/freebasic/" & FbcTarget, fbDirectory) = "" AndAlso Dir(FbcFolder & "lib/" & FbcTarget, fbDirectory) = "" AndAlso Dir(GetFolderName(FbcFolder) & "lib/freebasic/" & FbcTarget, fbDirectory) = "" Then
 					JNIError = ML("The compiler has no library for") & " " & FbcTarget & ": " & *FbcExe
 					Exit For
@@ -3007,6 +3750,11 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 		ThreadsLeave()
 		CompileStopped = False
 		CompileRunning = True
+		If BatchAndroidFolder <> "" AndAlso (OldJavaHome = "" OrElse Not FolderExists(OldJavaHome)) Then
+			'gradlew.bat itself is a program of Java
+			Dim As UString JavaHome = GetPropertiesValue(BatchAndroidFolder & "/gradle.properties", "org.gradle.java.home")
+			If JavaHome <> "" Then SetEnvVar "JAVA_HOME=" & JavaHome
+		End If
 		For cc As Integer = 0 To CompileCommands.Count - 1
 			If CompileStopped Then Exit For
 			'The code of the previous command is not the code of this one
@@ -3028,10 +3776,10 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 					'gradlew runs in the folder of the Android project, with the JDK of org.gradle.java.home
 					SetEnvVar "GCC=": SetEnvVar "AS=": SetEnvVar "LD="
 					ChDir(AndroidFolder)
-					If OldJavaHome = "" Then
+					If OldJavaHome = "" OrElse Not FolderExists(OldJavaHome) Then
 						Dim As UString JavaHome = GetPropertiesValue(AndroidFolder & "/gradle.properties", "org.gradle.java.home")
 						If JavaHome = "" AndAlso Project <> 0 Then JavaHome = *Project->JDKLocation
-						If JavaHome <> "" Then SetEnvVar "JAVA_HOME=" & JavaHome
+						If JavaHome <> "" OrElse OldJavaHome <> "" Then SetEnvVar "JAVA_HOME=" & JavaHome
 					End If
 				End If
 			End If
@@ -3369,8 +4117,8 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 		If UseJNI Then
 			'The variables are not for the next compilations of other targets
 			SetEnvVar "GCC=": SetEnvVar "AS=": SetEnvVar "LD="
-			If OldJavaHome = "" Then SetEnvVar "JAVA_HOME="
 		End If
+		If UseJNI OrElse CBool(BatchAndroidFolder <> "") Then SetEnvVar "JAVA_HOME=" & OldJavaHome
 		CompileRunning = False
 		ThreadsEnter()
 		tbtEnd->Enabled = bOldEndEnabled
@@ -3752,6 +4500,27 @@ Sub txtOutput_DblClick(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
 	SelectError(*ErrFileName, iLine)
 End Sub
 
+'The path of a file for the hint of its node: "Main\..\Other\Form2.frm" is "Other\Form2.frm"
+Function GetHintPath(ByRef FileName As WString) As UString
+	Dim As UString Path = FileName
+	Dim As Integer Pos1 = 1, Pos2
+	Do
+		Pos1 = InStr(Pos1, Path, Any "\/")
+		If Pos1 = 0 Then Exit Do
+		If Mid(Path, Pos1 + 1, 2) = ".." AndAlso InStr("\/", Mid(Path, Pos1 + 3, 1)) > 0 AndAlso Mid(Path, Pos1 + 3, 1) <> "" Then
+			Pos2 = 0
+			If Pos1 > 1 Then Pos2 = InStrRev(Path, Any "\/", Pos1 - 1)
+			If Pos2 > 0 AndAlso Mid(Path, Pos2 + 1, Pos1 - Pos2 - 1) <> ".." Then
+				Path = Left(Path, Pos2) & Mid(Path, Pos1 + 4)
+				Pos1 = Pos2
+				Continue Do
+			End If
+		End If
+		Pos1 += 1
+	Loop
+	Return Path
+End Function
+
 Function GetTreeNodeChild(tn As TreeNode Ptr, ByRef FileName As WString) As TreeNode Ptr
 	If tn->Tag AndAlso *Cast(ExplorerElement Ptr, tn->Tag) Is ProjectElement AndAlso Cast(ProjectElement Ptr, tn->Tag)->ProjectFolderType = ProjectFolderTypes.ShowWithFolders Then
 		If EndsWith(LCase(FileName), ".bi") Then
@@ -3840,12 +4609,12 @@ Sub ExpandFolder(ByRef tn As TreeNode Ptr)
 			If f <> "." AndAlso f <> ".." Then
 				If FileExists(f & Slash & f & ".vfp") Then
 					IconName = "Project"
-					tn1 = tn->Nodes.Add(GetFileName(f), , f, IconName, IconName)
+					tn1 = tn->Nodes.Add(GetFileName(f), , *ee->FileName & Slash & f, IconName, IconName)
 					AddProject f & Slash & f & ".vfp", , tn1
 					WLet(Cast(ExplorerElement Ptr, tn1->Tag)->FileName, *ee->FileName & Slash & f)
 				Else
 					IconName = "Opened"
-					tn1 = tn->Nodes.Add(GetFileName(f), , f, IconName, IconName)
+					tn1 = tn->Nodes.Add(GetFileName(f), , *ee->FileName & Slash & f, IconName, IconName)
 					ee1 = _New( ExplorerElement)
 					WLet(ee1->FileName, *ee->FileName & Slash & f)
 					tn1->Tag = ee1
@@ -3890,13 +4659,13 @@ End Sub
 
 Sub CloseFolder(ByRef tn As TreeNode Ptr)
 	Dim As TabWindow Ptr tb
-	For jj As Integer = 0 To TabPanels.Count - 1
+	'All tabs of it, from the last one: a closed tab and an empty panel are removed
+	For jj As Integer = TabPanels.Count - 1 To 0 Step -1
 		Var ptabCode = @Cast(TabPanel Ptr, TabPanels.Item(jj))->tabCode
-		For i As Integer = 0 To ptabCode->TabCount - 1
+		For i As Integer = ptabCode->TabCount - 1 To 0 Step -1
 			tb = Cast(TabWindow Ptr, ptabCode->Tab(i))
 			If tb->ptn = tn Then
 				If Not CloseTab(tb, True) Then Return
-				Exit For
 			End If
 		Next i
 	Next jj
@@ -3962,6 +4731,126 @@ Sub ThreadCounter(Id As Any Ptr)
 		'Nobody waits for the thread: without this its stack (LoadThreadStack: 16 MB of the address space) stays reserved after its end
 		If Id Then ThreadDetach Id
 	#endif
+End Sub
+
+'A session opens its own tabs, the ones of its projects are not opened then
+Dim Shared As Boolean SessionLoading
+
+'The file with the open tabs of a project (#689). It is in the folder of the settings, not in the .vfp: the tabs belong to
+'the user, the project does not change by them. The hash of the path: projects with the same name
+Private Function GetProjectTabsPath(ByRef ProjectFile As WString) As UString
+	Dim As UString FullName = LCase(Replace(ProjectFile, "\", "/"))
+	Dim As ULong Hash = 2166136261
+	For i As Integer = 1 To Len(FullName)
+		Hash = CULng((CULngInt(Hash Xor Asc(Mid(FullName, i, 1))) * 16777619ull) And &hFFFFFFFFull)
+	Next
+	Return GetUserDataPath("Settings/ProjectTabs/" & GetFileName(ProjectFile) & "-" & Hex(Hash, 8) & ".txt")
+End Function
+
+'Only the projects of a .vfp file
+Private Function GetProjectFile(tn As TreeNode Ptr) As UString
+	If tn = 0 OrElse tn->Tag = 0 Then Return ""
+	If Not (*Cast(ExplorerElement Ptr, tn->Tag) Is ProjectElement) Then Return ""
+	Dim As UString ProjectFile = WGet(Cast(ExplorerElement Ptr, tn->Tag)->FileName)
+	If Not EndsWith(LCase(ProjectFile), ".vfp") OrElse Not FileExists(ProjectFile) Then Return ""
+	Return ProjectFile
+End Function
+
+'The view of a tab (code, form) after its line File= in a session and in the file of the tabs of a project
+Private Sub PrintTabView(Fn As Integer, tb As TabWindow Ptr)
+	Dim As String ViewName = "CodeAndForm"
+	If tb->tbrTop.Buttons.Item("Code")->Checked Then
+		ViewName = "Code"
+	ElseIf tb->tbrTop.Buttons.Item("Form")->Checked Then
+		ViewName = "Form"
+	End If
+	Print #Fn, "View=" & ViewName
+	Print #Fn, "LastView=" & tb->LastButton
+End Sub
+
+'LastView: the view that Goto Code/Form shows after the code
+Private Sub SetTabView(tb As TabWindow Ptr, ByRef ViewName As WString, ByRef LastView As WString)
+	If Not tb->tbrTop.Buttons.Item("Form")->Enabled Then Exit Sub
+	If ViewName = "Code" OrElse ViewName = "Form" OrElse ViewName = "CodeAndForm" Then
+		Dim As ToolButton Ptr Button = tb->tbrTop.Buttons.Item(ViewName)
+		Button->Checked = True
+		tbrTop_ButtonClick *tb->tbrTop.Designer, tb->tbrTop, *Button
+	End If
+	If LastView = "Form" OrElse LastView = "CodeAndForm" Then tb->LastButton = LastView
+End Sub
+
+'Stores the open tabs of the project and their views (code, form)
+Sub SaveProjectTabs(tn As TreeNode Ptr)
+	Dim As UString ProjectFile = GetProjectFile(tn)
+	If ProjectFile = "" Then Exit Sub
+	Dim As UString TabsPath = GetProjectTabsPath(ProjectFile)
+	If TabsPath = "" Then Exit Sub
+	Dim As Integer Fn = FreeFile_
+	If Open(TabsPath For Output Encoding "utf-8" As #Fn) = 0 Then
+		Print #Fn, "Project=" & ProjectFile
+		For j As Integer = 0 To TabPanels.Count - 1
+			Var ptabCodeJ = @Cast(TabPanel Ptr, TabPanels.Item(j))->tabCode
+			For i As Integer = 0 To ptabCodeJ->TabCount - 1
+				Dim As TabWindow Ptr tb = Cast(TabWindow Ptr, ptabCodeJ->Tabs[i])
+				If tb = 0 Then Continue For
+				If CBool(tb->ptn <> tn) OrElse tb->OpenedByDebugger OrElse Not FileExists(tb->FileName) Then Continue For
+				Print #Fn, IIf(ptabCode->SelectedTab = tb, "*", "") & "File=" & tb->FileName
+				PrintTabView Fn, tb
+			Next
+		Next
+	End If
+	CloseFile_(Fn)
+End Sub
+
+Sub SaveTabsOfProjects()
+	For i As Integer = 0 To tvExplorer.Nodes.Count - 1
+		SaveProjectTabs tvExplorer.Nodes.Item(i)
+	Next
+End Sub
+
+'Opens the tabs that were open when the project was closed or compiled
+Sub RestoreProjectTabs(tn As TreeNode Ptr)
+	Dim As UString ProjectFile = GetProjectFile(tn)
+	If ProjectFile = "" Then Exit Sub
+	Dim As UString TabsPath = GetProjectTabsPath(ProjectFile)
+	If TabsPath = "" OrElse Not FileExists(TabsPath) Then Exit Sub
+	Dim As WStringList Files, Views, LastViews
+	Dim As Integer ActiveIndex = -1, Fn = FreeFile_
+	Dim Buff As WString * 2048
+	If Open(TabsPath For Input Encoding "utf-8" As #Fn) = 0 Then
+		Do Until EOF(Fn)
+			Line Input #Fn, Buff
+			If StartsWith(Buff, "File=") OrElse StartsWith(Buff, "*File=") Then
+				If StartsWith(Buff, "*") Then ActiveIndex = Files.Count
+				Files.Add Mid(Buff, InStr(Buff, "=") + 1)
+				Views.Add ""
+				LastViews.Add ""
+			ElseIf Files.Count > 0 Then
+				If StartsWith(Buff, "View=") Then Views.Item(Files.Count - 1) = Mid(Buff, 6)
+				If StartsWith(Buff, "LastView=") Then LastViews.Item(Files.Count - 1) = Mid(Buff, 10)
+			End If
+		Loop
+	End If
+	CloseFile_(Fn)
+	Dim As TabWindow Ptr tbActive, tbLast
+	For i As Integer = 0 To Files.Count - 1
+		'Only the files that are still in the project. A tab that is open already keeps its view
+		If Not FileExists(Files.Item(i)) OrElse CBool(FileNameInTreeNode(tn, Files.Item(i)) = 0) Then Continue For
+		Dim As TabWindow Ptr tb = GetTab(Files.Item(i))
+		If tb = 0 Then
+			tb = AddTab(Files.Item(i), , , True)
+			If tb = 0 Then Continue For
+			SetTabView tb, Views.Item(i), LastViews.Item(i)
+		End If
+		tbLast = tb
+		If i = ActiveIndex Then tbActive = tb
+	Next
+	If tbActive = 0 Then tbActive = tbLast
+	If tbActive <> 0 Then
+		tbActive->SelectTab
+		'Also when the tab was selected already: AddTab enabled the menu items of the last opened file
+		tabCode_SelChange *ptabCode->Designer, *ptabCode, tbActive->Index
+	End If
 End Sub
 
 Function AddProject(ByRef FileName As WString = "", pFilesList As WStringList Ptr = 0, tn1 As TreeNode Ptr = 0, bNew As Boolean = False) As TreeNode Ptr
@@ -4103,7 +4992,7 @@ Function AddProject(ByRef FileName As WString = "", pFilesList As WStringList Pt
 					IconName = GetIconName(*ee->FileName, ppe)
 					If Not FileEx Then IconName = "New"
 					If Not inFolder Then
-						tn2 = tn1->Nodes.Add(GetFileName(*ee->FileName) & ZvFile,, *ee->FileName, IconName, IconName, True)
+						tn2 = tn1->Nodes.Add(GetFileName(*ee->FileName) & ZvFile,, GetHintPath(*ee->FileName), IconName, IconName, True)
 						If bMain Then
 							If MainNode = 0 Then SetMainNode GetParentNode(tn1)
 							If bNew AndAlso IconName <> "MainRes" Then AddTab *ee->TemplateFileName, bNew, tn2
@@ -4265,6 +5154,7 @@ Function AddProject(ByRef FileName As WString = "", pFilesList As WStringList Pt
 	End If
 	'pfProjectProperties->RefreshProperties
 	tn->SelectItem
+	If Not (inFolder OrElse bNew OrElse SessionLoading) Then RestoreProjectTabs tn
 	Return tn
 End Function
 
@@ -4329,10 +5219,12 @@ Function AddSession(ByRef FileName As WString) As Boolean
 	If Result = 0 Then
 		Dim As WString Ptr filn
 		Dim As Boolean bMain, bTabs
+		Dim As TabWindow Ptr tbView, tbActive
 		Dim As Integer Pos1, n = 0
 		MainNode = 0 '
 		Dim CurrentPath As WString * 255
 		CurrentPath = GetFolderName(FileName)
+		SessionLoading = True
 		Do Until EOF(Fn)
 			Line Input #Fn, Buff
 			If StartsWith(LCase(Buff), "[tabs]") Then
@@ -4344,7 +5236,13 @@ Function AddSession(ByRef FileName As WString) As Boolean
 					n += 1
 					bMain = StartsWith(Buff, "*")
 					WLet(filn, Replace(Mid(Buff, Pos1 + 1), BackSlash, Slash))
-					If CInt(InStr(*filn, ":") = 0) OrElse CInt(StartsWith(*filn, Slash)) Then
+					#ifdef __FB_WIN32__
+						Dim As Boolean bRelative = CBool(InStr(*filn, ":") = 0) OrElse StartsWith(*filn, Slash)
+					#else
+						'/home/...: the files outside of the folder of the session have the full path
+						Dim As Boolean bRelative = Not StartsWith(*filn, "/")
+					#endif
+					If bRelative Then
 						WLetEx(filn, CurrentPath & *filn)
 						If EndsWith(*filn, Slash) Then WLetEx(filn, Left(*filn, Len(*filn) - 1))
 					End If
@@ -4352,6 +5250,8 @@ Function AddSession(ByRef FileName As WString) As Boolean
 					If bTabs Then
 						Var tb = AddTab(*filn, , , Not bMain)
 						If tb AndAlso tb->Index <> n - 1 Then ptabCode->ReorderTab(tb, n - 1, True)
+						tbView = tb
+						If bMain AndAlso CBool(tb <> 0) Then tbActive = tb
 					Else
 						If EndsWith(LCase(*filn), ".vfp") Then
 							tn = AddProject(*filn, @Files)
@@ -4368,8 +5268,17 @@ Function AddSession(ByRef FileName As WString) As Boolean
 						End If
 					End If
 				End If
+			ElseIf StartsWith(LCase(Buff), "view=") Then
+				If tbView <> 0 Then SetTabView tbView, Mid(Buff, 6), ""
+			ElseIf StartsWith(LCase(Buff), "lastview=") Then
+				If tbView <> 0 Then SetTabView tbView, "", Mid(Buff, 10)
 			End If
 		Loop
+		SessionLoading = False
+		If tbActive <> 0 AndAlso ptabCode->SelectedTab = tbActive Then
+			'The menu items of the view are the ones of the last opened file (AddTab)
+			tabCode_SelChange *ptabCode->Designer, *ptabCode, tbActive->Index
+		End If
 		WDeAllocate(filn)
 		If MainNode = 0 AndAlso tn > 0 Then SetMainNode tn ' For No MainFIle
 		For i As Integer = 0 To Files.Count - 1
@@ -4641,6 +5550,7 @@ Function SaveSession(WithoutQuestion As Boolean = False) As Boolean
 					Else
 						Print #Fn, Zv & "File=" & Replace(tb->FileName, "\", "/")
 					End If
+					PrintTabView Fn, tb
 				End If
 			Next i
 		Next j
@@ -4720,6 +5630,7 @@ Function SaveProjectFile(ppe As ProjectElement Ptr, ee As ExplorerElement Ptr, t
 		If WGet(ppe->BatchCompilationFileNameLinux) = WGet(ee->FileName) Then WLet(ppe->BatchCompilationFileNameLinux, pSaveD->FileName)
 		WLet(ee->FileName, pSaveD->FileName)
 		tn->Text = GetFileName(*ee->FileName)
+		tn->Hint = *ee->FileName
 		If WGet(ee->TemplateFileName) <> "" Then FileCopy WGet(ee->TemplateFileName), WGet(ee->FileName)
 	End If
 	Return True
@@ -4871,6 +5782,7 @@ Function SaveProject(ByRef tnP As TreeNode Ptr, bWithQuestion As Boolean = False
 	'	MsgBox ML("Save file failure!") & Chr(13,10) & *ppe->FileName
 	'End If
 	If tnPr->Text <> GetFileName(WGet(ppe->FileName)) Then tnPr->Text = GetFileName(WGet(ppe->FileName))
+	tnPr->Hint = WGet(ppe->FileName)
 	If tnPr = MainNode Then lblLeft.Text = ML("Main Project") & ": " & MainNode->Text
 	tnPr->Tag = ppe
 	Return True
@@ -4893,6 +5805,7 @@ Sub SaveAll()
 End Sub
 
 Function SaveAllBeforeCompile() As Boolean
+	SaveTabsOfProjects
 	If AutoSaveBeforeCompiling = 1 Then
 		Dim As ProjectElement Ptr Project
 		Dim As TreeNode Ptr ProjectNode
@@ -5059,6 +5972,7 @@ Function CloseSession() As Boolean
 			End Select
 		End If
 	End With
+	SaveTabsOfProjects
 	For j As Integer = TabPanels.Count - 1 To 0 Step -1
 		Var ptabCode = @Cast(TabPanel Ptr, TabPanels.Item(j))->tabCode
 		For i As Integer = ptabCode->TabCount - 1 To 0 Step -1
@@ -5267,7 +6181,7 @@ Sub AddFilesToProject
 				tn1 = GetTreeNodeChild(ptn, OpenD.FileNames.Item(i))
 				If ContainsFileName(tn1, OpenD.FileNames.Item(i)) Then Continue For
 				Dim As String IconName = GetIconName(OpenD.FileNames.Item(i))
-				tn3 = tn1->Nodes.Add(GetFileName(OpenD.FileNames.Item(i)), , , IconName, IconName, True)
+				tn3 = tn1->Nodes.Add(GetFileName(OpenD.FileNames.Item(i)), , OpenD.FileNames.Item(i), IconName, IconName, True)
 				ee = _New( ExplorerElement)
 				WLet(ee->FileName, OpenD.FileNames.Item(i))
 				tn3->Tag = ee
@@ -5346,6 +6260,10 @@ Sub RemoveFileFromProject
 	Dim tn As TreeNode Ptr = tvExplorer.SelectedNode
 	Dim As TreeNode Ptr ptn
 	ptn = GetParentNode(tn)
+	If tn = ptn AndAlso tn->ImageKey = "Project" Then
+		CloseProject tn 'It stores and closes the tabs
+		Exit Sub
+	End If
 	If ptn->ImageKey <> "Project" Then
 		'The files of an opened folder are shown from the disk: they are removed only with the file
 		If ptn->ImageKey = "Opened" AndAlso GetNodeFile(tn) <> "" Then
@@ -5354,35 +6272,28 @@ Sub RemoveFileFromProject
 		End If
 		ptn = 0
 	End If
+	Dim As Boolean bRoot = tn->ParentNode = 0
 	Dim tb As TabWindow Ptr
-	For j As Integer = 0 To TabPanels.Count - 1
+	'Only the tab of the file, or the tabs of all files of the removed folder of the project
+	For j As Integer = TabPanels.Count - 1 To 0 Step -1
 		Var ptabCode = @Cast(TabPanel Ptr, TabPanels.Item(j))->tabCode
-		For i As Integer = 0 To ptabCode->TabCount - 1
+		For i As Integer = ptabCode->TabCount - 1 To 0 Step -1
 			tb = Cast(TabWindow Ptr, ptabCode->Tabs[i])
-			If tb->ptn = ptn Then
+			Dim As TreeNode Ptr tnTab = tb->tn
+			While tnTab <> 0 AndAlso tnTab <> tn
+				tnTab = tnTab->ParentNode
+			Wend
+			If tnTab = tn Then
 				If Not CloseTab(tb) Then Exit Sub
-				Exit For
 			End If
 		Next i
 	Next j
-	For j As Integer = 0 To TabPanels.Count - 1
-		Var ptabCode = @Cast(TabPanel Ptr, TabPanels.Item(j))->tabCode
-		For i As Integer = 0 To ptabCode->TabCount - 1
-			tb = Cast(TabWindow Ptr, ptabCode->Tabs[i])
-			If tb->tn = tn Then
-				If Not CloseTab(tb) Then Exit Sub
-				Exit For
-			End If
-		Next i
-	Next j
+	'The node of a separate file is removed with its tab
+	If bRoot Then Exit Sub
 	If ptn <> 0 Then
 		If Not EndsWith(ptn->Text, "*") Then ptn->Text = ptn->Text & "*"
 	End If
-	If tn->ParentNode <> 0 Then
-		If tn->ParentNode->Nodes.IndexOf(tn) <> -1 Then tn->ParentNode->Nodes.Remove tn->ParentNode->Nodes.IndexOf(tn)
-	ElseIf tn->ImageKey = "Project" Then
-		CloseProject tn
-	End If
+	If tn->ParentNode->Nodes.IndexOf(tn) <> -1 Then tn->ParentNode->Nodes.Remove tn->ParentNode->Nodes.IndexOf(tn)
 	'pfProjectProperties->RefreshProperties
 End Sub
 
@@ -5588,16 +6499,17 @@ Function CloseProject(tn As TreeNode Ptr, WithoutMessage As Boolean = False) As 
 				End Select
 			End If
 		End With
+		SaveProjectTabs tn
 	End If
 	'Before the project is deleted: its analysis can run also without open tabs
 	If tn->Tag <> 0 AndAlso *Cast(ExplorerElement Ptr, tn->Tag) Is ProjectElement Then CancelSuggestions Cast(ProjectElement Ptr, tn->Tag)
-	For jj As Integer = 0 To TabPanels.Count - 1
+	'All tabs of it, from the last one: a closed tab and an empty panel are removed
+	For jj As Integer = TabPanels.Count - 1 To 0 Step -1
 		Var ptabCode = @Cast(TabPanel Ptr, TabPanels.Item(jj))->tabCode
-		For i As Integer = 0 To ptabCode->TabCount - 1
+		For i As Integer = ptabCode->TabCount - 1 To 0 Step -1
 			tb = Cast(TabWindow Ptr, ptabCode->Tab(i))
 			If tb->ptn = tn Then
 				If Not CloseTab(tb, True) Then Return False
-				Exit For
 			End If
 		Next i
 	Next jj
@@ -5747,6 +6659,16 @@ Sub ChangeNewLineType(NewLineType As NewLineTypes)
 			End Select
 		End With
 	End If
+End Sub
+
+Sub ChangeEnabledAfterRun()
+	Dim As Boolean bRunning
+	#ifdef __USE_WINAPI__
+		For i As Integer = 0 To UBound(RunningPrograms)
+			If RunningPrograms(i) <> 0 Then bRunning = True
+		Next
+	#endif
+	ChangeEnabledDebug True, bRunning, bRunning
 End Sub
 
 Sub ChangeEnabledDebug(bStart As Boolean, bBreak As Boolean, bEnd As Boolean)
@@ -6020,6 +6942,7 @@ Sub ChangeFolderType(Value As ProjectFolderTypes)
 		If ppe->ProjectFolderType = ProjectFolderTypes.ShowAsFolder Then
 			tn->Text = tn->Text & ".vfp"
 			WLetEx(ppe->FileName, *ppe->FileName & Slash & GetFileName(*ppe->FileName) & ".vfp")
+			tn->Hint = *ppe->FileName
 			Dim As String IconName
 			For j As Integer = 0 To ppe->Files.Count - 1
 				ee = _New(ExplorerElement)
@@ -6037,10 +6960,10 @@ Sub ChangeFolderType(Value As ProjectFolderTypes)
 					Else
 						tn1 = tnO
 					End If
-					tn2 = tn1->Nodes.Add(GetFileName(*ee->FileName), , , IconName, IconName, True)
+					tn2 = tn1->Nodes.Add(GetFileName(*ee->FileName), , GetHintPath(*ee->FileName), IconName, IconName, True)
 					tn2->Tag = ee
 				ElseIf Value = ProjectFolderTypes.ShowWithoutFolders Then
-					tn2 = tn->Nodes.Add(GetFileName(*ee->FileName), , , IconName, IconName, True)
+					tn2 = tn->Nodes.Add(GetFileName(*ee->FileName), , GetHintPath(*ee->FileName), IconName, IconName, True)
 					tn2->Tag = ee
 				End If
 			Next
@@ -6083,7 +7006,7 @@ Sub ChangeFolderType(Value As ProjectFolderTypes)
 									Exit For
 								End If
 							Next
-							tn2 = tn->Nodes.Insert(iIndex, tn->Nodes.Item(j)->Nodes.Item(k)->Text, , , tn->Nodes.Item(j)->Nodes.Item(k)->ImageKey, tn->Nodes.Item(j)->Nodes.Item(k)->ImageKey)
+							tn2 = tn->Nodes.Insert(iIndex, tn->Nodes.Item(j)->Nodes.Item(k)->Text, , tn->Nodes.Item(j)->Nodes.Item(k)->Hint, tn->Nodes.Item(j)->Nodes.Item(k)->ImageKey, tn->Nodes.Item(j)->Nodes.Item(k)->ImageKey)
 							tn2->Tag = tn->Nodes.Item(j)->Nodes.Item(k)->Tag
 							ChangeTabsTn tn->Nodes.Item(j)->Nodes.Item(k), tn2
 						ElseIf Value = ProjectFolderTypes.ShowAsFolder Then
@@ -6098,6 +7021,7 @@ Sub ChangeFolderType(Value As ProjectFolderTypes)
 			If Value = ProjectFolderTypes.ShowAsFolder Then
 				tn->Text = GetFileName(GetFolderName(*ppe->FileName, False))
 				WLet(ppe->FileName, GetFolderName(*ppe->FileName, False))
+				tn->Hint = *ppe->FileName
 				tvExplorer_NodeExpanding(*tvExplorer.Designer, tvExplorer, *tn, False)
 			End If
 		End If
@@ -6124,9 +7048,12 @@ Sub CompileAPK(Param As Any Ptr)
 End Sub
 
 Sub CompileAndRun(Param As Any Ptr)
+	CompileAndRunCount += 1
+	Dim As Integer RunNumber = CompileAndRunCount
 	Compile("Run")
+	If RunNumber <> CompileAndRunCount Then Exit Sub
 	ThreadsEnter
-	ChangeEnabledDebug True, False, False
+	ChangeEnabledAfterRun
 	ThreadsLeave
 End Sub
 
@@ -6918,7 +7845,7 @@ Sub LoadFunctions(ByRef Path As WString, LoadParameter As LoadParam = FilePathAn
 			MutexUnlock tlockIncludeFiles
 		End If
 		If @Types = @Comps Then
-			pfSplash->lblProcess.Text = Path
+			pfSplash->ShowPath Path
 			#if defined(__USE_GTK__) OrElse defined(__USE_APPLE__)
 				'GTK, macOS: the label is drawn by the loop of the events (Windows: at once)
 				pApp->DoEvents
@@ -10295,6 +11222,7 @@ Sub LoadSettings
 	CreateStaticEventHandlersWithAnUnderscoreAtTheBeginning = iniSettings.ReadBool("Options", "CreateStaticEventHandlersWithAnUnderscoreAtTheBeginning", False)
 	CreateEventHandlersWithoutStaticEventHandlerIfEventAllowsIt = iniSettings.ReadBool("Options", "CreateEventHandlersWithoutStaticEventHandlerIfEventAllowsIt", True)
 	CreateFormTypesWithoutTypeWord = iniSettings.ReadBool("Options", "CreateFormTypesWithoutTypeWord", False)
+	RemoveBindingsOfDeletedEventHandlers = iniSettings.ReadBool("Options", "RemoveBindingsOfDeletedEventHandlers", False)
 	OpenCommandPromptInMainFileFolder = iniSettings.ReadBool("Options", "OpenCommandPromptInMainFileFolder", True)
 	WLet(CommandPromptFolder, iniSettings.ReadString("Options", "CommandPromptFolder", "%USERDOCUMENTS%/Visual FB Editor Projects"))
 	LimitDebug = iniSettings.ReadBool("Options", "LimitDebug", False)
@@ -10386,6 +11314,7 @@ Sub LoadSettings
 	#endif
 	DisplayMenuIcons = iniSettings.ReadBool("Options", "DisplayMenuIcons", True)
 	ShowMainToolBar = iniSettings.ReadBool("Options", "ShowMainToolbar", True)
+	ShortTitle = iniSettings.ReadBool("Options", "ShortTitle", False)
 	DarkMode = iniSettings.ReadBool("Options", "DarkMode", True)
 	#ifdef __USE_APPLE__
 		'macOS, iOS: the windows have the mode of the settings from the start (not the one of the system)
@@ -11115,6 +12044,9 @@ Sub CreateMenusAndToolBars
 	miProject->Add(ML("Add Ma&nifest File") & HK("AddManifestFile",""), "File", "AddManifestFile", @mClick)
 	miProject->Add(ML("Add From Templates") & "..." & HK("AddFromTemplates"), "Add", "AddFromTemplates", @mClick)
 	miProject->Add(ML("Add Files") & "..." & HK("AddFilesToProject"), "Add", "AddFilesToProject", @mClick)
+	#ifdef __USE_WINAPI__
+		miProject->Add(ML("Add COM Reference") & "..." & HK("AddComReference"), "", "AddComReference", @mClick)
+	#endif
 	miProject->Add("-")
 	miRename = miProject->Add(ML("R&ename") & HK("Rename"), "Rename", "Rename", @mClick, , , False)
 	miRemoveFileFromProject = miProject->Add(ML("&Remove") & HK("RemoveFileFromProject"), "Remove", "RemoveFileFromProject", @mClick, , , False)
@@ -11316,6 +12248,8 @@ Sub CreateMenusAndToolBars
 	miHelp->Add("-")
 	miHelp->Add(ML("FreeBasic WiKi") & HK("FreeBasicWiKi"), "Book", "FreeBasicWiKi", @mClick)
 	miHelp->Add(ML("FreeBasic Forums") & HK("FreeBasicForums"), "Forum", "FreeBasicForums", @mClick)
+	miHelp->Add(ML("VisualFBEditor Forum Topic") & HK("VisualFBEditorForum"), "Forum", "VisualFBEditorForum", @mClick)
+	miHelp->Add(ML("MyFbFramework Forum Topic") & HK("MyFbFrameworkForum"), "Forum", "MyFbFrameworkForum", @mClick)
 	Var miGitHub = miHelp->Add(ML("GitHub"))
 	miGitHub->Add(ML("FreeBasic Repository") & HK("FreeBasicRepository"), "", "FreeBasicRepository", @mClick)
 	miGitHub->Add("-")
@@ -12287,6 +13221,7 @@ Sub tvExplorer_AfterLabelEdit(ByRef Designer As My.Sys.Object, ByRef Sender As T
 				End If
 			#endif
 			WLet(ppe->FileName, bFileName)
+			Item.Hint = bFileName
 		End If
 	Else
 		Dim As TabWindow Ptr tb = GetTabFromTn(@Item)
@@ -12327,6 +13262,7 @@ Sub tvExplorer_AfterLabelEdit(ByRef Designer As My.Sys.Object, ByRef Sender As T
 				End If
 			End If
 			WLet(ee->FileName, bFileName)
+			Item.Hint = bFileName
 			If tb Then
 				tb->FileName = bFileName
 			End If
@@ -20000,6 +20936,7 @@ lvToDo.OnItemActivate = @lvToDo_ItemActivate
 Sub lvProblems_ItemActivate(ByRef Designer As My.Sys.Object, ByRef Sender As Control, ByVal itemIndex As Integer)
 	Dim Item As ListViewItem Ptr = lvProblems.ListItems.Item(itemIndex)
 	SelectError(GetFullPath(Item->Text(2)), Val(Item->Text(1)), Item->Tag)
+	OfferInclude Item->Text(0), GetTab(GetFullPath(Item->Text(2)))
 End Sub
 
 'Sub lvErrors_KeyDown(ByRef Sender As Control, Key As Integer,Shift As Integer)
@@ -20024,6 +20961,7 @@ lvProblems.OnItemActivate = @lvProblems_ItemActivate
 Sub lvSuggestions_ItemActivate(ByRef Designer As My.Sys.Object, ByRef Sender As Control, ByVal itemIndex As Integer)
 	Dim Item As ListViewItem Ptr = lvSuggestions.ListItems.Item(itemIndex)
 	SelectSearchResult(Item->Text(3), Val(Item->Text(1)), Val(Item->Text(2)), Len(lvSuggestions.Text), Item->Tag)
+	OfferInclude Item->Text(0), GetTab(Item->Text(3))
 End Sub
 
 lvSuggestions.Images = @imgList

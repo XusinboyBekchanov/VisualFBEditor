@@ -491,6 +491,7 @@ Declare Sub Versioning(ByRef FileName As WString, ByRef sFirstLine As WString, B
 Declare Function GetAndroidProjectFolder(ByRef ProjectFileName As WString, ByRef MainFile As WString) As UString
 
 Declare Function GetPropertiesValue(ByRef FileName As WString, ByRef Key As WString) As UString
+Declare Sub SetPropertiesValue(ByRef FileName As WString, ByRef Key As String, ByRef NewValue As WString)
 Declare Function FindAndroidCompiler() As UString
 
 Declare Function GetCommandOutput(ByRef CommandLine As WString) As String

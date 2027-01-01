@@ -16,6 +16,7 @@ Using My.Sys.Forms
 		Declare Sub lblImage_Click(ByRef Sender As Control)
 		Declare Static Sub lblProcess_Click_(ByRef Designer As My.Sys.Object, ByRef Sender As Label)
 		Declare Sub lblProcess_Click(ByRef Sender As Label)
+		Declare Sub ShowPath(ByRef Path As WString)
 		Declare Constructor
 		Dim As ImageBox lblImage
 		Dim As Label lblSplash, lblInfo, lblProcess, lblSplash1

@@ -599,7 +599,7 @@ Function frmMoveProcedures.EditorOf(iSide As Integer) As TabWindow Ptr
 		Dim As String IconName = GetIconName(FileName)
 		Dim As ExplorerElement Ptr ee = _New(ExplorerElement)
 		WLet(ee->FileName, FileName)
-		tn = GetTreeNodeChild(ptn, FileName)->Nodes.Add(GetFileName(FileName), , , IconName, IconName, True)
+		tn = GetTreeNodeChild(ptn, FileName)->Nodes.Add(GetFileName(FileName), , FileName, IconName, IconName, True)
 		tn->Tag = ee
 		If Not EndsWith(ptn->Text, "*") Then ptn->Text = ptn->Text & "*"
 	End If

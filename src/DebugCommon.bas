@@ -723,7 +723,13 @@ End Sub
 			HadPythonHome = GetEnvironmentVariableW("PYTHONHOME", @OldPythonHome, 2047) > 0
 			SetEnvironmentVariableW("PYTHONHOME", PythonHome)
 		End If
+		#ifdef __USE_WINAPI__
+			Dim As WString Ptr OldPath = RunPathBegin()
+		#endif
 		Dim As Boolean Result = CreateProcessW(NULL, CommandLine, NULL, NULL, True, CREATE_NO_WINDOW Or CREATE_NEW_PROCESS_GROUP, NULL, NULL, @si, @pi) <> 0
+		#ifdef __USE_WINAPI__
+			RunPathEnd OldPath
+		#endif
 		If PythonHome <> "" Then
 			If HadPythonHome Then SetEnvironmentVariableW("PYTHONHOME", OldPythonHome) Else SetEnvironmentVariableW("PYTHONHOME", NULL)
 		End If
