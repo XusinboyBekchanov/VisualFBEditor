@@ -16151,7 +16151,7 @@ Sub RunPr(Debugger As String = "", ByRef ProjectFileName As WString, ByRef Proje
 			'i_retcode = g_spawn_command_line_sync(ToUTF8(build_create_shellscript(GetFolderName(*ExeFileName), *ExeFileName, False)), NULL, NULL, @i_exitcode, NULL)
 			'?build_create_shellscript(GetFolderName(*ExeFileName), *ExeFileName, False)
 			'Shell "sh " & build_create_shellscript(GetFolderName(*ExeFileName), *ExeFileName, False)
-		#else
+		#elseif defined(__USE_WINAPI__)
 			Dim As Integer pClass
 			Dim As WString Ptr Workdir, CmdL
 			Dim As ULong ExitCode

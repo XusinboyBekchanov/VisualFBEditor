@@ -62,7 +62,7 @@ Private Function IncludeHintsWord(ByRef sLine As String, ByRef p As Integer) As 
 	Dim As Integer q = p
 	Do While p < n
 		Select Case As Const sLine[p]
-		Case 48 To 57, 65 To 90, 97 To 122, 95, Asc("#"): p += 1
+		Case 48 To 57, 65 To 90, 97 To 122, 95, 35: p += 1 '35 - #: Asc of it is not a constant on the Web
 		Case Else: Exit Do
 		End Select
 	Loop

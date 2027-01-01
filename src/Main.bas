@@ -9,6 +9,18 @@
 #include once "Main.bi"
 #include once "mff/Dialogs.bi"
 #include once "crt/time.bi"
+#ifdef __FB_JS__
+	'Web: time_t of Emscripten has 64 bits, the one of crt/time.bi has 32 (wasm-ld: function signature mismatch)
+	Type UnixTime As LongInt
+	Extern "C"
+		Declare Function UnixTimeNow Alias "time"(ByVal pTime As UnixTime Ptr = 0) As UnixTime
+		Declare Function UnixLocalTime Alias "localtime"(ByVal pTime As UnixTime Ptr) As tm Ptr
+	End Extern
+#else
+	Type UnixTime As time_t
+	#define UnixTimeNow time_
+	#define UnixLocalTime localtime
+#endif
 #include once "mff/Form.bi"
 #include once "mff/SearchBox.bi"
 #include once "mff/TextBox.bi"
@@ -3518,7 +3530,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 			CompileCommands.Add "", *PipeCommand
 			'-O1: at -O0 a big procedure (Chart.Draw) has more locals than WebAssembly allows ("local count too large")
 			'The unused warnings like -gen gcc/clang (Advanced Options of the project, off by default); the warnings of clang
-			'about the C that fbc generates (its declarations of malloc, memcpy..., va_start, abs of an unsigned) are always off
+			'about the C that fbc generates (its declarations of malloc, memcpy, fopen..., va_start, abs of an unsigned) are always off
 			'(If and not IIf: a chain of IIf of string literals gave "-Wno-unused-label????????????")
 			Dim As String WarningOptions
 			If Project = 0 OrElse Not Project->ShowUnusedLabelWarnings Then WarningOptions &= " -Wno-unused-label"
@@ -3526,7 +3538,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 			If Project = 0 OrElse Not Project->ShowUnusedVariableWarnings Then WarningOptions &= " -Wno-unused-variable"
 			If Project = 0 OrElse Not Project->ShowUnusedButSetVariableWarnings Then WarningOptions &= " -Wno-unused-but-set-variable"
 			If Project = 0 OrElse Not Project->ShowMainWarnings Then WarningOptions &= " -Wno-main"
-			WarningOptions &= " -Wno-incompatible-library-redeclaration -Wno-varargs -Wno-absolute-value"
+			WarningOptions &= " -Wno-incompatible-library-redeclaration -Wno-varargs -Wno-absolute-value -Wno-builtin-requires-header"
 			CompileCommands.Add "compiling C :  ", GetEmccCommand() & " -c -O1 -nostdlib -nostdinc -Wall" & WarningOptions & " -Wno-warn-absolute-paths -Werror-implicit-function-declaration -fno-strict-aliasing -fno-math-errno -fwrapv -fno-exceptions -fno-asynchronous-unwind-tables -funwind-tables -Wno-format """ & *MainFileNameOnly & ".c"" -o """ & *MainFileNameOnly & ".o"""
 			'CompileCommands.Add "linking :      ", GetFullPath("emcc") & " -o """ & *MainFileNameOnly & ".html"" -O0 -Wno-warn-absolute-paths -s CASE_INSENSITIVE_FS=1 -s TOTAL_MEMORY=67108864 -s ALLOW_MEMORY_GROWTH=1 -s RETAIN_COMPILER_SETTINGS=1 --shell-file """ & FbcFolder & "lib\js-asmjs\fb_shell.html"" --post-js """ & FbcFolder & "lib\js-asmjs\fb_rtlib.js"" --post-js """ & FbcFolder & "lib\js-asmjs\termlib_min.js"" -L""" & FbcFolder & "lib\js-asmjs"" -L""."" """ & *MainFileNameOnly & ".o"" -lfb -lfb  -s ASYNCIFY=1 -s ERROR_ON_UNDEFINED_SYMBOLS=0 -s WASM=1 -s EXPORTED_FUNCTIONS=""['_ONLOAD']"" --post-js " & *MFFPathC & "\mff\Web\mff.js"
 			'The options of -Wl (comma separated, like for ld) go to emcc: fbc does not link with -r
@@ -17589,7 +17601,7 @@ Sub pnlAIStatus_Paint(ByRef Designer As My.Sys.Object, ByRef Sender As Control, 
 	'The ring: the 5-hour limit of the plan for Claude Code (when it is known), else the context
 	Dim As Double Part = IIf(AIContextUsed > 0, Min(1.0, AIContextUsed / AIContextWindowSize()), 0)
 	If IsClaudeCodeAgent() AndAlso AILimitHoursUsed >= 0 Then
-		Part = IIf(AILimitHoursReset > 0 AndAlso AILimitHoursReset <= time_(NULL), 0, Min(1.0, AILimitHoursUsed))
+		Part = IIf(AILimitHoursReset > 0 AndAlso AILimitHoursReset <= UnixTimeNow(NULL), 0, Min(1.0, AILimitHoursUsed))
 	End If
 	#ifdef __USE_WINAPI__
 		Dim As GpGraphics Ptr G
@@ -18009,12 +18021,12 @@ End Sub
 
 	'The time of the reset in the local time: today the hour, else the day of the week and the hour
 	Function AIResetText(ResetAt As LongInt) As UString
-		Dim As time_t t = ResetAt, NowT = time_(NULL)
+		Dim As UnixTime t = ResetAt, NowT = UnixTimeNow(NULL)
 		If ResetAt <= NowT Then Return ML("Reset")
-		Dim As tm Ptr p = localtime(@NowT)
+		Dim As tm Ptr p = UnixLocalTime(@NowT)
 		If p = 0 Then Return ""
 		Dim As Integer Today = p->tm_yday, ThisYear = p->tm_year
-		p = localtime(@t)
+		p = UnixLocalTime(@t)
 		If p = 0 Then Return ""
 		Dim As String HM = p->tm_hour & ":" & Right("0" & p->tm_min, 2)
 		If p->tm_yday = Today AndAlso p->tm_year = ThisYear Then Return ML("Resets at") & " " & HM
@@ -18049,7 +18061,7 @@ End Sub
 			If AILimitHoursUsed < 0 AndAlso AILimitWeekUsed < 0 Then
 				AIPanelAdd ML("No data yet: it is shown after the answer"), "", -2
 			End If
-			Dim As LongInt NowT = time_(NULL)
+			Dim As LongInt NowT = UnixTimeNow(NULL)
 			If AILimitHoursUsed >= 0 Then
 				Dim As Double Used = IIf(AILimitHoursReset > 0 AndAlso AILimitHoursReset <= NowT, 0, AILimitHoursUsed)
 				AIPanelAdd ML("5-hour limit"), AIResetText(AILimitHoursReset) & "    " & AIPercent(Used), Used
