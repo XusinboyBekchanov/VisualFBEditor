@@ -11326,6 +11326,8 @@ Sub LoadSettings
 	ProjectAutoSuggestions = False
 	
 	If (*CurrentTheme = "Default Theme" AndAlso DarkMode) OrElse (*CurrentTheme = "Dark (Visual Studio)" AndAlso Not DarkMode) Then
+	ExpandToolBarsByDblClick = iniSettings.ReadBool("Options", "ExpandToolBarsByDblClick", True)
+	LockToolBars = iniSettings.ReadBool("Options", "LockToolBars", False)
 		WLet(CurrentTheme, IIf(DarkMode, "Dark (Visual Studio)", "Default Theme"))
 	End If
 	#ifdef __USE_WINAPI__
@@ -21524,6 +21526,16 @@ Sub frmMain_KeyDown(ByRef Designer As My.Sys.Object, ByRef sender As My.Sys.Obje
 		Select Case Key
 		Case VK_TAB
 			Dim As TabWindow Ptr tb = Cast(TabWindow Ptr, ptabCode->SelectedTab)
+'The separators of the main toolbar: one click on a separator expands or collapses its toolbar and the others move,
+'with ExpandToolBarsByDblClick only a double click does it; with LockToolBars there are no separators (#776)
+Sub ApplyToolBarSeparators
+	Dim As GripperStyles NewGripper = IIf(LockToolBars, GripperStyles.NoGripper, GripperStyles.GripperAlways)
+	MainReBar.DblClickToggle = ExpandToolBarsByDblClick
+	For i As Integer = 0 To MainReBar.Bands.Count - 1
+		If MainReBar.Bands.Item(i)->GripperStyle <> NewGripper Then MainReBar.Bands.Item(i)->GripperStyle = NewGripper
+	Next
+End Sub
+
 			If tb > 0 AndAlso tb->txtCode.DropDownShowed Then
 				tb->txtCode.CloseDropDown
 				If tb->txtCode.Carets.Count > 0 Then
@@ -22072,6 +22084,7 @@ Sub frmMain_Create(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
 			OpenFiles Environ("VFBE_TEST_FILE")
 			ThreadCounter(ThreadCreate_(@CompileAndRun))
 			Exit Sub
+	ApplyToolBarSeparators
 		End If
 	#endif
 	Select Case WhenVisualFBEditorStarts

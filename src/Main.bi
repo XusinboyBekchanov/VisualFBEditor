@@ -265,7 +265,8 @@ Common Shared As Boolean WebCompileAndroidConsole
 	'WebIDE_lib.js); 0 - the main file was not compiled
 	Declare Function RunWebPage Alias "WEBRUNPAGE"(MainFile As String) As Long
 #endif
-Common Shared As Boolean DisplayMenuIcons, ShowMainToolBar, ShortTitle, DarkMode, ShowStandardToolBar, ShowEditToolBar, ShowProjectToolBar, ShowFormatToolBar, ShowBuildToolBar, ShowDebugToolBar, ShowRunToolBar
+Declare Sub ApplyToolBarSeparators
+Common Shared As Boolean DisplayMenuIcons, ShowMainToolBar, ExpandToolBarsByDblClick, LockToolBars, ShortTitle, DarkMode, ShowStandardToolBar, ShowEditToolBar, ShowProjectToolBar, ShowFormatToolBar, ShowBuildToolBar, ShowDebugToolBar, ShowRunToolBar
 Common Shared As Boolean ShowKeywordsToolTip, ShowTooltipsAtTheTop, ShowHorizontalSeparatorLines, ShowHolidayFrame, ShowTipoftheDay
 'The picture of the holiday frame ("" - Resources/Frame.png) and its opacity in percent (1-100)
 Common Shared As WString Ptr HolidayFrameImage

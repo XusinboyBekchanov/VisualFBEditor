@@ -1800,6 +1800,36 @@ pfOptions = @fOptions
 			.SetBounds 10, 81, 145, 21
 			.Parent = @grbThemes
 		End With
+		' chkExpandToolBarsByDblClick
+		With chkExpandToolBarsByDblClick
+			.Name = "chkExpandToolBarsByDblClick"
+			.Text = ML("Expand toolbars only by a double click on the separator")
+			.Align = DockStyle.alTop
+			.TabIndex = 301
+			.Constraints.Height = 21
+			.AutoSize = True
+			.SetBounds 10, 99, 330, 21
+			'Web, Android, macOS, iOS: the toolbars have no separators
+			#if Not (defined(__USE_WINAPI__) OrElse defined(__USE_GTK__))
+				.Visible = False
+			#endif
+			.Parent = @grbThemes
+		End With
+		' chkLockToolBars
+		With chkLockToolBars
+			.Name = "chkLockToolBars"
+			.Text = ML("Lock the toolbars (without separators)")
+			.Align = DockStyle.alTop
+			.TabIndex = 302
+			.Constraints.Height = 21
+			.AutoSize = True
+			.SetBounds 10, 100, 330, 21
+			'Web, Android, macOS, iOS: the toolbars have no separators
+			#if Not (defined(__USE_WINAPI__) OrElse defined(__USE_GTK__))
+				.Visible = False
+			#endif
+			.Parent = @grbThemes
+		End With
 		' chkShortTitle
 		With chkShortTitle
 			.Name = "chkShortTitle"
@@ -3981,6 +4011,8 @@ Sub frmOptions.LoadSettings()
 		.cboLanguage.Clear
 		.chkDisplayIcons.Checked = DisplayMenuIcons
 		.chkShowMainToolbar.Checked = ShowMainToolBar
+		.chkExpandToolBarsByDblClick.Checked = ExpandToolBarsByDblClick
+		.chkLockToolBars.Checked = LockToolBars
 		.chkShortTitle.Checked = ShortTitle
 		.chkDarkMode.Checked = DarkMode
 		'.chkShowToolBoxLocal.Checked = gLocalToolBox
@@ -4968,6 +5000,8 @@ Private Sub frmOptions.cmdApply_Click(ByRef Designer As My.Sys.Object, ByRef Sen
 		InterfaceFontSize = .InterfFontSize
 		DisplayMenuIcons = .chkDisplayIcons.Checked
 		ShowMainToolBar = .chkShowMainToolbar.Checked
+		ExpandToolBarsByDblClick = .chkExpandToolBarsByDblClick.Checked
+		LockToolBars = .chkLockToolBars.Checked
 		ShortTitle = .chkShortTitle.Checked
 		DarkMode = .chkDarkMode.Checked
 		'gLocalToolBox = .chkShowToolBoxLocal.Checked
@@ -5234,12 +5268,15 @@ Private Sub frmOptions.cmdApply_Click(ByRef Designer As My.Sys.Object, ByRef Sen
 		
 		piniSettings->WriteBool "Options", "DisplayMenuIcons", DisplayMenuIcons
 		piniSettings->WriteBool "Options", "ShowMainToolbar", ShowMainToolBar
+		piniSettings->WriteBool "Options", "ExpandToolBarsByDblClick", ExpandToolBarsByDblClick
+		piniSettings->WriteBool "Options", "LockToolBars", LockToolBars
 		piniSettings->WriteBool "Options", "ShortTitle", ShortTitle
 		piniSettings->WriteBool "Options", "DarkMode", DarkMode
 		'piniSettings->WriteBool "Options", "ShowToolBoxLocal", gLocalToolBox
 		piniSettings->WriteBool("Options", "PropertiesLocal", gLocalProperties) 'David Change
 		pfrmMain->Menu->ImagesList = IIf(DisplayMenuIcons, pimgList, 0)
 		MainReBar.Visible = ShowMainToolBar
+		ApplyToolBarSeparators
 		If ptabCode->SelectedTab <> 0 Then Cast(TabWindow Ptr, ptabCode->SelectedTab)->UpdateMainCaption
 		pfrmMain->RequestAlign
 		SetDarkMode DarkMode, False
