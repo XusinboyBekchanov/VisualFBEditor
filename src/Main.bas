@@ -5449,7 +5449,10 @@ Sub AddNew(ByRef Template As WString = "")
 	End If
 End Sub
 
-Sub OpenFiles(ByRef FileName As WString)
+'The names of the files of a project begin with its folder. Included files have the slashes of the system (ResolvePath):
+'after D:/Folder/Project.vfp one file had two names, its declarations were known twice
+Sub OpenFiles(ByRef sFileName As WString)
+	Dim As UString FileName = GetOSPath(sFileName)
 	If EndsWith(LCase(FileName), ".vfs") Then
 		AddSession FileName
 		WLet(RecentSession, FileName)

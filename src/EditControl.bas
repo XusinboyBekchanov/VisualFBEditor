@@ -1058,6 +1058,16 @@ Namespace My.Sys.Forms
 		PaintControl
 	End Sub
 	
+	'There is a text after the statement in its line: "If a Then b = 1" has no End If. The statements are split after Then
+	Private Function IsTextAfterStatement(ecl As EditControlLine Ptr, StatementIndex As Integer, OldCommentIndex As Integer) As Boolean
+		Dim As String sLine = RTrim(TextWithoutQuotesAndComments(*ecl->Text, OldCommentIndex))
+		Dim As Integer iPosSymbol = -1
+		For i As Integer = 0 To StatementIndex
+			iPosSymbol += Len(*Cast(EditControlStatement Ptr, ecl->Statements.Item(i))->Text) + 1
+		Next
+		Return Len(sLine) > iPosSymbol AndAlso Mid(sLine, iPosSymbol + 1, 1) = " "
+	End Function
+	
 	Sub EditControlContent.ChangeCollapsibility(LineIndex As Integer, ByRef LineText As WString = "", EC As Any Ptr = 0)
 		If LineIndex < 0 OrElse LineIndex >= Lines.Count Then Exit Sub
 		Dim As EditControlLine Ptr ecl = Lines.Items[LineIndex], eclOld, eclOld_
@@ -1116,6 +1126,7 @@ Namespace My.Sys.Forms
 							ecsOld_ = ecs_
 						Next iiii
 					Next
+					If IsTextAfterStatement(ecl, 0, eclOld->CommentIndex) Then WAdd(LineText_, " 1")
 					i = GetConstruction(*LineText_, j, 0, ecsOld_->InAsm, True)
 					If ecsOld_->ConstructionIndex <> i OrElse ecsOld_->ConstructionPart <> j Then
 						ecsOld_->ConstructionIndex = i
@@ -1140,6 +1151,7 @@ Namespace My.Sys.Forms
 						ecs_ = eclOld_->Statements.Items[iiii]
 						WLetEx(LineText_, ..Left(*LineText_, Len(*LineText_) - IIf(EndsWith(Trim(*LineText_), " _"), 1, 0)) & Trim(*ecs_->Text))
 						If Not EndsWith(Trim(*ecs_->Text), " _") Then
+							If IsTextAfterStatement(eclOld_, iiii, Cast(EditControlLine Ptr, Lines.Items[iii - 1])->CommentIndex) Then WAdd(LineText_, " 1")
 							Exit For, For
 						End If
 					Next iiii
@@ -5060,7 +5072,6 @@ Namespace My.Sys.Forms
 																	pkeywords = @Cast(ConstructionBlock Ptr, FECLine->InConstructionBlock)->Elements
 																	OriginalCaseWord = te->Name
 																	If SyntaxHighlightingIdentifiers Then
-																		te->Used = (te->StartLine < z) OrElse MatnBoshi > te->StartChar
 																		Select Case te->ElementType
 																		Case E_Sub
 																			sc = @ColorSubs

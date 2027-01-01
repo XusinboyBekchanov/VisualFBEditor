@@ -401,7 +401,7 @@ Declare Function SaveProject(ByRef tn As TreeNode Ptr, bWithQuestion As Boolean 
 Declare Function CloseProject(tn As TreeNode Ptr, WithoutMessage As Boolean = False) As Boolean
 Declare Sub SetMainNode(tn As TreeNode Ptr)
 Declare Sub OpenProjectFolder
-Declare Sub OpenFiles(ByRef FileName As WString)
+Declare Sub OpenFiles(ByRef sFileName As WString)
 Declare Sub OpenSession
 Declare Sub OpenProgram()
 Declare Sub PrintThis()

@@ -7383,6 +7383,133 @@ Private Function IsUse(te As TypeElement Ptr, ecc As EditControlContent Ptr, z A
 	Return CBool(te->StartLine < z) OrElse CBool(iChar >= te->StartChar + Len(te->Name)) OrElse CBool(te->FileName <> ecc->FileName)
 End Function
 
+'The text of the statement before the declared name, in lower case, with the continued lines before it
+Private Function TextBeforeDeclaration(te As TypeElement Ptr, ecc As EditControlContent Ptr) As String
+	If te->StartLine < 0 OrElse te->StartLine >= ecc->Lines.Count Then Return ""
+	Dim As String s = .Left(*Cast(EditControlLine Ptr, ecc->Lines.Item(te->StartLine))->Text, Max(te->StartChar - 1, 0))
+	For z As Integer = te->StartLine - 1 To 0 Step -1
+		Dim As String sLine = RTrim(*Cast(EditControlLine Ptr, ecc->Lines.Item(z))->Text, Any !"\t ")
+		If Not EndsWith(sLine, " _") Then Exit For
+		s = .Left(sLine, Len(sLine) - 1) & s
+	Next
+	Return " " & LCase(Trim(Replace(s, !"\t", " ")))  & " "
+End Function
+
+'The name at iChar of the line z is itself a declaration of a variable in the list (the second Dim i), it does not use the
+'first one. ReDim does
+Private Function IsRedeclaration(ByRef DeclarationList As WStringOrStringList, ecc As EditControlContent Ptr, ByRef sName As String, z As Integer, iChar As Integer) As Boolean
+	Dim As Integer iFirst = DeclarationList.IndexOf(sName)
+	If iFirst = -1 Then Return False
+	For i As Integer = iFirst To DeclarationList.Count - 1
+		If LCase(DeclarationList.Item(i)) <> sName Then
+			If DeclarationList.Sorted Then Exit For Else Continue For
+		End If
+		Dim As TypeElement Ptr te = DeclarationList.Object(i)
+		If CBool(te->ElementType = E_LocalVariable) AndAlso CBool(te->StartLine = z) AndAlso CBool(iChar >= te->StartChar) AndAlso CBool(iChar < te->StartChar + Len(te->Name)) Then
+			Return CBool(InStr(TextBeforeDeclaration(te, ecc), " redim ") = 0)
+		End If
+	Next
+	Return False
+End Function
+
+Private Function IsRedeclarationInBlock(ByVal cb As ConstructionBlock Ptr, ecc As EditControlContent Ptr, ByRef sName As String, z As Integer, iChar As Integer) As Boolean
+	Do While cb
+		If IsRedeclaration(cb->Elements, ecc, sName, z, iChar) Then Return True
+		cb = cb->InConstructionBlock
+	Loop
+	Return False
+End Function
+
+'A variable that must be the only one with its name in its scope. ReDim, Extern and Common can repeat a name; For, If and
+'the other blocks in one line have a scope that the parser does not know; a name with a suffix (i%) is another one than i$
+Private Function IsSingleDeclaration(te As TypeElement Ptr, ecc As EditControlContent Ptr) As Boolean
+	If te->ElementType <> E_LocalVariable AndAlso te->ElementType <> E_SharedVariable AndAlso te->ElementType <> E_Constant Then Return False
+	If te->Name = "" OrElse te->FromMacro OrElse te->FileName <> ecc->FileName Then Return False
+	If te->StartLine < 0 OrElse te->StartLine >= ecc->Lines.Count Then Return False
+	Dim As WString Ptr pText = Cast(EditControlLine Ptr, ecc->Lines.Item(te->StartLine))->Text
+	'The place of the name is not exact
+	If LCase(Mid(*pText, te->StartChar, Len(te->Name))) <> LCase(te->Name) Then Return False
+	Dim As String sNext = Mid(*pText, te->StartChar + Len(te->Name), 1)
+	If CBool(sNext <> "") AndAlso CBool(InStr("$%&!#", sNext) > 0) Then Return False
+	Dim As String s = Replace(TextBeforeDeclaration(te, ecc), ":", " ")
+	If Left(s, 2) = " #" Then Return False
+	If InStr(s, " dim ") = 0 AndAlso InStr(s, " static ") = 0 AndAlso InStr(s, " var ") = 0 AndAlso InStr(s, " const ") = 0 Then Return False
+	Dim As String Words(...) = {"redim", "extern", "common", "for", "if", "then", "else", "do", "while", "scope", "with", "case"}
+	For i As Integer = 0 To UBound(Words)
+		If InStr(s, " " & Words(i) & " ") > 0 Then Return False
+	Next
+	Return True
+End Function
+
+'The conditions of the lines that are not known to be true. Chr(1): the line is not compiled or is in a macro
+Private Sub GetLineConditions(ecc As EditControlContent Ptr, ByRef sOptions As String, LineConditions() As String)
+	Dim As ConditionStack Conditions
+	Dim As Boolean bMacro
+	ReDim LineConditions(ecc->Lines.Count)
+	For z As Integer = 0 To ecc->Lines.Count - 1
+		Dim As WString Ptr pText = Cast(EditControlLine Ptr, ecc->Lines.Item(z))->Text
+		If InStr(*pText, "#") Then
+			Conditions.AddLine *pText, sOptions
+			Dim As String sDirective = LCase(Left(LTrim(*pText, Any !"\t "), 9))
+			If StartsWith(sDirective, "#macro") Then bMacro = True
+			If StartsWith(sDirective, "#endmacro") Then bMacro = False
+		End If
+		If Conditions.Inactive OrElse bMacro Then
+			LineConditions(z) = Chr(1)
+		Else
+			For i As Integer = 0 To Conditions.Count - 1
+				If Conditions.Branch(i) = -1 Then LineConditions(z) &= Conditions.BranchText(i) & !"\n"
+			Next
+		End If
+	Next
+End Sub
+
+'Both declarations are compiled in the same scope. Branches of #if that are not known can exclude each other
+Private Function IsDuplicate(te As TypeElement Ptr, te1 As TypeElement Ptr, ecc As EditControlContent Ptr, ByRef sOptions As String, LineConditions() As String) As Boolean
+	'A constant can be repeated with the same value
+	If te->ElementType = E_Constant AndAlso te1->ElementType = E_Constant Then Return False
+	If UBound(LineConditions) < 0 Then GetLineConditions ecc, sOptions, LineConditions()
+	If LineConditions(te->StartLine) = Chr(1) Then Return False
+	Return CBool(LineConditions(te->StartLine) = LineConditions(te1->StartLine))
+End Function
+
+'The declarations of a name that is already declared in the same scope (te) and the first ones (First)
+Private Sub AddDuplicates(ByRef DeclarationList As WStringOrStringList, Construction As TypeElement Ptr, ecc As EditControlContent Ptr, ByRef sOptions As String, LineConditions() As String, ByRef Duplicates As List, ByRef Firsts As List)
+	For i As Integer = 0 To DeclarationList.Count - 1
+		Dim As TypeElement Ptr te = DeclarationList.Object(i), First
+		Dim As String sName = LCase(DeclarationList.Item(i))
+		'The list of a file is sorted by name, the one of a block is not
+		Dim As Integer iFirst = 0, iLast = DeclarationList.Count - 1
+		If DeclarationList.Sorted Then
+			iFirst = i: iLast = i
+			Do While iFirst > 0 AndAlso LCase(DeclarationList.Item(iFirst - 1)) = sName: iFirst -= 1: Loop
+			Do While iLast < DeclarationList.Count - 1 AndAlso LCase(DeclarationList.Item(iLast + 1)) = sName: iLast += 1: Loop
+		End If
+		Dim As Integer iParameter = -1
+		If Construction Then iParameter = Construction->Elements.IndexOf(sName)
+		If iFirst = iLast AndAlso iParameter = -1 Then Continue For
+		If Not IsSingleDeclaration(te, ecc) Then Continue For
+		If iParameter <> -1 Then
+			Dim As TypeElement Ptr te1 = Construction->Elements.Object(iParameter)
+			If CBool(te1->ElementType = E_ByRefParameter OrElse te1->ElementType = E_ByValParameter) AndAlso CBool(te1->FileName = ecc->FileName) AndAlso _
+				CBool(te1->StartLine >= 0) AndAlso CBool(te1->StartLine <= te->StartLine) AndAlso IsDuplicate(te, te1, ecc, sOptions, LineConditions()) Then First = te1
+		End If
+		If First = 0 Then
+			For j As Integer = iFirst To iLast
+				Dim As TypeElement Ptr te1 = DeclarationList.Object(j)
+				If te1 = te OrElse LCase(DeclarationList.Item(j)) <> sName Then Continue For
+				If te1->StartLine > te->StartLine OrElse (te1->StartLine = te->StartLine AndAlso te1->StartChar >= te->StartChar) Then Continue For
+				If First Then If te1->StartLine > First->StartLine Then Continue For
+				If Not IsSingleDeclaration(te1, ecc) Then Continue For
+				'The shared variables of all namespaces are in one list
+				If Cast(EditControlLine Ptr, ecc->Lines.Item(te->StartLine))->InConstructionBlock <> Cast(EditControlLine Ptr, ecc->Lines.Item(te1->StartLine))->InConstructionBlock Then Continue For
+				If IsDuplicate(te, te1, ecc, sOptions, LineConditions()) Then First = te1
+			Next
+		End If
+		If First Then Duplicates.Add te: Firsts.Add First
+	Next
+End Sub
+
 'A name can be declared more than once: in the branches of #if, the Get and the Let of a property, Overload. A use marks
 'one of the declarations
 Private Function IsNameUsed(ByRef DeclarationList As WStringOrStringList, Index As Integer) As Boolean
@@ -7881,7 +8008,7 @@ Private Function AnalyzeContents(Param As Any Ptr, ByRef Rows As List) As Boolea
 													pkeywords = @Cast(ConstructionBlock Ptr, FECLine->InConstructionBlock)->Elements
 													OriginalCaseWord = te->Name
 													If SyntaxHighlightingIdentifiers Then
-														If IsUse(te, ecc, z, MatnBoshi) Then te->Used = True
+														If IsUse(te, ecc, z, MatnBoshi) AndAlso Not IsRedeclarationInBlock(FECLine->InConstructionBlock, ecc, MatnLCaseWithoutOldSymbol, z, MatnBoshi) Then te->Used = True
 														Select Case te->ElementType
 														Case E_Sub
 															sc = @ColorSubs
@@ -8021,7 +8148,7 @@ Private Function AnalyzeContents(Param As Any Ptr, ByRef Rows As List) As Boolea
 														pkeywords = @ecc->Args
 														te = Cast(TypeElement Ptr, ecc->Args.Object(tIndex))
 														If te > 0 AndAlso SyntaxHighlightingIdentifiers Then
-															If IsUse(te, ecc, z, MatnBoshi) Then te->Used = True
+															If IsUse(te, ecc, z, MatnBoshi) AndAlso Not IsRedeclaration(ecc->Args, ecc, MatnLCase, z, MatnBoshi) Then te->Used = True
 															Select Case te->ElementType
 															Case E_EnumItem
 																sc = @ColorEnumMembers
@@ -8489,7 +8616,34 @@ Private Function AnalyzeContents(Param As Any Ptr, ByRef Rows As List) As Boolea
 			'If CurExecutedLine <> i AndAlso OldExecutedLine <> i Then FECLine->EndsCompleted = True
 		Next z
 	Next kk
-	Dim As List NotUsedIdentifiers
+	Dim As List NotUsedIdentifiers, AllDuplicates
+	For kk As Integer = 0 To Contents.Count - 1
+		If GetQuitThread(Project, tb) Then Return False
+		ecc = Contents.Item(kk)
+		If ecc->FileNotCompiled OrElse ecc->CStyle Then Continue For
+		Dim As String LineConditions(Any)
+		Dim As List Duplicates, Firsts
+		AddDuplicates ecc->Args, 0, ecc, sOptions, LineConditions(), Duplicates, Firsts
+		For i As Integer = 0 To ecc->ConstructionBlocks.Count - 1
+			If GetQuitThread(Project, tb) Then Return False
+			cb = ecc->ConstructionBlocks.Item(i)
+			AddDuplicates cb->Elements, cb->Construction, ecc, sOptions, LineConditions(), Duplicates, Firsts
+		Next
+		For i As Integer = 0 To Duplicates.Count - 1
+			te = Duplicates.Item(i)
+			AllDuplicates.Add te
+			Dim As MessageRow Ptr Row = _New(MessageRow)
+			Row->Texts(0) = ML("Error") & ": " & ML("Duplicated definition") & ", " & te->Name & " (" & ML("Line") & " " & WStr(Cast(TypeElement Ptr, Firsts.Item(i))->StartLine + 1) & ")"
+			Row->Texts(1) = WStr(te->StartLine + 1)
+			Row->Texts(2) = WStr(te->StartChar)
+			Row->Texts(3) = ecc->FileName
+			If Project Then Row->Texts(4) = *Project->FileName
+			Row->ImageKey = "Error"
+			Row->Tag = TabWindows.Item(kk)
+			Row->Target = Param
+			Rows.Add Row
+		Next
+	Next kk
 	For kk As Integer = 0 To Contents.Count - 1
 		ecc = Contents.Item(kk)
 		For i As Integer = 0 To ecc->Types.Count - 1
@@ -8573,6 +8727,8 @@ Private Function AnalyzeContents(Param As Any Ptr, ByRef Rows As List) As Boolea
 	For i As Integer = 0 To NotUsedIdentifiers.Count - 1
 		If GetQuitThread(Project, tb) Then Return False
 		te = NotUsedIdentifiers.Item(i)
+		'It has the error already
+		If AllDuplicates.Contains(te) Then Continue For
 		If CBool(te->ElementType = E_Constructor) OrElse CBool(te->ElementType = E_Destructor) OrElse CBool(te->ElementType = E_ByValParameter) OrElse CBool(te->ElementType = E_ByRefParameter) Then Continue For
 		If (te->ElementType = E_Enum OrElse te->ElementType = E_Type OrElse te->ElementType = E_Union) AndAlso te->Name = "" Then Continue For
 		'It can be the member that was used with a type that is not known
@@ -9908,6 +10064,7 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 							For n As Integer = 0 To UBound(res1)
 								u = uu
 								uu += Len(*res1(n)) + 1
+								u += Len(*res1(n)) - Len(LTrim(*res1(n)))
 								*res1(n) = Replace(*res1(n), ";", ",")
 								Pos1 = InStr(*res1(n), "=")
 								If Pos1 > 0 Then
@@ -12022,6 +12179,7 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 							For n As Integer = 0 To UBound(res1)
 								u = uu
 								uu += Len(*res1(n)) + 1
+								u += Len(*res1(n)) - Len(LTrim(*res1(n)))
 								*res1(n) = Trim(Replace(*res1(n), ";", ","))
 								Pos1 = InStr(*res1(n), "=")
 								If Pos1 > 0 Then
