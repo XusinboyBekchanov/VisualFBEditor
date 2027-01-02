@@ -158,9 +158,11 @@ soname = soname.group(1) if soname else os.path.basename(source)
 def number(version):
     m = re.fullmatch(r'GLIBC_(\d+)\.(\d+)(?:\.(\d+))?', version or '')
     return tuple(int(x or 0) for x in m.groups()) if m else None
-symbols = {}
+# environ and __progname of crt1.o, which libc of FreeBSD takes from the program: ld exports them only when a library needs them
+symbols, needed = {}, set()
 for line in ''.join(subprocess.check_output(['readelf', '-W', '--dyn-syms', x], text=True) for x in sources).splitlines():
     p = line.split()
+    if len(p) >= 8 and p[6] == 'UND' and p[4] == 'GLOBAL' and p[7] in ('environ', '__progname'): needed.add(p[7])
     if len(p) < 8 or p[6] in ('UND', 'ABS') or p[4] not in ('GLOBAL', 'WEAK', 'UNIQUE') or p[3] not in ('FUNC', 'OBJECT', 'IFUNC', 'NOTYPE', 'TLS'):
         continue
     name, _, version = p[7].partition('@')
@@ -189,7 +191,7 @@ for name, found in sorted(symbols.items()):
     elif kind == 'TLS':
         tls.append('.balign 16\n.globl %s\n.type %s,%%tls_object\n.size %s,%d\n%s: .zero %d\n' % (label, label, label, max(size, 1), label, max(size, 1)))
 with tempfile.TemporaryDirectory() as d:
-    open(d + '/s.s', 'w').write('.text\n' + ''.join(functions) + '.long 0\n.bss\n' + ''.join(data) + '.section .tbss,"awT",%nobits\n' + ''.join(tls) + '.section .note.GNU-stack,"",%progbits\n')
+    open(d + '/s.s', 'w').write('.text\n' + ''.join(functions) + '.long 0\n.bss\n' + ''.join(data) + '.section .tbss,"awT",%nobits\n' + ''.join(tls) + ('.data\n' if needed else '') + ''.join('.quad "%s"\n' % n for n in sorted(needed)) + '.section .note.GNU-stack,"",%progbits\n')
     more = []
     if versions:
         open(d + '/s.map', 'w').write(''.join('%s { global: %s };\n' % (v, ' '.join('"%s";' % n for n in names)) for v, names in versions.items()))
