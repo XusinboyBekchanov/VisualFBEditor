@@ -3605,6 +3605,7 @@ The changes are not applied, the program continues with the old code. = Змін
 The changes are not applied. Continue with the old code? = Зміни не застосовано. Продовжити зі старим кодом?
 The compilation command of the program is not known (Start With Compile) = Команда компіляції програми невідома (Запуск із компіляцією)
 The compilation is already running = Компіляція вже виконується
+The compiler has no GAS for this ABI, GCC of the NDK is used = У компіляторі немає GAS для цього ABI, використовується GCC з NDK
 The compiler has no library for = У компіляторі немає бібліотеки для
 The connection was interrupted = З'єднання перервано
 The content exceeds the model's character limit. = Вміст перевищує ліміт символів моделі.

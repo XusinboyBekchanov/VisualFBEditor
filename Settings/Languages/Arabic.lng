@@ -3610,6 +3610,7 @@ The changes are not applied, the program continues with the old code. = لم ت�
 The changes are not applied. Continue with the old code? = لم تُطبَّق التغييرات. هل تريد المتابعة بالكود القديم؟
 The compilation command of the program is not known (Start With Compile) = أمر ترجمة البرنامج غير معروف (تشغيل مع الترجمة)
 The compilation is already running = الترجمة جارية بالفعل
+The compiler has no GAS for this ABI, GCC of the NDK is used = لا يحتوي المترجم على GAS لهذا ABI، ويُستخدم GCC من NDK
 The compiler has no library for = ليس لدى المترجم مكتبة لـ
 The connection was interrupted = انقطع الاتصال
 The content exceeds the model's character limit. = يتجاوز المحتوى حد أحرف النموذج.

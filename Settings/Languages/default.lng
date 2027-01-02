@@ -1748,6 +1748,7 @@ The changes are not applied, the program continues with the old code. =
 The changes are not applied. Continue with the old code? = 
 The compilation command of the program is not known (Start With Compile) = 
 The compilation is already running = 
+The compiler has no GAS for this ABI, GCC of the NDK is used = 
 The compiler has no library for = 
 The connection was interrupted = 
 The content exceeds the model's character limit. = 

@@ -1776,6 +1776,7 @@ The changes are not applied, the program continues with the old code. = Oʻzgari
 The changes are not applied. Continue with the old code? = Oʻzgarishlar qoʻllanmadi. Eski kod bilan davom etilsinmi?
 The compilation command of the program is not known (Start With Compile) = Dasturning yasash buyrugʻi nomaʼlum (Yasab boshlash)
 The compilation is already running = Yasash allaqachon bajarilmoqda
+The compiler has no GAS for this ABI, GCC of the NDK is used = Kompilyatorda bu ABI uchun GAS yoʻq, NDK ning GCC si ishlatiladi
 The compiler has no library for = Kompilyatorda quyidagi uchun kutubxona yoʻq:
 The connection was interrupted = Ulanish uzilib qoldi
 The content exceeds the model's character limit. = Kontent modelning belgilar limitidan oshib ketdi.

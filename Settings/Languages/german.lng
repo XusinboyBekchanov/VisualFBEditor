@@ -1741,6 +1741,7 @@ The changes are not applied, the program continues with the old code. = Die Änd
 The changes are not applied. Continue with the old code? = Die Änderungen wurden nicht übernommen. Mit dem alten Code fortfahren?
 The compilation command of the program is not known (Start With Compile) = Der Kompilierungsbefehl des Programms ist nicht bekannt (Mit Kompilierung starten)
 The compilation is already running = Die Kompilierung läuft bereits
+The compiler has no GAS for this ABI, GCC of the NDK is used = Der Compiler hat kein GAS für diese ABI, der GCC des NDK wird verwendet
 The compiler has no library for = Der Compiler hat keine Bibliothek für
 The connection was interrupted = Die Verbindung wurde unterbrochen
 The content exceeds the model's character limit. = Der Inhalt überschreitet das Zeichenlimit des Modells.

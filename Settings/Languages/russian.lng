@@ -1932,6 +1932,7 @@ The changes are not applied, the program continues with the old code. = Изме
 The changes are not applied. Continue with the old code? = Изменения не применены. Продолжить со старым кодом?
 The compilation command of the program is not known (Start With Compile) = Команда компиляции программы неизвестна (Запуск с компиляцией)
 The compilation is already running = Компиляция уже выполняется
+The compiler has no GAS for this ABI, GCC of the NDK is used = В компиляторе нет GAS для этого ABI, используется GCC из NDK
 The compiler has no library for = В компиляторе нет библиотеки для
 The connection was interrupted = Соединение прервано
 The content exceeds the model's character limit. = Содержимое превышает лимит символов модели.

@@ -2942,6 +2942,152 @@ End Function
 		Next
 	End Sub
 	
+	'Prepares the assembler code of a module of a library for Android (-gen gas, gas64) for as and ld of the NDK.
+	'The order of the constructors, like Android/fbinitorder.h for the C code: the FB runtime, the shared objects (_GLOBAL__I),
+	'the code of the other modules, then the main code (__fb_DllMain_ctor), which fbc puts before the shared objects. ld sorts the
+	'sections .init_array.<priority> before .init_array.
+	'ARM64: the address of a procedure which became Private after its use is taken from the GOT, ld refuses that for a local symbol
+	Private Function PrepareAndroidAssembler(ByRef AsmFile As WString) As Boolean
+		Const HashSize = 65536
+		Dim As Integer Fn = FreeFile_
+		If Open(AsmFile For Binary Access Read As #Fn) <> 0 Then Return False
+		Dim As String Source = Space(LOF(Fn)), CodeLine, Entry, Constructors
+		If Len(Source) Then Get #Fn, , Source
+		CloseFile_(Fn)
+		Dim As Integer PosStart = 1, PosEnd, ResultLen, PosSpace, SymbolCount
+		'The local symbols (labels without .globl), only for the code with the GOT of ARM64
+		Dim As Boolean HasGot = InStr(Source, ", :got:") > 0, InConstructors
+		ReDim As String Symbols(0 To 0)
+		ReDim As Byte IsGlobal(0 To 0)
+		ReDim As Integer NextSymbol(0 To 0), FirstSymbol(0 To 0)
+		If HasGot Then ReDim FirstSymbol(0 To HashSize - 1)
+		#macro FindSymbol(SymbolName, Index)
+			Scope
+				Dim As UInteger Hash = 5381
+				For k As Integer = 0 To Len(SymbolName) - 1
+					Hash = (Hash * 33 + SymbolName[k]) And (HashSize - 1)
+				Next
+				Index = FirstSymbol(Hash)
+				Do While Index > 0
+					If Symbols(Index) = SymbolName Then Exit Do
+					Index = NextSymbol(Index)
+				Loop
+				HashIndex = Hash
+			End Scope
+		#endmacro
+		Dim As Integer HashIndex, Index
+		If HasGot Then
+			Do While PosStart <= Len(Source)
+				PosEnd = InStr(PosStart, Source, Chr(10))
+				If PosEnd = 0 Then PosEnd = Len(Source) + 1
+				Entry = Trim(Mid(Source, PosStart, PosEnd - PosStart), Any !"\t \r")
+				PosStart = PosEnd + 1
+				Dim As Boolean bGlobal = StartsWith(Entry, ".globl ")
+				If bGlobal Then
+					Entry = Trim(Mid(Entry, 8))
+				ElseIf EndsWith(Entry, ":") AndAlso Not StartsWith(Entry, ".") Then
+					Entry = Left(Entry, Len(Entry) - 1)
+				Else
+					Continue Do
+				End If
+				FindSymbol(Entry, Index)
+				If Index = 0 Then
+					SymbolCount += 1
+					If SymbolCount > UBound(Symbols) Then
+						ReDim Preserve Symbols(0 To SymbolCount * 2 + 1000), IsGlobal(0 To SymbolCount * 2 + 1000), NextSymbol(0 To SymbolCount * 2 + 1000)
+					End If
+					Index = SymbolCount
+					Symbols(Index) = Entry
+					NextSymbol(Index) = FirstSymbol(HashIndex)
+					FirstSymbol(HashIndex) = Index
+				End If
+				If bGlobal Then IsGlobal(Index) = 1
+			Loop
+			PosStart = 1
+		End If
+		'The new lines are not longer than the old ones, but for the two lines of the sections of gas
+		Dim As String Result = Space(Len(Source) + 1024), LocalName
+		Do While PosStart <= Len(Source)
+			PosEnd = InStr(PosStart, Source, Chr(10))
+			If PosEnd = 0 Then PosEnd = Len(Source)
+			CodeLine = Mid(Source, PosStart, PosEnd - PosStart + 1)
+			PosStart = PosEnd + 1
+			If HasGot AndAlso InStr(CodeLine, ":got") > 0 Then
+				'adrp x9, :got:NAME / ldr x9, [x9, :got_lo12:NAME]
+				Dim As Integer PosGot = InStr(CodeLine, ", :got:")
+				If PosGot > 0 Then
+					LocalName = Trim(Mid(CodeLine, PosGot + 7), Any !"\t \r\n")
+					FindSymbol(LocalName, Index)
+					If Index > 0 AndAlso IsGlobal(Index) = 0 Then
+						CodeLine = Left(CodeLine, PosGot + 1) & LocalName & Chr(10)
+					Else
+						LocalName = ""
+					End If
+				ElseIf LocalName <> "" AndAlso InStr(CodeLine, ":got_lo12:" & LocalName & "]") > 0 Then
+					Entry = Trim(CodeLine, Any !"\t \r\n")
+					Dim As String Register = Trim(Mid(Entry, 5, InStr(Entry, ",") - 5))
+					CodeLine = Chr(9) & "add " & Register & ", " & Register & ", :lo12:" & LocalName & Chr(10)
+					LocalName = ""
+				End If
+			Else
+				Entry = Trim(CodeLine, Any !"\t \r\n")
+				If StartsWith(Entry, ".section ") Then
+					Dim As String SectionName = Trim(Mid(Entry, 10))
+					If InStr(SectionName, ",") > 0 Then SectionName = Left(SectionName, InStr(SectionName, ",") - 1)
+					InConstructors = CBool(SectionName = ".ctors") OrElse CBool(SectionName = ".init_array")
+					'-gen gas writes the sections of the old systems
+					If SectionName = ".ctors" Then CodeLine = ".section .init_array,""aw"",%init_array" & Chr(10)
+					If SectionName = ".dtors" Then CodeLine = ".section .fini_array,""aw"",%fini_array" & Chr(10)
+				ElseIf InConstructors Then
+					PosSpace = InStr(Entry, " ")
+					Dim As String Directive
+					If PosSpace > 0 Then Directive = Left(Entry, PosSpace - 1)
+					If Directive = ".quad" OrElse Directive = ".long" OrElse Directive = ".int" Then
+						Dim As String ProcName = Trim(Mid(Entry, PosSpace + 1)), Priority = "00103"
+						If ProcName = "__fb_DllMain_ctor" Then
+							'Stays in .init_array, the last one. fb_hRtInit counts its calls, fbrt0 calls it again later
+							ProcName = "fb_hRtInit"
+							Priority = "00101"
+						Else
+							If ProcName = "_GLOBAL__I" Then Priority = "00102"
+							CodeLine = ""
+						End If
+						Constructors &= ".section .init_array." & Priority & ",""aw"",%init_array" & Chr(10) & _
+							".balign " & IIf(Directive = ".quad", "8", "4") & Chr(10) & Directive & " " & ProcName & Chr(10)
+					End If
+				End If
+			End If
+			If Len(CodeLine) > 0 Then
+				Mid(Result, ResultLen + 1, Len(CodeLine)) = CodeLine
+				ResultLen += Len(CodeLine)
+			End If
+		Loop
+		Result = Left(Result, ResultLen) & Chr(10) & Constructors
+		'Binary writing does not shorten a file: the old one is deleted first
+		Kill AsmFile
+		Fn = FreeFile_
+		If Open(AsmFile For Binary Access Write As #Fn) <> 0 Then Return False
+		Put #Fn, , Result
+		CloseFile_(Fn)
+		Return True
+	End Function
+	
+	'The backend of fbc which writes assembler code for the ABI of Android, "" if the compiler has none (the project is compiled
+	'with the gcc of the NDK then)
+	Private Function GetAndroidGasBackend(ByRef FbcExe As WString, ByRef Abi As String) As String
+		Dim As String Triple, Backend, TargetId
+		Select Case Abi
+		'gas64 makes right code for Android on x86_64 since it has the backend of ARM64: older compilers accept the options too
+		Case "arm64-v8a", "x86_64": Triple = "aarch64-linux-android": Backend = "gas64": TargetId = "android-aarch64"
+		'-gen gas is gasarm inside fbc for ARM, like gas64 is gasarm64 for ARM64
+		Case "armeabi-v7a": Triple = "arm-linux-androideabi": Backend = "gas": TargetId = "android-arm"
+		Case "x86": Triple = "i686-linux-android": Backend = "gas": TargetId = "android-x86"
+		Case Else: Return ""
+		End Select
+		If AskCompiler(FbcExe, "-dll -target " & Triple & " -gen " & Backend & " -print target") = TargetId Then Return Backend
+		Return ""
+	End Function
+	
 	'Use > JNI: the NDK, the JDK and the SDK of the Gradle project. The folders of its .properties files which are on this computer
 	'are kept, for the other ones the tools are looked for and, if there are none, offered as packages
 	Private Sub PrepareAndroidFiles(ByRef AndroidFolder As WString, Project As ProjectElement Ptr, bCompilesItself As Boolean = False)
@@ -3045,6 +3191,17 @@ End Function
 #else
 	#define GetEmccCommand() GetFullPath("emcc")
 #endif
+
+'The output of fbc -v -Wl --version (a library for Android with GAS): the arguments of ld are taken from the line "linking:",
+'the lines after it are the version of ld. True: the line is not for the Output
+Private Function IsAndroidLinkLine(ByRef OutputLine As WString, ByRef Linker As WString, ByRef LinkArguments As UString) As Boolean
+	If LinkArguments <> "" OrElse StartsWith(OutputLine, "ld options in ") Then Return True
+	If Not StartsWith(OutputLine, "linking:") Then Return False
+	Dim As UString Command_ = Trim(Mid(OutputLine, 9), Any !"\t \r")
+	If Not StartsWith(Command_, Linker & " ") Then Return False
+	LinkArguments = Trim(Mid(Command_, Len(Linker) + 2))
+	Return True
+End Function
 
 Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 	#ifdef __USE_JNI__
@@ -3561,6 +3718,10 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 		Dim As Dictionary CompileCommands
 		'Use > JNI: the gcc, as and ld of the NDK (their beginning) for each command of fbc, Gradle is the last command
 		Dim As WStringList JNIToolPrefixes
+		'With GAS in the project: what each command of JNIToolPrefixes is: "fbc", "ld|" and the library, or the assembler file for as ("" without GAS)
+		Dim As WStringList JNISteps
+		'The arguments of ld, fbc -v writes them
+		Dim As UString JNILinkArguments
 		#ifdef __USE_COCOA__
 			'fbc makes the C code of the program, then clang builds it with the host of AppKit or UIKit (mff/Cocoa/build.sh).
 			'With -gen gas64 (a fast compilation on a Mac with Intel) fbc links the program itself with libmffCocoa.a
@@ -3784,8 +3945,13 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 			#else
 				Dim As String ToolExt = ""
 			#endif
-			'gas64 is only for x86_64 and not on Android
+			'Without GAS in the project (Compile to GAS) the gcc of the NDK compiles it, the backend of the toolbar is not for Android
+			Dim As Boolean UseGasForJNI
+			#ifdef __USE_TARGETPACKS__
+				UseGasForJNI = CBool(Project <> 0) AndAlso CBool(Project->CompileTo = ToGAS) AndAlso CBool(UseGen = "" OrElse UseGen = "gas") AndAlso Not WebCompileAndroidConsole
+			#endif
 			Dim As UString JNICommand = Replace(Replace(*PipeCommand & " ", " -gen gas64 ", " "), " -gen gas ", " ")
+			Dim As UString JNIGasCommand = JNICommand
 			'The constructors of the shared objects run before the main code of the library without it
 			If FileExists(AndroidFolder & "/fbinitorder.h") Then JNICommand &= " -Wc -include,""" & AndroidFolder & "/fbinitorder.h"""
 			If NDKDir = "" Then JNIError = ML("ndk.dir not specified in file local.properties!") & " (" & AndroidFolder & "/local.properties)"
@@ -3839,12 +4005,55 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 				Loop
 				Dim As String SysRoot = NDKDir & "/platforms/android-" & Api & "/arch-" & Arch
 				JNIToolPrefixes.Add ToolBin
+				Dim As String GasBackend
+				#ifdef __USE_TARGETPACKS__
+					If UseGasForJNI Then
+						GasBackend = GetAndroidGasBackend(*FbcExe, Abi)
+						If GasBackend = "" Then TargetPackMessage ML("The compiler has no GAS for this ABI, GCC of the NDK is used") & ": " & Abi
+					End If
+				#endif
+				JNISteps.Add IIf(GasBackend <> "", "fbc", "")
 				'The linker does not make the folder of the library (a new project of the Android IDE has no jniLibs)
 				EnsureFolderExists GetOSPath(AndroidFolder & "/app/src/main/jniLibs/" & Abi)
 				If WebCompileAndroidConsole Then
 					'Web IDE server, a console program of the Android IDE: an executable (PIE, the only one Android runs) with
 					'the name of a library, so that it is in the folder of the native libraries of the console (ConsoleHost)
 					CompileCommands.Add Abi & ":  ", JNICommand & " """ & AndroidFolder & "/console.bas"" -x """ & AndroidFolder & "/app/src/main/jniLibs/" & Abi & "/libconsole-app.so"" -target " & Triple & " -sysroot """ & SysRoot & """ -p """ & SysRoot & SysRootLib & """ -Wc -fPIE -Wl -pie"
+				ElseIf GasBackend <> "" Then
+					'fbc makes the assembler code (-R keeps it), its ld only shows its version: the order of the constructors has to be
+					'changed before as and ld (PrepareAndroidAssembler). ld gets the arguments which fbc has shown (#inclib, -mt...)
+					CompileCommands.Add Abi & ":  ", JNIGasCommand & " -gen " & GasBackend & " -R -v -Wl --version -dll -x """ & AndroidFolder & "/app/src/main/jniLibs/" & Abi & "/libmff-app.so"" -target " & Triple & " -sysroot """ & SysRoot & """ -p """ & SysRoot & SysRootLib & """"
+					Dim As UString AsOptions = IIf(Abi = "armeabi-v7a", " -meabi=5", "") & IIf(InStr(JNIGasCommand & " ", " -g ") > 0, "", " --strip-local-absolute"), LogOption, Argument, LastArgument
+					#ifdef __USE_GTK__
+						LogOption = " 2>> """ & *LogFileName2 & """"
+					#endif
+					'The modules are the .bas files of the command
+					Dim As Integer PosArg = 1, PosArgEnd
+					Do
+						Do While Mid(JNIGasCommand, PosArg, 1) = " "
+							PosArg += 1
+						Loop
+						If PosArg > Len(JNIGasCommand) Then Exit Do
+						If Mid(JNIGasCommand, PosArg, 1) = """" Then
+							PosArgEnd = InStr(PosArg + 1, JNIGasCommand, """")
+							PosArg += 1
+						Else
+							PosArgEnd = InStr(PosArg, JNIGasCommand, " ")
+						End If
+						If PosArgEnd = 0 Then PosArgEnd = Len(JNIGasCommand) + 1
+						Argument = Mid(JNIGasCommand, PosArg, PosArgEnd - PosArg)
+						PosArg = PosArgEnd + 1
+						If EndsWith(LCase(Argument), ".bas") AndAlso LastArgument <> "-include" Then
+							Dim As UString ModuleName = Left(Argument, Len(Argument) - 4)
+							CompileCommands.Add "assembling:  ", """" & ToolBin & "as" & ToolExt & """" & AsOptions & " """ & ModuleName & ".asm"" -o """ & ModuleName & ".o""" & LogOption
+							JNIToolPrefixes.Add ToolBin
+							JNISteps.Add ModuleName & ".asm"
+						End If
+						LastArgument = Argument
+					Loop
+					CompileCommands.Add "linking:  ", """" & ToolBin & "ld" & ToolExt & """ "
+					JNIToolPrefixes.Add ToolBin
+					JNISteps.Add "ld|" & AndroidFolder & "/app/src/main/jniLibs/" & Abi & "/libmff-app.so"
 				Else
 					CompileCommands.Add Abi & ":  ", JNICommand & " -dll -x """ & AndroidFolder & "/app/src/main/jniLibs/" & Abi & "/libmff-app.so"" -target " & Triple & " -sysroot """ & SysRoot & """ -p """ & SysRoot & SysRootLib & """"
 				End If
@@ -3926,6 +4135,44 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 					Dim As String ToolExt = ""
 				#endif
 				If cc < JNIToolPrefixes.Count Then
+					#ifdef __USE_TARGETPACKS__
+						If StartsWith(JNISteps.Item(cc), "ld|") Then
+							'A long command has its arguments in a file, -R keeps it
+							If StartsWith(JNILinkArguments, "@") Then
+								Dim As UString ArgumentsFile = Mid(JNILinkArguments, 2)
+								Dim As String LinkArguments
+								Dim As Integer FnArguments = FreeFile_
+								If Open(ArgumentsFile For Binary Access Read As #FnArguments) = 0 Then
+									LinkArguments = Space(LOF(FnArguments))
+									If Len(LinkArguments) Then Get #FnArguments, , LinkArguments
+									CloseFile_(FnArguments)
+									Kill ArgumentsFile
+									LinkArguments = Replace(LinkArguments & " ", " --version ", " ")
+									FnArguments = FreeFile_
+									If Open(ArgumentsFile For Binary Access Write As #FnArguments) = 0 Then
+										Put #FnArguments, , LinkArguments
+										CloseFile_(FnArguments)
+									End If
+								End If
+							End If
+							WAdd(PipeCommand, Replace(JNILinkArguments & " ", " --version ", " "))
+							'An old library is not the result of this command
+							If FileExists(Mid(JNISteps.Item(cc), 4)) Then Kill Mid(JNISteps.Item(cc), 4)
+							#ifdef __USE_GTK__
+								WAdd(PipeCommand, " 2>> """ & *LogFileName2 & """")
+							#endif
+						ElseIf EndsWith(JNISteps.Item(cc), ".asm") Then
+							If JNILinkArguments = "" OrElse Not PrepareAndroidAssembler(JNISteps.Item(cc)) Then
+								TargetPackMessage ML("File not found") & ": " & JNISteps.Item(cc)
+								CompileFailed = True
+								Exit For
+							End If
+						ElseIf JNISteps.Item(cc) = "fbc" Then
+							'The file of the previous ABI
+							If StartsWith(JNILinkArguments, "@") AndAlso FileExists(Mid(JNILinkArguments, 2)) Then Kill Mid(JNILinkArguments, 2)
+							JNILinkArguments = ""
+						End If
+					#endif
 					'fbc takes the tools of the target from these variables, the process of fbc gets them
 					SetEnvVar "GCC=" & JNIToolPrefixes.Item(cc) & "gcc" & ToolExt
 					SetEnvVar "AS=" & JNIToolPrefixes.Item(cc) & "as" & ToolExt
@@ -4025,7 +4272,15 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 				#else
 				If Open Pipe(*PipeCommand For Input As #Fn) = 0 Then
 					While Not EOF(Fn)
-						Line Input #Fn, Buff
+						If cc < JNISteps.Count AndAlso JNISteps.Item(cc) = "fbc" Then
+							'The command of ld is longer than Buff
+							Dim As String LongLine
+							Line Input #Fn, LongLine
+							If IsAndroidLinkLine(LongLine, JNIToolPrefixes.Item(cc) & "ld", JNILinkArguments) Then Continue While
+							Buff = LongLine
+						Else
+							Line Input #Fn, Buff
+						End If
 				#endif
 						#if (defined(__FB_LINUX__) AndAlso Not defined(__USE_JNI__)) OrElse defined(__USE_COCOA__)
 							'Lines starting with __VFBE_ are internal markers of this function, never compiler output
@@ -4176,6 +4431,7 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 						For i As Integer = 0 To UBound(res) 'Copyright
 							*res(i) = Trim(*res(i), Any !"\t\n\r ")
 							If Len(*res(i)) < 10 OrElse StartsWith(Trim(*res(i)), "|") Then Continue For
+							If CBool(cc < JNISteps.Count) AndAlso CBool(JNISteps.Item(cc) = "fbc") AndAlso IsAndroidLinkLine(*res(i), JNIToolPrefixes.Item(cc) & "ld.exe", JNILinkArguments) Then _Deallocate(res(i)): res(i) = 0: Continue For
 							Dim As Integer nPos = InStr(*res(i), ":")
 							If nPos < 1 Then nPos = InStr(*res(i), " ")
 							If nPos < 1 Then
@@ -4271,8 +4527,26 @@ Function Compile(Parameter As String = "", bAll As Boolean = False) As Integer
 				If BatchExitCode <> 0 Then CompileFailed = True
 			End If
 			If NumberErr > 0 OrElse (BatchExitCodeKnown AndAlso BatchExitCode <> 0) Then Exit For
+			If cc < JNISteps.Count Then
+				If StartsWith(JNISteps.Item(cc), "ld|") AndAlso Not FileExists(Mid(JNISteps.Item(cc), 4)) Then
+					ThreadsEnter()
+					ShowMessages(Str(Time) & ": " & ML("File not found") & ": " & Mid(JNISteps.Item(cc), 4))
+					ThreadsLeave()
+					CompileFailed = True
+					Exit For
+				End If
+			End If
 		Next cc
 		If UseJNI Then
+			'The files of -gen gas: the assembler code, the objects, the arguments of ld
+			For i As Integer = 0 To JNISteps.Count - 1
+				If EndsWith(JNISteps.Item(i), ".asm") Then
+					Dim As UString AsmFile = GetFullPath(JNISteps.Item(i), *MainFile)
+					If FileExists(AsmFile) Then Kill AsmFile
+					If FileExists(Left(AsmFile, Len(AsmFile) - 4) & ".o") Then Kill Left(AsmFile, Len(AsmFile) - 4) & ".o"
+				End If
+			Next
+			If StartsWith(JNILinkArguments, "@") AndAlso FileExists(Mid(JNILinkArguments, 2)) Then Kill Mid(JNILinkArguments, 2)
 			'The variables are not for the next compilations of other targets
 			SetEnvVar "GCC=": SetEnvVar "AS=": SetEnvVar "LD="
 		End If

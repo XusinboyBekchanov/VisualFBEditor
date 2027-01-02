@@ -3610,6 +3610,7 @@ The changes are not applied, the program continues with the old code. = Změny n
 The changes are not applied. Continue with the old code? = Změny nebyly použity. Pokračovat se starým kódem?
 The compilation command of the program is not known (Start With Compile) = Příkaz pro kompilaci programu není znám (Spustit s kompilací)
 The compilation is already running = Kompilace již probíhá
+The compiler has no GAS for this ABI, GCC of the NDK is used = Kompilátor nemá pro toto ABI GAS, použije se GCC z NDK
 The compiler has no library for = Kompilátor nemá knihovnu pro
 The connection was interrupted = Spojení bylo přerušeno
 The content exceeds the model's character limit. = Obsah překračuje limit znaků modelu.

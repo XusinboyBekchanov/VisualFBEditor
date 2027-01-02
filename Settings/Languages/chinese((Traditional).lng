@@ -3117,6 +3117,7 @@ The changes are not applied, the program continues with the old code. = 更改�
 The changes are not applied. Continue with the old code? = 更改未應用。是否繼續使用舊代碼？
 The compilation command of the program is not known (Start With Compile) = 程序的編譯命令未知（編譯并啟動）
 The compilation is already running = 編譯正在進行中
+The compiler has no GAS for this ABI, GCC of the NDK is used = 編譯器沒有適用于此 ABI 的 GAS,將使用 NDK 的 GCC
 The compiler has no library for = 編譯器沒有適用于以下平臺的庫
 The connection was interrupted = 連接已中斷
 The content exceeds the model's character limit. = 內容超出模型的字符限制。

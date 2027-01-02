@@ -3610,6 +3610,7 @@ The changes are not applied, the program continues with the old code. = De wijzi
 The changes are not applied. Continue with the old code? = De wijzigingen zijn niet toegepast. Doorgaan met de oude code?
 The compilation command of the program is not known (Start With Compile) = De compilatieopdracht van het programma is niet bekend (Starten met compileren)
 The compilation is already running = De compilatie wordt al uitgevoerd
+The compiler has no GAS for this ABI, GCC of the NDK is used = De compiler heeft geen GAS voor deze ABI, de GCC van de NDK wordt gebruikt
 The compiler has no library for = De compiler heeft geen bibliotheek voor
 The connection was interrupted = De verbinding is onderbroken
 The content exceeds the model's character limit. = De inhoud overschrijdt de tekenlimiet van het model.
