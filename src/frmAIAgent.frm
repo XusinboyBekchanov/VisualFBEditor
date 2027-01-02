@@ -702,7 +702,7 @@ Private Sub frmAIAgentType.LoadLists()
 	If tmpName = "" Then Exit Sub
 	Dim As UString legacyName = ExePath & "/Resources/AIAgent/ModelName.ini"
 	If Not FileExists(tmpName) AndAlso FileExists(legacyName) Then
-		If FileCopy(legacyName, tmpName) <> 0 Then MsgBox "Unable to migrate AI model list to: " & tmpName
+		If Not CopyFileToPath(legacyName, tmpName) Then MsgBox "Unable to migrate AI model list to: " & tmpName
 	End If
 	If Dir(tmpName) <> "" Then
 		cboAIAgentModelName.LoadFromFile(tmpName)
@@ -721,7 +721,7 @@ Private Sub frmAIAgentType.LoadLists()
 	tmpName = GetUserDataPath("AIAgent/Host.ini")
 	legacyName = ExePath & "/Resources/AIAgent/Host.ini"
 	If Not FileExists(tmpName) AndAlso FileExists(legacyName) Then
-		If FileCopy(legacyName, tmpName) <> 0 Then MsgBox "Unable to migrate AI host list to: " & tmpName
+		If Not CopyFileToPath(legacyName, tmpName) Then MsgBox "Unable to migrate AI host list to: " & tmpName
 	End If
 	If Dir(tmpName) <> "" Then
 		cboAIAgentHost.LoadFromFile(tmpName)
@@ -748,7 +748,7 @@ Private Sub frmAIAgentType.LoadLists()
 	tmpName = GetUserDataPath("AIAgent/Address.ini")
 	legacyName = ExePath & "/Resources/AIAgent/Address.ini"
 	If Not FileExists(tmpName) AndAlso FileExists(legacyName) Then
-		If FileCopy(legacyName, tmpName) <> 0 Then MsgBox "Unable to migrate AI address list to: " & tmpName
+		If Not CopyFileToPath(legacyName, tmpName) Then MsgBox "Unable to migrate AI address list to: " & tmpName
 	End If
 	If Dir(tmpName) <> "" Then
 		cboAIAgentAddress.LoadFromFile(tmpName)
@@ -767,7 +767,7 @@ Private Sub frmAIAgentType.LoadLists()
 	tmpName = GetUserDataPath("AIAgent/Provider.ini")
 	legacyName = ExePath & "/Resources/AIAgent/Provider.ini"
 	If Not FileExists(tmpName) AndAlso FileExists(legacyName) Then
-		If FileCopy(legacyName, tmpName) <> 0 Then MsgBox "Unable to migrate AI provider list to: " & tmpName
+		If Not CopyFileToPath(legacyName, tmpName) Then MsgBox "Unable to migrate AI provider list to: " & tmpName
 	End If
 	If Dir(tmpName) <> "" Then
 		cboAIAgentProvider.LoadFromFile(tmpName)
