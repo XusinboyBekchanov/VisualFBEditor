@@ -7339,6 +7339,171 @@ Private Function IsParameterOfType(ByRef s As WString, iStart As Integer, iEnd A
 	Return InStr("(,", Right(" " & RTrim(Left(s, iStart - 1), Any !"\t "), 1)) > 0
 End Function
 
+'Type _TEB As _TEB_ - the name after the first As does not need a declaration, _TEB can be used with Ptr
+Private Function IsForwardType(ByRef s As WString, iStart As Integer) As Boolean
+	Dim As String sBefore = Trim(Replace(LCase(Left(s, iStart - 1)), !"\t", " "))
+	If sBefore = "type as" Then Return True
+	Return StartsWith(sBefore, "type ") AndAlso EndsWith(sBefore, " as") AndAlso IsArg2(Trim(Mid(sBefore, 6, Len(sBefore) - 8)))
+End Function
+
+'The text in lower case, with spaces in place of the strings and tabs
+Private Function TextWithoutStrings(ByRef s As WString) As String
+	Dim As String sResult = LCase(s)
+	Dim As Boolean bQ
+	For i As Integer = 0 To Len(sResult) - 1
+		If sResult[i] = 34 Then
+			bQ = Not bQ
+		ElseIf bQ OrElse CBool(sResult[i] = 9) Then
+			sResult[i] = 32
+		End If
+	Next
+	Return sResult
+End Function
+
+'The type at iStart - iEnd of the line z must have a definition: Dim a As X, a field, ByVal a As X, Function F() As X, New X,
+'SizeOf(X). It is not needed for X Ptr and for a parameter by reference of a declaration (Declare Sub F(a As X)).
+'OldWord: the word before the type
+Private Function IsDefinitionNeeded(ecc As EditControlContent Ptr, z As Integer, iStart As Integer, iEnd As Integer, ByRef OldWord As String) As Boolean
+	Dim As EditControlLine Ptr ecl = ecc->Lines.Item(z)
+	Dim As String s = TextWithoutStrings(*ecl->Text), sBefore = Left(s, iStart - 1), sAfter = LTrim(Mid(s, iEnd + 1))
+	If StartsWith(sAfter, "const ") Then sAfter = LTrim(Mid(sAfter, 7))
+	For i As Integer = 1 To Len(sAfter) + 1
+		If CBool(i > Len(sAfter)) OrElse (Not IsArg(Asc(Mid(sAfter, i, 1)))) Then
+			If Left(sAfter, i - 1) = "ptr" OrElse Left(sAfter, i - 1) = "pointer" Then Return False
+			Exit For
+		End If
+	Next
+	'Another file of a namespace; the next word is in the next line
+	If StartsWith(sAfter, ".") OrElse StartsWith(sAfter, "_") Then Return False
+	Select Case OldWord
+	Case "new": Return EndsWith(RTrim(sBefore), " new") OrElse EndsWith(RTrim(sBefore), "=new") OrElse EndsWith(RTrim(sBefore), "(new")
+	Case "sizeof", "len": Return EndsWith(RTrim(sBefore), "(") AndAlso StartsWith(sAfter, ")")
+	End Select
+	'The lines before it of the same statement. The texts of the statements are without strings and comments
+	For i As Integer = z - 1 To 0 Step -1
+		Dim As EditControlLine Ptr ecl2 = ecc->Lines.Item(i)
+		If ecl2->Statements.Count = 0 Then Exit For
+		Dim As String sLine = RTrim(Replace(*Cast(EditControlStatement Ptr, ecl2->Statements.Item(ecl2->Statements.Count - 1))->Text, !"\t", " "))
+		If Not EndsWith(sLine, " _") Then Exit For
+		sBefore = Left(sLine, Len(sLine) - 1) & sBefore
+		If ecl2->Statements.Count > 1 Then Exit For
+	Next
+	sBefore = " " & Trim(Mid(sBefore, InStrRev(sBefore, ":") + 1))
+	If EndsWith(sBefore, " as const") Then sBefore = Left(sBefore, Len(sBefore) - 6)
+	If Not (EndsWith(sBefore, " as") OrElse EndsWith(sBefore, ")as")) Then Return False
+	Dim As Boolean bByRef = EndsWith(sBefore, " byref as") OrElse EndsWith(sBefore, ")byref as")
+	'The head of a procedure
+	Dim As Boolean bDeclare, bProcedure, bVariable, bTypeCopy
+	Dim As String sHead = LTrim(sBefore), sWord
+	Do
+		sWord = Left(sHead, InStr(sHead & " ", " ") - 1)
+		If InStr(sWord, "(") Then sWord = Left(sWord, InStr(sWord, "(") - 1)
+		Select Case sWord
+		Case "declare": bDeclare = True
+		Case "private", "public", "protected", "virtual", "abstract", "export"
+		Case "static": bVariable = True
+		Case "sub", "function", "property", "operator", "constructor", "destructor": bProcedure = True: Exit Do
+		Case "dim", "redim", "common", "extern", "for": bVariable = True: Exit Do
+		Case "type": bTypeCopy = True: Exit Do
+		Case Else: Exit Do
+		End Select
+		sHead = LTrim(Mid(sHead, Len(sWord) + 1))
+	Loop While sHead <> ""
+	'The bracket that is not closed
+	Dim As Integer iLevel, iBracket, iComma, iOpened
+	For i As Integer = Len(sBefore) To 1 Step -1
+		Select Case sBefore[i - 1]
+		Case Asc(")"): iLevel += 1
+		Case Asc(","): If iLevel = 0 AndAlso iComma = 0 Then iComma = i
+		Case Asc("(")
+			If iLevel = 0 Then
+				iOpened += 1
+				If iBracket = 0 Then iBracket = i
+			Else
+				iLevel -= 1
+			End If
+		End Select
+	Next
+	If iBracket = 0 Then
+		If bProcedure Then Return Not (bDeclare AndAlso bByRef)
+		If bByRef Then Return False
+		If bVariable Then Return True
+		If bTypeCopy Then Return InStr(sBefore, "function") > 0 AndAlso EndsWith(RTrim(Left(sBefore, Len(sBefore) - 2)), ")")
+		If bDeclare Then Return False
+		'A field
+		Dim As TypeElement Ptr te = ecl->InConstruction
+		Return CBool(te <> 0) AndAlso CBool(te->ElementType = E_Type OrElse te->ElementType = E_Union) AndAlso CBool(sWord <> "union") AndAlso CBool(sWord <> "enum")
+	End If
+	'A parameter: of the procedure or of the type of a pointer, Sub(ByVal a As X)
+	Dim As String sParameter = LTrim(Mid(sBefore, IIf(iComma > iBracket, iComma, iBracket) + 1)), sName = RTrim(Left(sBefore, iBracket - 1))
+	Dim As Boolean bPointer = EndsWith(sName, " sub") OrElse EndsWith(sName, " function") OrElse EndsWith(sName, "(sub") OrElse EndsWith(sName, "(function")
+	If Not (bPointer OrElse (bProcedure AndAlso CBool(iOpened = 1))) Then Return False
+	If bProcedure AndAlso (Not bDeclare) AndAlso (Not bPointer) Then Return True
+	Return StartsWith(sParameter, "byval ") OrElse CBool(InStr(sParameter, "(") > 0)
+End Function
+
+Private Function IsWordBeforeType(ByRef sWord As String) As Boolean
+	Select Case sWord
+	Case "as", "const", "new", "sizeof", "len": Return True
+	End Select
+	Return False
+End Function
+
+'The declarations of the type in the list. True: one of them is complete. Copies: the types of Type A As B
+Private Function IsCompleteInList(Types As WStringOrStringList Ptr, ByRef sName As String, ByRef Copies As WStringList) As Boolean
+	Dim As Integer Idx
+	If Types = 0 OrElse Not Types->Contains(sName, , , , Idx) Then Return False
+	Do While Idx > 0 AndAlso LCase(Types->Item(Idx - 1)) = sName
+		Idx -= 1
+	Loop
+	For i As Integer = Idx To Types->Count - 1
+		If LCase(Types->Item(i)) <> sName Then Exit For
+		Dim As TypeElement Ptr te = Types->Object(i)
+		If CBool(te = 0) OrElse CBool(te->ElementType <> E_TypeCopy) OrElse CBool(te->TypeIsPointer) OrElse CBool(Not IsArg2(te->TypeName)) Then Return True
+		If Not Copies.Contains(te->TypeName) Then Copies.Add te->TypeName
+	Next
+	Return False
+End Function
+
+'The type is a copy of a type that is not defined in any file (the files that are not included are also looked at: a
+'definition that is not found would be a wrong error). sName: in lower case
+Private Function IsIncompleteType(ByRef sName As String, ByRef Contents As List, iDepth As Integer = 0) As Boolean
+	If iDepth > 20 Then Return False
+	Dim As WStringList Copies
+	If pGlobalEnums->Contains(sName) OrElse pGlobalFunctions->Contains(sName) OrElse pGlobalNamespaces->Contains(sName) Then Return False
+	For i As Integer = 0 To KeywordLists.Count - 1
+		If Cast(WStringOrStringList Ptr, KeywordLists.Object(i))->Contains(sName) Then Return False
+	Next
+	If IsCompleteInList(pComps, sName, Copies) OrElse IsCompleteInList(pGlobalTypes, sName, Copies) Then Return False
+	For i As Integer = 0 To Contents.Count - 1
+		Dim As EditControlContent Ptr ecc = Contents.Item(i)
+		If ecc->Enums.Contains(sName) OrElse ecc->Defines.Contains(sName) OrElse ecc->Namespaces.Contains(sName) OrElse IsCompleteInList(@ecc->Types, sName, Copies) Then Return False
+		If ecc->Globals Then
+			If ecc->Globals->Enums.Contains(sName) OrElse ecc->Globals->Functions.Contains(sName) OrElse IsCompleteInList(@ecc->Globals->Types, sName, Copies) Then Return False
+		End If
+		For j As Integer = 0 To ecc->ConstructionBlocks.Count - 1
+			Dim As ConstructionBlock Ptr cb = ecc->ConstructionBlocks.Item(j)
+			If cb->Enums.Contains(sName) OrElse IsCompleteInList(@cb->Types, sName, Copies) Then Return False
+			If cb->Construction Then
+				If cb->Construction->Enums.Contains(sName) OrElse IsCompleteInList(@cb->Construction->Types, sName, Copies) Then Return False
+			End If
+		Next
+	Next
+	If Copies.Count = 0 Then Return iDepth > 0
+	For i As Integer = 0 To Copies.Count - 1
+		If Not IsIncompleteType(LCase(Copies.Item(i)), Contents, iDepth + 1) Then Return False
+	Next
+	Return True
+End Function
+
+'lab: Print x - the compiler takes a name that it does not know at the start of a line, before a colon, as a label
+Private Function IsLabelInLine(ByRef s As WString, iStart As Integer, iEnd As Integer, ecl As EditControlLine Ptr) As Boolean
+	If Left(LTrim(Mid(s, iEnd + 1), Any !"\t "), 1) <> ":" OrElse Trim(Left(s, iStart - 1), Any !"\t ") <> "" Then Return False
+	Dim As TypeElement Ptr te = ecl->InConstruction
+	If te = 0 Then Return True
+	Return Not (te->ElementType = E_Type OrElse te->ElementType = E_Union OrElse te->ElementType = E_Enum)
+End Function
+
 'The arguments of the compiler that choose the platform, in lower case
 Private Function GetAnalyzeOptions(Project As ProjectElement Ptr) As String
 	Dim As String sResult
@@ -7461,6 +7626,24 @@ Private Function IsSingleDeclaration(te As TypeElement Ptr, ecc As EditControlCo
 	Return True
 End Function
 
+'A field (also a constant, a static variable) of a type that must be the only one with its name in the type
+Private Function IsSingleField(te As TypeElement Ptr, ecc As EditControlContent Ptr) As Boolean
+	Select Case te->ElementType
+	Case E_Field, E_Event, E_LocalVariable, E_SharedVariable, E_Constant
+	Case Else: Return False
+	End Select
+	If te->Name = "" OrElse te->FromMacro OrElse te->FileName <> ecc->FileName Then Return False
+	If te->StartLine < 0 OrElse te->StartLine >= ecc->Lines.Count Then Return False
+	Dim As WString Ptr pText = Cast(EditControlLine Ptr, ecc->Lines.Item(te->StartLine))->Text
+	'The place of the name is not exact
+	If LCase(Mid(*pText, te->StartChar, Len(te->Name))) <> LCase(te->Name) Then Return False
+	Dim As String sNext = Mid(*pText, te->StartChar + Len(te->Name), 1)
+	If CBool(sNext <> "") AndAlso CBool(InStr("$%&!#", sNext) > 0) Then Return False
+	Dim As String s = Replace(TextBeforeDeclaration(te, ecc), ":", " ")
+	'Types in one line
+	Return Not (StartsWith(s, " #") OrElse StartsWith(s, " type ") OrElse StartsWith(s, " union ") OrElse CBool(InStr(s, " end ") > 0))
+End Function
+
 'The conditions of the lines that are not known to be true. Chr(1): the line is not compiled or is in a macro
 Private Sub GetLineConditions(ecc As EditControlContent Ptr, ByRef sOptions As String, LineConditions() As String)
 	Dim As ConditionStack Conditions
@@ -7493,8 +7676,9 @@ Private Function IsDuplicate(te As TypeElement Ptr, te1 As TypeElement Ptr, ecc 
 	Return CBool(LineConditions(te->StartLine) = LineConditions(te1->StartLine))
 End Function
 
-'The declarations of a name that is already declared in the same scope (te) and the first ones (First)
-Private Sub AddDuplicates(ByRef DeclarationList As WStringOrStringList, Construction As TypeElement Ptr, ecc As EditControlContent Ptr, ByRef sOptions As String, LineConditions() As String, ByRef Duplicates As List, ByRef Firsts As List)
+'The declarations of a name that is already declared in the same scope (te) and the first ones (First). bFields: the list is
+'the one of the members of a type, the unions without a name in it have the same scope
+Private Sub AddDuplicates(ByRef DeclarationList As WStringOrStringList, Construction As TypeElement Ptr, ecc As EditControlContent Ptr, ByRef sOptions As String, LineConditions() As String, ByRef Duplicates As List, ByRef Firsts As List, bFields As Boolean = False)
 	For i As Integer = 0 To DeclarationList.Count - 1
 		Dim As TypeElement Ptr te = DeclarationList.Object(i), First
 		Dim As String sName = LCase(DeclarationList.Item(i))
@@ -7508,7 +7692,7 @@ Private Sub AddDuplicates(ByRef DeclarationList As WStringOrStringList, Construc
 		Dim As Integer iParameter = -1
 		If Construction Then iParameter = Construction->Elements.IndexOf(sName)
 		If iFirst = iLast AndAlso iParameter = -1 Then Continue For
-		If Not IsSingleDeclaration(te, ecc) Then Continue For
+		If Not IIf(bFields, IsSingleField(te, ecc), IsSingleDeclaration(te, ecc)) Then Continue For
 		If iParameter <> -1 Then
 			Dim As TypeElement Ptr te1 = Construction->Elements.Object(iParameter)
 			If CBool(te1->ElementType = E_ByRefParameter OrElse te1->ElementType = E_ByValParameter) AndAlso CBool(te1->FileName = ecc->FileName) AndAlso _
@@ -7520,9 +7704,9 @@ Private Sub AddDuplicates(ByRef DeclarationList As WStringOrStringList, Construc
 				If te1 = te OrElse LCase(DeclarationList.Item(j)) <> sName Then Continue For
 				If te1->StartLine > te->StartLine OrElse (te1->StartLine = te->StartLine AndAlso te1->StartChar >= te->StartChar) Then Continue For
 				If First Then If te1->StartLine > First->StartLine Then Continue For
-				If Not IsSingleDeclaration(te1, ecc) Then Continue For
+				If Not IIf(bFields, IsSingleField(te1, ecc), IsSingleDeclaration(te1, ecc)) Then Continue For
 				'The shared variables of all namespaces are in one list
-				If Cast(EditControlLine Ptr, ecc->Lines.Item(te->StartLine))->InConstructionBlock <> Cast(EditControlLine Ptr, ecc->Lines.Item(te1->StartLine))->InConstructionBlock Then Continue For
+				If Not bFields Then If Cast(EditControlLine Ptr, ecc->Lines.Item(te->StartLine))->InConstructionBlock <> Cast(EditControlLine Ptr, ecc->Lines.Item(te1->StartLine))->InConstructionBlock Then Continue For
 				If IsDuplicate(te, te1, ecc, sOptions, LineConditions()) Then First = te1
 			Next
 		End If
@@ -7710,6 +7894,8 @@ Private Function AnalyzeContents(Param As Any Ptr, ByRef Rows As List) As Boolea
 	Dim As ConstructionBlock Ptr cb
 	Dim As List Contents
 	Dim As List TabWindows
+	Dim As WStringList CompleteTypes, IncompleteTypes
+	CompleteTypes.Sorted = True
 	If Project Then
 		For i As Integer = 0 To Project->Contents.Count - 1
 			If GetQuitThread(Project, tb) Then Return False
@@ -8022,7 +8208,7 @@ Private Function AnalyzeContents(Param As Any Ptr, ByRef Rows As List) As Boolea
 											
 											'Procedure
 											If (Not TwoDots) AndAlso (tIndex = -1) AndAlso (FECLine->InConstructionBlock > 0) Then
-												te = GetFromConstructionBlock(FECLine->InConstructionBlock, MatnLCaseWithoutOldSymbol, z, (OldMatnLCase = "as") AndAlso Not WithOldSymbol)
+												te = GetFromConstructionBlock(FECLine->InConstructionBlock, MatnLCaseWithoutOldSymbol, IIf(bTypeAs, ecc->Lines.Count, z), (OldMatnLCase = "as") AndAlso Not WithOldSymbol)
 												If te > 0 Then
 													tIndex = 0
 													pkeywords = @Cast(ConstructionBlock Ptr, FECLine->InConstructionBlock)->Elements
@@ -8575,7 +8761,7 @@ Private Function AnalyzeContents(Param As Any Ptr, ByRef Rows As List) As Boolea
 											sc = @Identifiers
 										Else
 											sc = @Identifiers
-											If (Not CStyle) AndAlso CBool(IsParameterOfType(*s, MatnBoshi, j, OldMatnLCase) = False) AndAlso CBool(Matn <> "_") AndAlso CBool(OldMatnLCase <> "defined") AndAlso CBool(OldMatnLCase <> "ifdef") AndAlso CBool(OldMatnLCase <> "ifndef") AndAlso CBool(r <> Asc("&")) AndAlso (Not StartsWith(Trim(LCase(*s), Any !"\t "), "#define")) AndAlso (Not StartsWith(Trim(LCase(*s), Any !"\t "), "#undef")) Then
+											If (Not CStyle) AndAlso CBool(IsParameterOfType(*s, MatnBoshi, j, OldMatnLCase) = False) AndAlso (Not IsLabelInLine(*s, MatnBoshi, j, FECLine)) AndAlso (Not IsForwardType(*s, MatnBoshi)) AndAlso CBool(Matn <> "_") AndAlso CBool(OldMatnLCase <> "defined") AndAlso CBool(OldMatnLCase <> "ifdef") AndAlso CBool(OldMatnLCase <> "ifndef") AndAlso CBool(r <> Asc("&")) AndAlso (Not StartsWith(Trim(LCase(*s), Any !"\t "), "#define")) AndAlso (Not StartsWith(Trim(LCase(*s), Any !"\t "), "#undef")) Then
 												If GetQuitThread(Project, tb) Then Return False
 												Dim As MessageRow Ptr Row = _New(MessageRow)
 												Row->Texts(0) = ML("Error: Identifier not declared") & ", " & Matn & ". " & ML("Declare it") & GetIncludeHint(MatnWithoutOldSymbol)
@@ -8588,6 +8774,26 @@ Private Function AnalyzeContents(Param As Any Ptr, ByRef Rows As List) As Boolea
 												Row->Target = Param
 												Rows.Add Row
 											End If
+										End If
+									End If
+								End If
+								If CBool(tIndex <> -1) AndAlso (Not (bKeyWord OrElse OneDot OrElse bDefine OrElse bMacro OrElse bInAsm OrElse CStyle)) AndAlso IsWordBeforeType(OldMatnLCase) AndAlso (Not (Conditions.Inactive OrElse ecc->FileNotCompiled)) AndAlso (CBool(te = 0) OrElse CBool(te->ElementType = E_TypeCopy)) AndAlso (Not CompleteTypes.Contains(MatnLCase)) Then
+									If (Not IsForwardType(*s, MatnBoshi)) AndAlso IsDefinitionNeeded(ecc, z, MatnBoshi, j, OldMatnLCase) Then
+										If IncompleteTypes.Contains(MatnLCase) OrElse IsIncompleteType(MatnLCase, Contents) Then
+											If GetQuitThread(Project, tb) Then Return False
+											If Not IncompleteTypes.Contains(MatnLCase) Then IncompleteTypes.Add MatnLCase
+											Dim As MessageRow Ptr Row = _New(MessageRow)
+											Row->Texts(0) = ML("Error") & ": " & ML("Incomplete type") & ", " & Matn
+											Row->Texts(1) = WStr(z + 1)
+											Row->Texts(2) = WStr(MatnBoshi)
+											Row->Texts(3) = ecc->FileName
+											If Project Then Row->Texts(4) = *Project->FileName
+											Row->ImageKey = "Error"
+											Row->Tag = TabWindows.Item(kk)
+											Row->Target = Param
+											Rows.Add Row
+										Else
+											CompleteTypes.Add MatnLCase
 										End If
 									End If
 								End If
@@ -8648,6 +8854,10 @@ Private Function AnalyzeContents(Param As Any Ptr, ByRef Rows As List) As Boolea
 			If GetQuitThread(Project, tb) Then Return False
 			cb = ecc->ConstructionBlocks.Item(i)
 			AddDuplicates cb->Elements, cb->Construction, ecc, sOptions, LineConditions(), Duplicates, Firsts
+			Select Case cb->ConstructionIndex
+			Case C_Type, C_Class, C_Union
+				If cb->Construction Then AddDuplicates cb->Construction->Elements, 0, ecc, sOptions, LineConditions(), Duplicates, Firsts, True
+			End Select
 		Next
 		For i As Integer = 0 To Duplicates.Count - 1
 			te = Duplicates.Item(i)
@@ -9189,6 +9399,34 @@ Private Function EndOfProcedureType(ByRef sType As WString) As Integer
 	Return IIf(p >= Len(s), 0, p)
 End Function
 
+'lab: Print x - a label with code after it in its line (iNext: the place after the colon). A call without parameters
+'(Foo: Print x) looks the same, so Goto and others must have the name. Targets: these names, they are found once
+Private Function IsLabelWithCode(ByRef sLine As WString, iNext As Integer, ByRef sName As WString, ByRef Content As EditControlContent, ByRef Targets As String) As Boolean
+	If Mid(sLine, iNext - 1, 1) <> ":" OrElse Not IsArg2(sName) Then Return False
+	If Targets = "" Then
+		Dim As String sWords(3) = {" goto ", " gosub ", " restore ", " resume "}
+		Targets = ","
+		For i As Integer = 0 To Content.Lines.Count - 1
+			Dim As EditControlLine Ptr ecl = Content.Lines.Item(i)
+			For j As Integer = 0 To ecl->Statements.Count - 1
+				Dim As WString Ptr pText = Cast(EditControlStatement Ptr, ecl->Statements.Item(j))->Text
+				If pText = 0 OrElse (InStr(*pText, "go") = 0 AndAlso InStr(*pText, "res") = 0) Then Continue For
+				Dim As String s = " " & Replace(*pText, !"\t", " ")
+				For k As Integer = 0 To UBound(sWords)
+					Dim As Integer p = InStr(s, sWords(k))
+					If p > 0 Then
+						'On x Goto a, b; the statement of If in one line can end with Else
+						Dim As String sNames = Mid(s, p + Len(sWords(k)))
+						If EndsWith(RTrim(sNames), " else") Then sNames = ..Left(RTrim(sNames), Len(RTrim(sNames)) - 5)
+						Targets &= Replace(sNames, " ", "") & ","
+					End If
+				Next
+			Next
+		Next
+	End If
+	Return InStr(Targets, "," & LCase(sName) & ",") > 0
+End Function
+
 Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As ProjectElement Ptr, ByRef Content As EditControlContent)
 	Dim As TypeElement Ptr te, te1, tbi, func
 	Dim As ConstructionBlock Ptr cb
@@ -9282,6 +9520,7 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 	Dim As EditControlStatement Ptr ECStatement, OldECStatement = 0, ecs
 	Dim As ConstructionBlock Ptr block, blockprev
 	Dim As UString Comments, b, b0, b1, b2, bTrim, bTrimLCase, b0Trim, b0TrimLCase
+	Dim As String LabelTargets
 	Dim As WStringList WithArgs, Namespaces, Includes
 	Dim As Integer WithConstructionLine = -1, OldWithConstructionLine = -1
 	Dim As WString Ptr FPath, FLine1, FLine2
@@ -10005,10 +10244,10 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 						If Pos2 > 0 AndAlso Pos5 > 0 Then
 							SplitParameters bTrim, Pos5, Mid(bTrim, Pos5 + 1, Pos2 - Pos5 - 1), sFileName, te, i, ECLine, ECLines, CurrentCondition, True, bCurrentFile, tb
 						End If
-					ElseIf EndsWith(Trim(b1), ":") AndAlso IsArg2(bTrim) AndAlso Not Content.Functions.Contains(bTrim) Then
+					ElseIf (EndsWith(Trim(b1), ":") AndAlso IsArg2(bTrim) AndAlso Not Content.Functions.Contains(bTrim)) OrElse (CBool(jj = 0) AndAlso IsLabelWithCode(b1, k, bTrim, Content, LabelTargets)) Then
 						Var te = _New(TypeElement)
 						te->Name = bTrim
-						te->DisplayName = Trim(b1)
+						te->DisplayName = bTrim & ":"
 						te->InCondition = CurrentCondition
 						te->ElementType = E_LineLabel
 						te->TypeName = ""
@@ -10107,7 +10346,7 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 								End If
 								Pos1 = InStr(*res1(n), ":")
 								If Pos1 > 0 Then
-									ct += Len(*res1(n)) - Pos1 + 1
+									ct += Len(*res1(n)) - Len(RTrim(..Left(*res1(n), Pos1 - 1)))
 									*res1(n) = Trim(..Left(*res1(n), Pos1 - 1))
 								End If
 								If StartsWith(LCase(*res1(n)), "byref") OrElse StartsWith(LCase(*res1(n)), "byval") Then
@@ -10177,8 +10416,10 @@ Sub LoadFunctionsWithContent(ByRef FileName As WString, ByRef Project As Project
 								If inFunc AndAlso CBool(func <> 0) AndAlso Not bShared Then
 									If block AndAlso block->ConstructionIndex <> C_Enum AndAlso block->ConstructionIndex <> C_Type AndAlso block->ConstructionIndex <> C_Union AndAlso block->ConstructionIndex <> C_Class Then
 										block->Elements.Add te->Name, te
+										If te->ElementType = E_TypeCopy Then block->Types.Add te->Name, te
 									Else
 										func->Elements.Add te->Name, te
+										If te->ElementType = E_TypeCopy Then func->Types.Add te->Name, te
 									End If
 								ElseIf StartsWith(bTrimLCase, "type ") Then
 									Content.Types.Add te->Name, te
@@ -11294,6 +11535,7 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 	Dim ConstructionBlocks As List
 	Dim As UString sFileName = FileName
 	Dim As UString Comments, b, b0, b1, b2, bTrim, bTrimLCase, b0Trim, b0TrimLCase
+	Dim As String LabelTargets
 	Dim As Boolean IsBas = EndsWith(LCase(sFileName), ".bas") OrElse (EndsWith(LCase(sFileName), ".frm") OrElse EndsWith(LCase(sFileName), ".rpt")), inFunc
 	Dim FileEncoding As FileEncodings, NewLineType As NewLineTypes
 	Dim As Integer WithConstructionLine = -1, OldWithConstructionLine = -1
@@ -12127,10 +12369,10 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 						If Pos2 > 0 AndAlso Pos5 > 0 Then
 							SplitParameters bTrim, Pos5, Mid(bTrim, Pos5 + 1, Pos2 - Pos5 - 1), sFileName, te, i, ECLine, ECLines, CurrentCondition, True, ptxtCode = @txtCode, tb
 						End If
-					ElseIf EndsWith(Trim(b1), ":") AndAlso IsArg2(bTrim) AndAlso (Not txtCode.Content.Functions.Contains(bTrim)) Then
+					ElseIf (EndsWith(Trim(b1), ":") AndAlso IsArg2(bTrim) AndAlso (Not txtCode.Content.Functions.Contains(bTrim))) OrElse (CBool(jj = 0) AndAlso CBool(ptxtCode = @txtCode) AndAlso IsLabelWithCode(b1, k, bTrim, txtCode.Content, LabelTargets)) Then
 						Var te = _New(TypeElement)
 						te->Name = bTrim
-						te->DisplayName = Trim(b1)
+						te->DisplayName = bTrim & ":"
 						te->InCondition = CurrentCondition
 						te->ElementType = E_LineLabel
 						te->TypeName = ""
@@ -12230,7 +12472,7 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 								End If
 								Pos1 = InStr(*res1(n), ":")
 								If Pos1 > 0 Then
-									ct += Len(*res1(n)) - Pos1 + 1
+									ct += Len(*res1(n)) - Len(RTrim(..Left(*res1(n), Pos1 - 1)))
 									*res1(n) = Trim(..Left(*res1(n), Pos1 - 1))
 								End If
 								If StartsWith(LCase(*res1(n)), "byref") OrElse StartsWith(LCase(*res1(n)), "byval") Then
@@ -12300,8 +12542,10 @@ Sub TabWindow.FormDesign(NotForms As Boolean = False)
 								If inFunc AndAlso CBool(func <> 0) AndAlso Not bShared Then
 									If block AndAlso block->ConstructionIndex <> C_Enum AndAlso block->ConstructionIndex <> C_Type AndAlso block->ConstructionIndex <> C_Union AndAlso block->ConstructionIndex <> C_Class Then
 										block->Elements.Add te->Name, te
+										If te->ElementType = E_TypeCopy Then block->Types.Add te->Name, te
 									Else
 										func->Elements.Add te->Name, te
+										If te->ElementType = E_TypeCopy Then func->Types.Add te->Name, te
 									End If
 								ElseIf StartsWith(bTrimLCase, "type ") Then
 									txtCode.Content.Types.Add te->Name, te
@@ -16072,9 +16316,41 @@ End Function
 		Return """" & WslFileName & """ --cd """ & Left(FileName, InStrRev(FileName, "\")) & "."" -e "
 	End Function
 
+	'A program for ARM or AArch64 is run with QEMU of Linux when WSL has another processor: the command before the name of the
+	'program, "" - it is not needed. InstallCommand: QEMU or the libraries of this processor are not installed
+	Function GetWslEmulator(ByRef WslFileName As WString, ByRef ExeFileName As WString, ByRef InstallCommand As UString) As UString
+		InstallCommand = ""
+		Dim As String Header = Space(4096), Processor, Triple, Loader, Package
+		Dim As Integer Fn = FreeFile_
+		If Open(ExeFileName For Binary Access Read As #Fn) <> 0 Then Return ""
+		Get #Fn, 1, Header
+		CloseFile_(Fn)
+		'e_machine
+		Select Case Header[18] + Header[19] * 256
+		Case 40: Processor = "arm": Triple = "arm-linux-gnueabihf": Loader = "ld-linux-armhf.so.3": Package = "libc6-armhf-cross"
+		Case 183: Processor = "aarch64": Triple = "aarch64-linux-gnu": Loader = "ld-linux-aarch64.so.1": Package = "libc6-arm64-cross"
+		Case Else: Return ""
+		End Select
+		Dim As String Lines = GetCommandOutput(GetWslCommand(WslFileName, ExeFileName) & "sh -c ""uname -m; command -v qemu-" & Processor & "-static || command -v qemu-" & Processor & _
+			"; ls /usr/" & Triple & "/lib/" & Loader & " /lib/" & Loader & " 2>/dev/null""")
+		If StartsWith(Lines, "aarch64") OrElse StartsWith(Lines, "arm") Then Return ""
+		Dim As Boolean bCrossLibraries = CBool(InStr(Lines, "/usr/" & Triple & "/") > 0), bLibraries = bCrossLibraries OrElse CBool(InStr(Lines, Chr(10) & "/lib/") > 0)
+		If InStr(Lines, "/qemu-" & Processor) = 0 Then
+			InstallCommand = "sudo apt install qemu-user-static " & Package
+			Return ""
+		ElseIf CBool(Not bLibraries) AndAlso CBool(InStr(Header, "/lib/ld-linux") > 0) Then
+			InstallCommand = "sudo apt install " & Package
+			Return ""
+		End If
+		Return "qemu-" & Processor & IIf(InStr(Lines, "/qemu-" & Processor & "-static") > 0, "-static", "") & IIf(bCrossLibraries, " -L /usr/" & Triple, "") & " "
+	End Function
+
 	'The libraries which Linux does not find for the program
-	Function GetWslMissingLibraries(ByRef WslFileName As WString, ByRef ExeFileName As WString) As UString
-		Dim As String Lines = GetCommandOutput(GetWslCommand(WslFileName, ExeFileName) & "ldd ""./" & GetFileName(ExeFileName) & """"), Result
+	Function GetWslMissingLibraries(ByRef WslFileName As WString, ByRef ExeFileName As WString, ByRef Emulator As WString = "") As UString
+		'ldd does not know the programs of the other processors
+		Dim As UString ListCommand = "ldd "
+		If Emulator <> "" Then ListCommand = Left(Emulator, InStr(Emulator, " ")) & "-E LD_TRACE_LOADED_OBJECTS=1" & Mid(Emulator, InStr(Emulator, " "))
+		Dim As String Lines = GetCommandOutput(GetWslCommand(WslFileName, ExeFileName) & ListCommand & """./" & GetFileName(ExeFileName) & """"), Result
 		Dim As Integer Pos1 = 1, Pos2
 		Do While Pos1 <= Len(Lines)
 			Pos2 = InStr(Pos1, Lines, Chr(10))
@@ -16364,11 +16640,14 @@ Sub RunPr(Debugger As String = "", ByRef ProjectFileName As WString, ByRef Proje
 			Dim As ULong ExitCode
 			'A program made with -target for another system: WSL runs the ones of Linux
 			Dim As String ForeignSystem = GetForeignSystem(*ExeFileName, CompileLine & " " & FirstLine)
-			Dim As UString WslFileName
+			Dim As UString WslFileName, WslEmulator, InstallCommand
 			If ForeignSystem <> "" Then
 				If ForeignSystem = "linux" Then WslFileName = GetWslFileName()
-				If WslFileName = "" Then
-					If ForeignSystem = "linux" Then
+				If WslFileName <> "" Then WslEmulator = GetWslEmulator(WslFileName, *ExeFileName, InstallCommand)
+				If WslFileName = "" OrElse InstallCommand <> "" Then
+					If InstallCommand <> "" Then
+						ShowMessages(Time & ": " & ML("The program is for another processor, Linux of WSL needs QEMU and the libraries of this processor, install them in it with the command") & ": " & InstallCommand)
+					ElseIf ForeignSystem = "linux" Then
 						ShowMessages(Time & ": " & ML("WSL is needed to run a program for Linux, install it with the command") & ": wsl --install")
 					Else
 						ShowMessages(Time & ": " & ML("The program is compiled, but Windows can not run it, copy it to its own system") & ": " & ForeignSystem & ", " & *ExeFileName)
@@ -16380,7 +16659,7 @@ Sub RunPr(Debugger As String = "", ByRef ProjectFileName As WString, ByRef Proje
 				End If
 				Dim As UString ExeName = Replace(*ExeFileName, "/", "\")
 				WLet(Workdir, Left(ExeName, InStrRev(ExeName, "\")))
-				WLet(CmdL, GetWslCommand(WslFileName, ExeName) & """./" & GetFileName(*ExeFileName) & """ " & *RunArguments)
+				WLet(CmdL, GetWslCommand(WslFileName, ExeName) & WslEmulator & """./" & GetFileName(*ExeFileName) & """ " & *RunArguments)
 				If ProjectCommandLineArguments <> "" Then WAdd(CmdL, " " & ProjectCommandLineArguments)
 			ElseIf EndsWith(*ExeFileName, ".html") Then
 				If Not StartWebPageServer(GetFolderName(*ExeFileName)) Then
@@ -16553,7 +16832,7 @@ Sub RunPr(Debugger As String = "", ByRef ProjectFileName As WString, ByRef Proje
 						ShowMessages(Time & ": " & ML("Application finished. Returned code") & ": " & Result & " - " & Err2Description(Result))
 						'127: the loader of Linux did not start the program, its message was in the closed window
 						If WslFileName <> "" AndAlso Result = 127 Then
-							Dim As UString Missing = GetWslMissingLibraries(WslFileName, *ExeFileName)
+							Dim As UString Missing = GetWslMissingLibraries(WslFileName, *ExeFileName, WslEmulator)
 							If Missing <> "" Then ShowMessages(Time & ": " & ML("Linux of WSL has no libraries of the program, install their packages in it") & ": " & Missing)
 						End If
 						CheckProfiler *Workdir, *ExeFileName

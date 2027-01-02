@@ -920,6 +920,7 @@ The picture of the Holiday Frame could not be loaded =
 The places after "." or "->" are not checked: they are members of types = 
 The procedures can not be cut out of the file = 
 The program is compiled, but Windows can not run it, copy it to its own system = 
+The program is for another processor, Linux of WSL needs QEMU and the libraries of this processor, install them in it with the command = 
 The settings were exported to = 
 The settings will be imported when the IDE is restarted. = 
 The type library could not be read or it has no types for a program = 

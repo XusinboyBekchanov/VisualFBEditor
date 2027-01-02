@@ -1796,6 +1796,7 @@ The procedures can not be cut out of the file =
 The process is not attached = 
 The program has no symbol table (compile with -g) = 
 The program is compiled, but Windows can not run it, copy it to its own system = 
+The program is for another processor, Linux of WSL needs QEMU and the libraries of this processor, install them in it with the command = 
 The program is now running. End it? = 
 the program is stopped = 
 The program is terminated, its unsaved data can be lost. = 

@@ -920,6 +920,7 @@ The picture of the Holiday Frame could not be loaded = Байрам рамкас
 The places after "." or "->" are not checked: they are members of types = "." ёки "->" дан кейинги жойлар белгиланмаган: улар турларнинг аъзолари
 The procedures can not be cut out of the file = Процедураларни файлдан кесиб олиб бўлмайди
 The program is compiled, but Windows can not run it, copy it to its own system = Дастур йиғилди, лекин Windows уни ишга тушира олмайди, уни ўз тизимига кўчиринг
+The program is for another processor, Linux of WSL needs QEMU and the libraries of this processor, install them in it with the command = Дастур бошқа процессор учун, WSL Linux’ига QEMU ва шу процессорнинг кутубхоналари керак, уларни шу буйруқ билан ўрнатинг
 The settings were exported to = Созламалар қуйидагига экспорт қилинди:
 The settings will be imported when the IDE is restarted. = Созламалар IDE қайта ишга туширилганда импорт қилинади.
 The type library could not be read or it has no types for a program = Турлар кутубхонасини ўқиб бўлмади ёки унда дастур учун турлар йўқ

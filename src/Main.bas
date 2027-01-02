@@ -2708,6 +2708,11 @@ End Function
 						InstallTargetPack TargetId & "-gcc", CompilerVersion, sFolder
 					End If
 				End If
+				#ifdef __FB_WIN32__
+					'gcc of these targets is x86_64-elf-gcc of MSYS2, for programs without a system: its code has no .note.GNU-stack, ld
+					'warns and makes the stack executable. fbc writes the section itself with gas and gas64
+					If CBool(InStr(Arguments, "-gen gcc") > 0) AndAlso (StartsWith(TargetId, "linux-x86") OrElse StartsWith(TargetId, "freebsd-x86")) Then sOptions &= " -Wa --noexecstack"
+				#endif
 				#ifndef __FB_WIN32__
 					If IncludeFolder <> "" AndAlso PackFileExists(sFolder & "/lib/" & TargetId & "/libfb.a") Then
 						If LinkPackPrefix(sFolder, IncludeFolder) Then sOptions &= " -prefix """ & sFolder & """ -buildprefix " & TargetId & "/"
@@ -8745,7 +8750,7 @@ Sub LoadFunctions(ByRef Path As WString, LoadParameter As LoadParam = FilePathAn
 							'End If
 							Pos1 = InStr(*res1(n), ":")
 							If Pos1 > 0 Then
-								ct += Len(*res1(n)) - Pos1 + 1
+								ct += Len(*res1(n)) - Len(RTrim(Left(*res1(n), Pos1 - 1)))
 								*res1(n) = Trim(Left(*res1(n), Pos1 - 1))
 							End If
 							If StartsWith(LCase(*res1(n)), "byref") OrElse StartsWith(LCase(*res1(n)), "byval") Then
@@ -11533,11 +11538,7 @@ Sub LoadSettings
 	#endif
 	LastOpenedFileType = iniSettings.ReadInteger("Options", "LastOpenedFileType", 0)
 	AutoComplete = iniSettings.ReadBool("Options", "AutoComplete", True)
-	#ifdef __USE_GTK__
-		AutoSuggestions = iniSettings.ReadBool("Options", "AutoSuggestions", False)
-	#else
-		AutoSuggestions = iniSettings.ReadBool("Options", "AutoSuggestions", True)
-	#endif
+	AutoSuggestions = iniSettings.ReadBool("Options", "AutoSuggestions", True)
 	AutoIndentation = iniSettings.ReadBool("Options", "AutoIndentation", True)
 	ShowSpaces = iniSettings.ReadBool("Options", "ShowSpaces", True)
 	ShowKeywordsToolTip = iniSettings.ReadBool("Options", "ShowKeywordsTooltip", True)

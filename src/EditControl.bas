@@ -1068,6 +1068,36 @@ Namespace My.Sys.Forms
 		Return Len(sLine) > iPosSymbol AndAlso Mid(sLine, iPosSymbol + 1, 1) = " "
 	End Function
 	
+	'The colon before the number of bits (a : 1 As ULong, As ULong a : 1, b : 2) does not separate statements: it is replaced
+	'with Chr(1). sLine: in lower case, without strings and comments
+	Private Sub HideColonsOfBitFields(ByRef sLine As WString)
+		Dim As Integer iStart = 1, iColon = InStr(sLine, ":")
+		Do While iColon > 0
+			Dim As Integer i = iColon + 1, iDigits
+			Do While Mid(sLine, i, 1) = " " OrElse Mid(sLine, i, 1) = !"\t"
+				i += 1
+			Loop
+			iDigits = i
+			Do While Mid(sLine, i, 1) >= "0" AndAlso Mid(sLine, i, 1) <= "9"
+				i += 1
+			Loop
+			Dim As Boolean bBits
+			If i > iDigits Then
+				Dim As String sBefore = Trim(Replace(Mid(sLine, iStart, iColon - iStart), !"\t", " "))
+				Dim As String sAfter = Replace(Mid(sLine, i), !"\t", " ")
+				If StartsWith(sBefore, "dim ") Then sBefore = LTrim(Mid(sBefore, 5))
+				If StartsWith(sBefore, "as ") Then
+					sAfter = Left(LTrim(sAfter), 1)
+					bBits = CBool(sAfter = "") OrElse CBool(sAfter = ",") OrElse CBool(sAfter = ":")
+				Else
+					bBits = CBool(sBefore <> "") AndAlso CBool(InStr(sBefore, " ") = 0) AndAlso StartsWith(sAfter, " ") AndAlso StartsWith(LTrim(sAfter), "as ")
+				End If
+			End If
+			If bBits Then sLine[iColon - 1] = 1 Else iStart = iColon + 1
+			iColon = InStr(iColon + 1, sLine, ":")
+		Loop
+	End Sub
+	
 	Sub EditControlContent.ChangeCollapsibility(LineIndex As Integer, ByRef LineText As WString = "", EC As Any Ptr = 0)
 		If LineIndex < 0 OrElse LineIndex >= Lines.Count Then Exit Sub
 		Dim As EditControlLine Ptr ecl = Lines.Items[LineIndex], eclOld, eclOld_
@@ -1095,12 +1125,13 @@ Namespace My.Sys.Forms
 		*LineText_ = Replace(*LineText_, " else ", " else:")
 		*LineText_ = Replace(*LineText_, ":else ", ":else:")
 		If StartsWith(*LineText_, "else ") Then WLetEx(LineText_, "else:" & Mid(*LineText_, 6))
+		If InStr(*LineText_, ":") Then HideColonsOfBitFields *LineText_
 		Split(*LineText_, ":", res())
 		Dim As Integer iPosSymbol = -1
 		Dim As EditControlStatement Ptr ecs, ecs_, ecsOld_
 		For ii As Integer = 0 To UBound(res)
 			ecs = _New(EditControlStatement)
-			WLet(ecs->Text, *res(ii))
+			If InStr(*res(ii), Chr(1)) Then WLet(ecs->Text, Replace(*res(ii), Chr(1), ":")) Else WLet(ecs->Text, *res(ii))
 			ecl->Statements.Add ecs
 			WLet(LineText_, *ecs->Text)
 			If LineText_ = 0 Then Return

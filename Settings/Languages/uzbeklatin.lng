@@ -920,6 +920,7 @@ The picture of the Holiday Frame could not be loaded = Bayram ramkasi rasmini yu
 The places after "." or "->" are not checked: they are members of types = "." yoki "->" dan keyingi joylar belgilanmagan: ular turlarning aʼzolari
 The procedures can not be cut out of the file = Protseduralarni fayldan kesib olib boʻlmaydi
 The program is compiled, but Windows can not run it, copy it to its own system = Dastur yigʻildi, lekin Windows uni ishga tushira olmaydi, uni oʻz tizimiga koʻchiring
+The program is for another processor, Linux of WSL needs QEMU and the libraries of this processor, install them in it with the command = Dastur boshqa protsessor uchun, WSL Linuxʼiga QEMU va shu protsessorning kutubxonalari kerak, ularni shu buyruq bilan oʻrnating
 The settings were exported to = Sozlamalar quyidagiga eksport qilindi:
 The settings will be imported when the IDE is restarted. = Sozlamalar IDE qayta ishga tushirilganda import qilinadi.
 The type library could not be read or it has no types for a program = Turlar kutubxonasini oʻqib boʻlmadi yoki unda dastur uchun turlar yoʻq
