@@ -4914,6 +4914,13 @@ Private Function GetProjectFile(tn As TreeNode Ptr) As UString
 	Return ProjectFile
 End Function
 
+'The project in the IDE is the one of this text of its file, a change by another application is compared with it
+Private Sub RememberProjectFile(ppe As ProjectElement Ptr)
+	ppe->DateFileTime = GetFileLastWriteTime(*ppe->FileName)
+	Dim As WString Ptr pText = LoadFromFile(*ppe->FileName)
+	If pText Then ppe->FileText = *pText: _Deallocate(pText) Else ppe->FileText = ""
+End Sub
+
 'The view of a tab (code, form) after its line File= in a session and in the file of the tabs of a project
 Private Sub PrintTabView(Fn As Integer, tb As TabWindow Ptr)
 	Dim As String ViewName = "CodeAndForm"
@@ -5011,7 +5018,7 @@ Sub RestoreProjectTabs(tn As TreeNode Ptr)
 	End If
 End Sub
 
-Function AddProject(ByRef FileName As WString = "", pFilesList As WStringList Ptr = 0, tn1 As TreeNode Ptr = 0, bNew As Boolean = False) As TreeNode Ptr
+Function AddProject(ByRef FileName As WString = "", pFilesList As WStringList Ptr = 0, tn1 As TreeNode Ptr = 0, bNew As Boolean = False, Index As Integer = -1) As TreeNode Ptr
 	Dim As ExplorerElement Ptr ee
 	Dim As TreeNode Ptr tn, tn3
 	Dim As Boolean inFolder = tn1 <> 0
@@ -5048,7 +5055,11 @@ Function AddProject(ByRef FileName As WString = "", pFilesList As WStringList Pt
 				Loop
 			End If
 			CloseFile_(Fn)
-			tn = tvExplorer.Nodes.Add(GetFileName(FileName), , FileName, "Project", "Project")
+			If Index >= 0 AndAlso Index < tvExplorer.Nodes.Count Then
+				tn = tvExplorer.Nodes.Insert(Index, GetFileName(FileName), , FileName, "Project", "Project")
+			Else
+				tn = tvExplorer.Nodes.Add(GetFileName(FileName), , FileName, "Project", "Project")
+			End If
 		Else
 			Var n = 0
 			Dim As String ProjectName = "Project"
@@ -5083,6 +5094,7 @@ Function AddProject(ByRef FileName As WString = "", pFilesList As WStringList Pt
 			WLet(ppe->TemplateFileName, FileName)
 		Else
 			WLet(ppe->FileName, FileName)
+			RememberProjectFile ppe
 		End If
 		If inFolder Then ppe->ProjectFolderType = ProjectFolderTypes.ShowAsFolder Else ppe->ProjectFolderType = IIf(ShowProjectFolders, 0, 1)
 		tn->Tag = ppe
@@ -5939,6 +5951,7 @@ Function SaveProject(ByRef tnP As TreeNode Ptr, bWithQuestion As Boolean = False
 	'	End If
 	'Next
 	CloseFile_(Fn)
+	RememberProjectFile ppe
 	'Else
 	'	MsgBox ML("Save file failure!") & Chr(13,10) & *ppe->FileName
 	'End If
@@ -6010,13 +6023,12 @@ Function SaveAllBeforeCompile() As Boolean
 				.lstFiles.SelectAll
 				Select Case .ShowModal(*pfrmMain)
 				Case ModalResults.Yes
-					For i As Integer = .lstFiles.ItemCount - 1 To 0 Step -1
-						If .lstFiles.Selected(i) Then
-							If tvExplorer.Nodes.Contains(.lstFiles.ItemData(i)) Then
-								If Not SaveProject(.lstFiles.ItemData(i)) Then Return False
-							Else
-								If Not Cast(TabWindow Ptr, .lstFiles.ItemData(i))->Save Then Return False
-							End If
+					'Not lstFiles.Selected: the closed window has no list any more, nothing was saved
+					For i As Integer = .SelectedItems.Count - 1 To 0 Step -1
+						If tvExplorer.Nodes.Contains(.SelectedItems.Item(i)) Then
+							If Not SaveProject(.SelectedItems.Item(i)) Then Return False
+						Else
+							If Not Cast(TabWindow Ptr, .SelectedItems.Item(i))->Save Then Return False
 						End If
 					Next
 				Case ModalResults.No
@@ -6646,13 +6658,12 @@ Function CloseProject(tn As TreeNode Ptr, WithoutMessage As Boolean = False) As 
 			If .lstFiles.ItemCount > 0 Then
 				Select Case .ShowModal(*pfrmMain)
 				Case ModalResults.Yes
-					For i As Integer = .lstFiles.ItemCount - 1 To 0 Step -1
-						If .lstFiles.Selected(i) Then
-							If tvExplorer.Nodes.Contains(.lstFiles.ItemData(i)) Then
-								If Not SaveProject(.lstFiles.ItemData(i)) Then Return False
-							Else
-								If Not Cast(TabWindow Ptr, .lstFiles.ItemData(i))->Save Then Return False
-							End If
+					'Not lstFiles.Selected: the closed window has no list any more, nothing was saved
+					For i As Integer = .SelectedItems.Count - 1 To 0 Step -1
+						If tvExplorer.Nodes.Contains(.SelectedItems.Item(i)) Then
+							If Not SaveProject(.SelectedItems.Item(i)) Then Return False
+						Else
+							If Not Cast(TabWindow Ptr, .SelectedItems.Item(i))->Save Then Return False
 						End If
 					Next
 				Case ModalResults.No
@@ -22566,16 +22577,20 @@ Sub frmMain_Show(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
 	
 End Sub
 
-#if defined(__USE_WASM__) OrElse defined(__USE_JNI__) OrElse defined(__USE_APPLE__)
+#if defined(__USE_WASM__) OrElse defined(__USE_JNI__) OrElse defined(__USE_APPLE__) OrElse (defined(__USE_GTK__) AndAlso Not defined(__FB_WIN32__))
 	Function FileTimeToVariantTime(ByRef FT As FILETIME) As DATE_
 		Return FT
 	End Function
 
 	Function GetFileLastWriteTime(ByRef FileName As WString) As FILETIME
 		If Not FileExists(FileName) Then Return 0
-		Return FileDateTime(FileName)
+		#ifdef __USE_GTK__
+			Return FileDateTime(ToUtf8(FileName))
+		#else
+			Return FileDateTime(FileName)
+		#endif
 	End Function
-#elseif Not defined(__USE_GTK__)
+#else
 	Function FileTimeToVariantTime(ByRef FT As FILETIME) As DATE_
 		Dim dt As DATE_, ST As SYSTEMTIME
 		FileTimeToSystemTime(@FT, @ST)
@@ -22593,30 +22608,196 @@ End Sub
 	End Function
 #endif
 
-Sub frmMain_ActivateApp(ByRef Designer As My.Sys.Object, ByRef Sender As Form)
-	#ifndef __USE_GTK__
-		Static bInActivateApp As Boolean
-		If bInActivateApp Then Exit Sub
-		bInActivateApp = True
-		Dim tb As TabWindow Ptr
-		For j As Integer = 0 To TabPanels.Count - 1
-			Var ptabCode = @Cast(TabPanel Ptr, TabPanels.Item(j))->tabCode
-			For i As Integer = 0 To ptabCode->TabCount - 1
-				tb = Cast(TabWindow Ptr, ptabCode->Tab(i))
-				If InStr(tb->FileName, "/") > 0 OrElse InStr(tb->FileName, "\") > 0 Then
-					If FileTimeToVariantTime(GetFileLastWriteTime(tb->FileName)) <> FileTimeToVariantTime(tb->DateFileTime) Then
-						If MsgBox(tb->FileName & !"\r" & ML("File was changed by another application. Reload it?"), ML("File Changed"), mtQuestion, btYesNo) = mrYes Then
-							tb->txtCode.Changing "Reload"
-							tb->txtCode.LoadFromFile(tb->FileName, tb->FileEncoding, tb->NewLineType)
-							tb->txtCode.Changed "Reload"
-						End If
-					End If
-					tb->DateFileTime = GetFileLastWriteTime(tb->FileName)
+'Reads the project from its file again. The open tabs stay as they are (text, undo, form): they only get the new nodes
+'and the new ProjectElement. The changes of the project itself that are not saved are lost, like the ones of a reloaded file
+Private Sub ReloadProject(ByVal tn As TreeNode Ptr)
+	Dim As UString ProjectFile = GetProjectFile(tn), SelectedFile, SelectedText
+	Dim As ProjectElement Ptr ppeOld = Cast(ProjectElement Ptr, tn->Tag), ppeNew
+	Dim As TreeNode Ptr SelectedNode = tvExplorer.SelectedNode, tnItem
+	Dim As Boolean bMain = CBool(tn = MainNode), bSelected, bOldLoading = SessionLoading
+	Dim As Integer Index = tvExplorer.Nodes.IndexOf(tn)
+	Dim As WStringList ExpandedNodes
+	Dim As List ProjectTabs
+	If ProjectFile = "" Then Exit Sub
+	If SelectedNode <> 0 AndAlso GetParentNode(SelectedNode) = tn Then
+		bSelected = True
+		SelectedFile = GetNodeFile(SelectedNode)
+		SelectedText = SelectedNode->Text
+	End If
+	For i As Integer = 0 To tn->Nodes.Count - 1
+		If tn->Nodes.Item(i)->IsExpanded Then ExpandedNodes.Add tn->Nodes.Item(i)->Text
+	Next
+	'The analysis uses the lists of the project and of the tabs
+	CancelSuggestions ppeOld
+	For j As Integer = 0 To TabPanels.Count - 1
+		Var ptabCodeJ = @Cast(TabPanel Ptr, TabPanels.Item(j))->tabCode
+		For i As Integer = 0 To ptabCodeJ->TabCount - 1
+			Dim As TabWindow Ptr tb = Cast(TabWindow Ptr, ptabCodeJ->Tabs[i])
+			If tb = 0 Then Continue For
+			'Also a file out of the project: it is analyzed with the main project
+			If tb->Project = ppeOld Then
+				tb->Project = 0
+				tb->txtCode.Content.Globals = 0
+				tb->txtCode.Content.ExternalIncludesLoaded = False
+				tb->IncludedNamesVersion = -1
+			End If
+			If tb->ptn = tn Then
+				tb->ptn = 0
+				tb->tn = 0
+				ProjectTabs.Add tb
+			End If
+		Next
+	Next
+	CloseProject tn, True
+	'Without RestoreProjectTabs: it would open the tabs of the last closing
+	SessionLoading = True
+	tn = AddProject(ProjectFile, , , , Index)
+	SessionLoading = bOldLoading
+	If tn <> 0 Then
+		If tn->Tag <> 0 AndAlso *Cast(ExplorerElement Ptr, tn->Tag) Is ProjectElement Then ppeNew = Cast(ProjectElement Ptr, tn->Tag)
+		For i As Integer = 0 To tn->Nodes.Count - 1
+			If ExpandedNodes.Contains(tn->Nodes.Item(i)->Text) Then tn->Nodes.Item(i)->Expand
+		Next
+	End If
+	For j As Integer = 0 To TabPanels.Count - 1
+		Var ptabCodeJ = @Cast(TabPanel Ptr, TabPanels.Item(j))->tabCode
+		For i As Integer = 0 To ptabCodeJ->TabCount - 1
+			Dim As TabWindow Ptr tb = Cast(TabWindow Ptr, ptabCodeJ->Tabs[i])
+			If tb = 0 Then Continue For
+			Dim As Boolean bProjectTab = ProjectTabs.Contains(tb)
+			tnItem = FileNameInTreeNode(tn, tb->FileName)
+			If bProjectTab Then
+				'Not in the project any more: an own node, as for a file opened without a project
+				If tnItem = 0 Then
+					Dim As String IconName = GetIconName(tb->FileName)
+					tnItem = tvExplorer.Nodes.Add(tb->Caption, , , IconName, IconName)
+					If InStr(tb->FileName, Any "\/") > 0 Then tnItem->Hint = tb->FileName
 				End If
-			Next i
-		Next j
-		bInActivateApp = False
-	#endif
+			ElseIf tnItem <> 0 AndAlso tb->tn <> 0 AndAlso tb->tn <> MainNode AndAlso tb->tn->ImageKey <> "Project" AndAlso tvExplorer.Nodes.IndexOf(tb->tn) <> -1 Then
+				'The file was open without the project and is in it now
+				Dim As TreeNode Ptr OldNode = tb->tn
+				If OldNode = SelectedNode Then bSelected = True: SelectedFile = tb->FileName
+				If OldNode->Tag <> 0 Then _Delete(Cast(ExplorerElement Ptr, OldNode->Tag)): OldNode->Tag = 0
+				tb->tn = tnItem
+				tvExplorer.Nodes.Remove tvExplorer.Nodes.IndexOf(OldNode)
+			Else
+				tnItem = 0
+			End If
+			If tnItem <> 0 Then
+				tb->tn = tnItem
+				tb->ptn = GetParentNode(tnItem)
+				tnItem->Text = tb->Caption
+				If tb->ptn = tn AndAlso ppeNew <> 0 Then
+					tb->Project = ppeNew
+					tb->txtCode.Content.Globals = @ppeNew->Globals
+					tb->txtCode.Content.ExternalIncludesLoaded = False
+					tb->IncludedNamesVersion = -1
+				End If
+			End If
+		Next
+	Next
+	If bMain Then
+		If tn <> 0 AndAlso MainNode <> tn Then SetMainNode tn
+	ElseIf tn <> 0 AndAlso MainNode = tn Then
+		SetMainNode 0
+	End If
+	'AddProject selects the project
+	If Not bSelected Then
+		If SelectedNode <> 0 Then SelectedNode->SelectItem
+	ElseIf tn <> 0 Then
+		tnItem = 0
+		If SelectedFile <> "" Then
+			For i As Integer = 0 To tvExplorer.Nodes.Count - 1
+				tnItem = FileNameInTreeNode(tvExplorer.Nodes.Item(i), SelectedFile)
+				If tnItem <> 0 Then Exit For
+			Next
+		Else
+			For i As Integer = 0 To tn->Nodes.Count - 1
+				If tn->Nodes.Item(i)->Text = SelectedText Then tnItem = tn->Nodes.Item(i): Exit For
+			Next
+		End If
+		If tnItem <> 0 Then tnItem->SelectItem
+	End If
+	If ptabCode->SelectedTab <> 0 Then Cast(TabWindow Ptr, ptabCode->SelectedTab)->UpdateMainCaption
+	ChangeMenuItemsEnabled
+End Sub
+
+'The open projects whose .vfp was changed by another application, like the files of the tabs
+Private Sub CheckChangedProjects()
+	'The debugger and the compilation use the project: it is asked at the next activation
+	If InDebug OrElse Restarting OrElse CompileRunning Then Exit Sub
+	Dim As WStringList ProjectFiles
+	For i As Integer = 0 To tvExplorer.Nodes.Count - 1
+		Dim As UString ProjectFile = GetProjectFile(tvExplorer.Nodes.Item(i))
+		If ProjectFile <> "" Then ProjectFiles.Add ProjectFile
+	Next
+	For j As Integer = 0 To ProjectFiles.Count - 1
+		Dim As TreeNode Ptr tn
+		For i As Integer = 0 To tvExplorer.Nodes.Count - 1
+			If GetProjectFile(tvExplorer.Nodes.Item(i)) = ProjectFiles.Item(j) Then tn = tvExplorer.Nodes.Item(i): Exit For
+		Next
+		If tn = 0 Then Continue For
+		Dim As ProjectElement Ptr ppe = Cast(ProjectElement Ptr, tn->Tag)
+		Dim As FILETIME FileTime = GetFileLastWriteTime(ProjectFiles.Item(j))
+		If FileTimeToVariantTime(FileTime) = FileTimeToVariantTime(ppe->DateFileTime) Then Continue For
+		Select Case AskExternalChange(ProjectFiles.Item(j), 0, ppe->FileText)
+		Case ecNotRead
+		Case ecReload: ReloadProject tn
+		Case Else: ppe->DateFileTime = FileTime
+		End Select
+	Next
+End Sub
+
+'The files of the tabs and the projects that were changed by another application while the IDE was not active
+Private Sub CheckExternalChanges()
+	Static bInCheck As Boolean
+	If bInCheck OrElse FormClosing Then Exit Sub
+	bInCheck = True
+	'A list: a tab can be closed while the window is open
+	Dim As List Tabs
+	For j As Integer = 0 To TabPanels.Count - 1
+		Var ptabCode = @Cast(TabPanel Ptr, TabPanels.Item(j))->tabCode
+		For i As Integer = 0 To ptabCode->TabCount - 1
+			Tabs.Add ptabCode->Tab(i)
+		Next
+	Next
+	For i As Integer = 0 To Tabs.Count - 1
+		Dim As TabWindow Ptr tb = Cast(TabWindow Ptr, Tabs.Item(i))
+		If InStr(tb->FileName, Any "\/") = 0 Then Continue For
+		Dim As FILETIME FileTime = GetFileLastWriteTime(tb->FileName)
+		If FileTimeToVariantTime(FileTime) = FileTimeToVariantTime(tb->DateFileTime) Then Continue For
+		Select Case AskExternalChange(tb->FileName, tb)
+		Case ecNotRead: Continue For
+		Case ecReload
+			tb->txtCode.Changing "Reload"
+			tb->txtCode.LoadFromFile(tb->FileName, tb->FileEncoding, tb->NewLineType)
+			tb->txtCode.Changed "Reload"
+			tb->Modified = False
+		End Select
+		tb->DateFileTime = FileTime
+	Next
+	CheckChangedProjects
+	bInCheck = False
+End Sub
+
+'Not in the event of the activation: the window with the changes is opened after it
+Dim Shared As TimerComponent tmrExternalChanges
+
+Private Sub tmrExternalChanges_Timer(ByRef Designer As My.Sys.Object, ByRef Sender As TimerComponent)
+	'Another modal window (History of Changes, Project Properties) is open
+	If HistoryIsOpen() OrElse Not frmMain.Enabled Then Exit Sub
+	tmrExternalChanges.Enabled = False
+	'GTK3: a timer does not hold the lock of GDK, gtk_main of the modal window releases it and takes it at its end
+	Dim As Boolean bHeld = ThreadsHeld()
+	If Not bHeld Then ThreadsEnter
+	CheckExternalChanges
+	If Not bHeld Then ThreadsLeave
+End Sub
+
+Sub frmMain_ActivateApp(ByRef Designer As My.Sys.Object, ByRef Sender As Form)
+	tmrExternalChanges.OnTimer = @tmrExternalChanges_Timer
+	tmrExternalChanges.Interval = 100
+	tmrExternalChanges.Enabled = True
 End Sub
 
 Sub SaveMRU

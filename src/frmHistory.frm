@@ -136,6 +136,12 @@ Const HistoryScrollSize = 17, HistoryListWidth = 210
 			.Text = ""
 			.Parent = @This
 		End With
+		' lblQuestion
+		With lblQuestion
+			.Name = "lblQuestion"
+			.Text = ""
+			.Parent = @This
+		End With
 		' cmdRestore
 		With cmdRestore
 			.Name = "cmdRestore"
@@ -159,6 +165,11 @@ Const HistoryScrollSize = 17, HistoryListWidth = 210
 
 	Private Sub frmHistory._Form_Show(ByRef Designer As My.Sys.Object, ByRef Sender As Form)
 		With fHistory
+			.lvVersions.Visible = Not .bExternal
+			.cboCompare.Visible = Not .bExternal
+			.lblQuestion.Visible = .bExternal
+			.cmdRestore.Text = IIf(.bExternal, ML("Yes"), ML("Restore this Version"))
+			.cmdClose.Text = IIf(.bExternal, ML("No"), ML("Close"))
 			.PlaceControls
 			.bLoading = True
 			.cboCompare.Clear
@@ -318,7 +329,12 @@ Const HistoryScrollSize = 17, HistoryListWidth = 210
 	End Sub
 
 	Private Sub frmHistory._cmdRestore_Click(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
-		fHistory.Restore
+		If fHistory.bExternal Then
+			fHistory.bReload = True
+			fHistory.CloseForm
+		Else
+			fHistory.Restore
+		End If
 	End Sub
 
 	Private Sub frmHistory._cmdClose_Click(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
@@ -327,15 +343,21 @@ Const HistoryScrollSize = 17, HistoryListWidth = 210
 '#End Region
 
 Sub frmHistory.PlaceControls
-	Dim As Integer w = ClientWidth, h = ClientHeight, iLeft = HistoryListWidth + 20, iTop = HistoryComboHeight + 20, iBottom
+	Dim As Integer w = ClientWidth, h = ClientHeight, iLeft = HistoryListWidth + 20, iTop = HistoryComboHeight + 20, iBottom, iComboTop = 10
 	If w < 450 OrElse h < 200 Then Exit Sub
 	iBottom = h - HistoryButtonHeight - 20
-	lvVersions.SetBounds 10, 10, HistoryListWidth, iBottom - 10
-	Dim As Integer nAll = w - iLeft - 40, nCompare = Min(280, nAll * 29 \ 100), nView = Min(170, nAll * 19 \ 100), nLines = (nAll - nCompare - nView) * 45 \ 100
-	cboCompare.SetBounds iLeft, 10, nCompare, HistoryComboHeight
-	cboView.SetBounds iLeft + nCompare + 10, 10, nView, HistoryComboHeight
-	chkAllLines.SetBounds iLeft + nCompare + nView + 20, 10, nLines, HistoryComboHeight
-	chkHideSpaces.SetBounds iLeft + nCompare + nView + nLines + 30, 10, nAll - nCompare - nView - nLines, HistoryComboHeight
+	If bExternal Then
+		'The question is over the combo box, the changes take the place of the list
+		iLeft = 10: iComboTop = 52: iTop += 42
+		lblQuestion.SetBounds 10, 8, w - 20, 40
+	Else
+		lvVersions.SetBounds 10, 10, HistoryListWidth, iBottom - 10
+	End If
+	Dim As Integer nAll = w - iLeft - IIf(bExternal, 30, 40), nCompare = IIf(bExternal, 0, Min(280, nAll * 29 \ 100)), nView = Min(170, nAll * 19 \ 100), nLines = (nAll - nCompare - nView) * 45 \ 100
+	If bExternal Then nCompare = -10 Else cboCompare.SetBounds iLeft, 10, nCompare, HistoryComboHeight
+	cboView.SetBounds iLeft + nCompare + 10, iComboTop, nView, HistoryComboHeight
+	chkAllLines.SetBounds iLeft + nCompare + nView + 20, iComboTop, nLines, HistoryComboHeight
+	chkHideSpaces.SetBounds iLeft + nCompare + nView + nLines + 30, iComboTop, nAll - nCompare - nView - nLines, HistoryComboHeight
 	pnlDiff.SetBounds iLeft, iTop, w - 10 - HistoryScrollSize - iLeft, iBottom - HistoryScrollSize - iTop
 	scrVert.SetBounds w - 10 - HistoryScrollSize, iTop, HistoryScrollSize, iBottom - HistoryScrollSize - iTop
 	scrHorz.SetBounds iLeft, iBottom - HistoryScrollSize, w - 10 - HistoryScrollSize - iLeft, HistoryScrollSize
@@ -414,7 +436,7 @@ Function frmHistory.EditorText As WString Ptr
 	For i As Integer = 0 To tb->txtCode.LinesCount - 1
 		Dim As WString Ptr pLine = @(tb->txtCode.Lines(i))
 		nLen = tb->txtCode.LineLength(i)
-		If iPos > 0 Then (*p)[iPos] = 10: iPos += 1
+		If i > 0 Then (*p)[iPos] = 10: iPos += 1
 		For j As Integer = 0 To nLen - 1
 			(*p)[iPos + j] = (*pLine)[j]
 		Next
@@ -422,6 +444,28 @@ Function frmHistory.EditorText As WString Ptr
 	Next
 	Return p
 End Function
+
+'The end of the last line: the editor of GTK does not keep the empty line after it
+Private Sub HistoryCutLastEnd(p As WString Ptr)
+	If p = 0 Then Exit Sub
+	Dim As Integer n = Len(*p)
+	If n > 0 AndAlso (*p)[n - 1] = 10 Then n -= 1: (*p)[n] = 0
+	If n > 0 AndAlso (*p)[n - 1] = 13 Then (*p)[n - 1] = 0
+End Sub
+
+'pNew = 0: the file can not be read now, or it is empty
+Sub frmHistory.LoadExternalTexts(ByRef pOld As WString Ptr, ByRef pNew As WString Ptr)
+	If tb <> 0 Then
+		'With the changes that are not saved: they are lost when the file is read again
+		pOld = EditorText
+	Else
+		pOld = _CAllocate((Len(ExternalOldText) + 1) * SizeOf(WString))
+		If pOld Then *pOld = ExternalOldText
+	End If
+	pNew = LoadFromFile(Versions(0).NewFile)
+	HistoryCutLastEnd pOld
+	HistoryCutLastEnd pNew
+End Sub
 
 'With the tabs like in the editor
 Private Function HistoryExpandTabs(p As WString Ptr, nLen As Integer) As UString
@@ -448,7 +492,9 @@ Sub frmHistory.ShowVersion(Index As Integer)
 	Dim As Boolean bWithCurrent = cboCompare.ItemIndex = 1
 	Current = Index
 	With Versions(Index)
-		If bWithCurrent Then
+		If bExternal Then
+			LoadExternalTexts pOld, pNew
+		ElseIf bWithCurrent Then
 			If .NewFile = "" Then pOld = EditorText Else pOld = LoadFromFile(.NewFile)
 			pNew = EditorText
 		Else
@@ -478,7 +524,11 @@ Sub frmHistory.ShowVersion(Index As Integer)
 	Else
 		lblInfo.Text = ML("Added lines") & ": " & Diff.Added & ",   " & ML("Deleted lines") & ": " & Diff.Deleted & ",   " & ML("Changed lines") & ": " & Diff.Changed
 	End If
-	cmdRestore.Enabled = Versions(Index).NewFile <> "" AndAlso (tb->txtCode.Modified OrElse Versions(Index).NewFile <> tb->FileName)
+	If bExternal Then
+		cmdRestore.Enabled = True
+	Else
+		cmdRestore.Enabled = Versions(Index).NewFile <> "" AndAlso (tb->txtCode.Modified OrElse Versions(Index).NewFile <> tb->FileName)
+	End If
 	ScrollTo 0, 0
 End Sub
 
@@ -700,6 +750,47 @@ Sub frmHistory.Restore
 	CloseForm
 End Sub
 
+Function HistoryIsOpen() As Boolean
+	Return fHistory.bOpen
+End Function
+
+'The file was changed by another application: shows what is changed and asks. tb = 0: the file has no tab (a project), it is
+'compared with OldText
+Function AskExternalChange(ByRef FileName As WString, tb As TabWindow Ptr, ByRef OldText As WString = "") As ExternalChanges
+	If Not FileExists(FileName) Then Return ecNotRead
+	Dim As WString Ptr pOld, pNew
+	With fHistory
+		.tb = tb
+		.ExternalOldText = OldText
+		.Current = -1
+		.VersionCount = 0
+		.AddVersion "", "", FileName
+		.LoadExternalTexts pOld, pNew
+		If pNew = 0 AndAlso Len(HistoryFileBytes(FileName)) > 3 Then
+			If pOld Then _Deallocate(pOld)
+			Return ecNotRead
+		End If
+		.Diff.HideSpaces = False
+		.Diff.Run pOld, pNew, -1
+		If .Diff.Added + .Diff.Deleted + .Diff.Changed = 0 Then
+			.Diff.Run 0, 0, -1
+			Return ecEqual
+		End If
+		.bExternal = True
+		.bReload = False
+		.Text = ML("File Changed") & " - " & GetFileName(FileName)
+		.lblQuestion.Text = FileName & !"\n" & ML("File was changed by another application. Reload it?")
+		.bOpen = True
+		.ShowModal *pfrmMain
+		.bOpen = False
+		.bExternal = False
+		.ExternalOldText = ""
+		'The memory of the texts
+		.Diff.Run 0, 0, -1
+		Return IIf(.bReload, ecReload, ecKeep)
+	End With
+End Function
+
 Sub ReloadHistoryCode
 	Dim As TabWindow Ptr tb = Cast(TabWindow Ptr, ptabCode->SelectedTab)
 	If tb = 0 Then Exit Sub
@@ -716,7 +807,9 @@ Sub ReloadHistoryCode
 			MsgBox ML("There are no saved versions of the file. They are made when this option is on") & ": " & ML("Auto create bak files before saving"), ML("History of Changes"), mtInfo
 			Exit Sub
 		End If
+		.bOpen = True
 		.ShowModal *pfrmMain
+		.bOpen = False
 		tb->txtCode.SetFocus
 		'The memory of the texts
 		.Diff.Run 0, 0, -1

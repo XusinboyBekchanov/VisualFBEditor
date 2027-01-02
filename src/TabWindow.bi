@@ -97,6 +97,9 @@ Type ProjectElement Extends ExplorerElement
 	IncludePaths As WStringList
 	LibraryPaths As WStringList
 	Globals As GlobalTypeElements
+	'The time and the text of the project file when it was read or saved (CheckChangedProjects)
+	DateFileTime As FILETIME
+	FileText As UString
 	Declare Constructor
 	Declare Destructor
 End Type
@@ -242,10 +245,8 @@ Public:
 	#ifdef __USE_GTK__
 		overlay As GtkWidget Ptr
 		layout As GtkWidget Ptr
-	#else
-		'ToolTipHandle As HWND
-		DateFileTime As FILETIME
 	#endif
+	DateFileTime As FILETIME
 	NewLineType As NewLineTypes
 	FileEncoding As FileEncodings
 	FormNeedDesign As Boolean
@@ -305,6 +306,15 @@ Dim Shared As TabWindow Ptr SuggestionsTab
 
 Declare Sub LoadContent(ByRef Content As EditControlContent, Project As ProjectElement Ptr)
 Declare Sub RemoveSuggestionRows(Target As Any Ptr, bClosed As Boolean = False)
+Enum ExternalChanges
+	ecNotRead 'the file is not there or is being written now
+	ecEqual 'the text is not changed
+	ecKeep
+	ecReload
+End Enum
+
+Declare Function HistoryIsOpen() As Boolean
+Declare Function AskExternalChange(ByRef FileName As WString, tb As TabWindow Ptr, ByRef OldText As WString = "") As ExternalChanges
 Declare Sub CancelSuggestions(Project As ProjectElement Ptr = 0)
 Declare Sub EndSuggestions
 Declare Sub QuitThread(Project As ProjectElement Ptr, tb As TabWindow Ptr)

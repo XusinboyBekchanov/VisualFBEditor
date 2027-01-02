@@ -50,6 +50,7 @@ End Type
 		Declare Sub AddVersion(ByRef Caption As WString, ByRef OldFile As WString, ByRef NewFile As WString)
 		Declare Sub CollectVersions
 		Declare Function EditorText As WString Ptr
+		Declare Sub LoadExternalTexts(ByRef pOld As WString Ptr, ByRef pNew As WString Ptr)
 		Declare Sub ShowVersion(Index As Integer)
 		Declare Sub ScrollTo(NewTop As Integer, NewLeft As Integer)
 		Declare Function ViewCount As Integer
@@ -68,7 +69,7 @@ End Type
 		Dim As ListView lvVersions
 		Dim As ComboBoxEdit cboCompare, cboView
 		Dim As CheckBox chkAllLines, chkHideSpaces
-		Dim As Label lblInfo
+		Dim As Label lblInfo, lblQuestion
 		Dim As Panel pnlDiff
 		Dim As ScrollBarControl scrVert, scrHorz
 		Dim As CommandButton cmdRestore, cmdClose
@@ -79,6 +80,11 @@ End Type
 		VersionCount As Integer
 		Current As Integer = -1
 		bLoading As Boolean
+		'The file was changed by another application (AskExternalChange): only its changes and a question are shown
+		bExternal As Boolean
+		bOpen As Boolean
+		bReload As Boolean
+		ExternalOldText As UString
 		Diff As LineDiff
 		bSplit As Boolean 'the old code is on the left side (0), the new one on the right side (1)
 		TopRow As Integer

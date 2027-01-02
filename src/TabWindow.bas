@@ -501,9 +501,7 @@ Function AddTab(ByRef FileName As WString = "", bNew As Boolean = False, TreeN A
 			tb->txtCode.Visible = False
 			frmMain.Cursor = crWait
 			If FileName <> "" Then
-				#ifndef __USE_GTK__
-					.DateFileTime = GetFileLastWriteTime(FileNameNew)
-				#endif
+				.DateFileTime = GetFileLastWriteTime(FileNameNew)
 			End If
 			tb->UseVisualStyleBackColor = True
 			tb->CheckExtension FileName
@@ -1146,9 +1144,7 @@ Function TabWindow.SaveTab As Boolean
 	txtCode.SaveToFile(*FFileName, FileEncoding, NewLineType) ', False
 	IsNew = False
 	Modified = False
-	#ifndef __USE_GTK__
-		DateFileTime = GetFileLastWriteTime(*FFileName)
-	#endif
+	DateFileTime = GetFileLastWriteTime(*FFileName)
 	If IncludeFilesContains(FileName) Then
 		RemoveGlobalTypeElements FileName
 		ThreadCounter(LoadThreadCreate(@LoadOnlyFilePathOverwrite, AddLoadPath(FileName), LoadThreadStack))

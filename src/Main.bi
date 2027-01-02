@@ -396,7 +396,7 @@ Declare Sub RestoreStatusText
 	Declare Sub OpenUrl(ByVal url As String)
 	Declare Function StartWebIDEServer(OpenBrowser As Boolean) As Boolean
 #endif
-Declare Function AddProject(ByRef FileName As WString = "", pFilesList As WStringList Ptr = 0, tn As TreeNode Ptr = 0, bNew As Boolean = False) As TreeNode Ptr
+Declare Function AddProject(ByRef FileName As WString = "", pFilesList As WStringList Ptr = 0, tn As TreeNode Ptr = 0, bNew As Boolean = False, Index As Integer = -1) As TreeNode Ptr
 Declare Function SaveProject(ByRef tn As TreeNode Ptr, bWithQuestion As Boolean = False) As Boolean
 Declare Function CloseProject(tn As TreeNode Ptr, WithoutMessage As Boolean = False) As Boolean
 Declare Sub SetMainNode(tn As TreeNode Ptr)
@@ -521,13 +521,13 @@ Declare Function GetAIChatDirectory() As UString
 Declare Function GetUserChangeLogPath(ByRef FileName As WString) As UString
 Declare Function GetUserThemePath(ByRef ThemeName As WString, IsInterfaceTheme As Boolean = False) As UString
 Declare Function GetXY(XorY As Integer) As Integer
-#if defined(__USE_WASM__) OrElse defined(__USE_JNI__) OrElse defined(__USE_APPLE__)
-	'Web and Android: the time of a file is the one of FileDateTime
+#if defined(__USE_WASM__) OrElse defined(__USE_JNI__) OrElse defined(__USE_APPLE__) OrElse (defined(__USE_GTK__) AndAlso Not defined(__FB_WIN32__))
+	'Not Windows: the time of a file is the one of FileDateTime
 	Type FILETIME As Double
 	Type DATE_ As Double
 	Declare Function FileTimeToVariantTime(ByRef FT As FILETIME) As DATE_
 	Declare Function GetFileLastWriteTime(ByRef FileName As WString) As FILETIME
-#elseif Not defined(__USE_GTK__)
+#else
 	Declare Function FileTimeToVariantTime(ByRef FT As FILETIME) As DATE_
 	Declare Function GetFileLastWriteTime(ByRef FileName As WString) As FILETIME
 #endif
