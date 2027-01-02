@@ -3240,6 +3240,7 @@ or decimal = أو عشري
 org.gradle.java.home not specified in file gradle.properties! = لم يُحدَّد org.gradle.java.home في الملف gradle.properties!
 Original Case = الحالة الاصليه
 Original Filename = اسم الملف الأصلي
+Other Designers = مصممات أخرى
 Other Editors = محررات أخرى
 Other file types = أنواع ملفات أخرى
 Other Include File = ملف تضمين آخر

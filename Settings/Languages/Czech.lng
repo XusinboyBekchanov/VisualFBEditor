@@ -3240,6 +3240,7 @@ or decimal = nebo desítkově
 org.gradle.java.home not specified in file gradle.properties! = V souboru gradle.properties není zadáno org.gradle.java.home!
 Original Case = Původní velikost písmen
 Original Filename = Původní název souboru
+Other Designers = Jiné návrháře
 Other Editors = Jiné editory
 Other file types = Jiné typy souborů
 Other Include File = Jiný vkládaný soubor

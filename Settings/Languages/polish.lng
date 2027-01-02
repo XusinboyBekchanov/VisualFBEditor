@@ -3256,6 +3256,7 @@ or decimal = lub dziesiętnie
 org.gradle.java.home not specified in file gradle.properties! = W pliku gradle.properties nie podano org.gradle.java.home!
 original case = Oryginalna pisownia (małe i duże litery)
 original filename = Oryginalna nazwa pliku
+Other Designers = Inne projektanty
 Other Editors = Inne edytory
 Other file types = Inne typy plików
 Other Include File = Inny plik dołączany

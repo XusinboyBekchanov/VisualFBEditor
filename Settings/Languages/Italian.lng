@@ -1413,6 +1413,7 @@ Order = Ordine
 org.gradle.java.home not specified in file gradle.properties! = org.gradle.java.home non specificato nel file gradle.properties!
 Original Case = Caso originale
 Original Filename = Nome del file originale
+Other Designers = Altri disegnatori
 Other Editors = Altri Editor
 Other file types = Altri tipi di file
 Other Include File = Altro file di inclusione

@@ -1396,6 +1396,7 @@ or decimal = ou decimal
 org.gradle.java.home not specified in file gradle.properties!  = org.gradle.java.home não especificado no arquivo gradle.properties!
 Original Case  = Maiúsculas/minúsculas originais
 Original Filename  = Nome do arquivo original
+Other Designers = Outros designers
 Other Editors  = Outros Editores
 Other file types  = Outros tipos de arquivos
 Other Include File  = Outro arquivo de inclusão

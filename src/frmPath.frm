@@ -45,6 +45,7 @@
 			.Text = ML("Version") & ":"
 			.TabIndex = 3
 			.Align = DockStyle.alLeft
+			.CenterImage = True
 			.SetBounds 0, 0, 84, 20
 			.Parent = @hbxVersion
 		End With
@@ -63,6 +64,7 @@
 			.Text = ML("Path") & ":"
 			.TabIndex = 0
 			.Align = DockStyle.alLeft
+			.CenterImage = True
 			.SetBounds 0, 0, 84, 20
 			.Parent = @hbxPath
 		End With
@@ -104,13 +106,14 @@
 			.Text = ML("Command line") & ":"
 			.TabIndex = 5
 			.Align = DockStyle.alLeft
+			.CenterImage = True
 			.SetBounds 0, 0, 84, 20
 			.Parent = @hbxCommandLine
 		End With
 		' txtCommandLine
 		With txtCommandLine
 			.Name = "txtCommandLine"
-			.TabIndex = 11
+			.TabIndex = 6
 			.Align = DockStyle.alClient
 			.SetBounds 84, 0, 156, 20
 			.Text = ""
@@ -131,7 +134,9 @@
 			.Text = ML("Extensions") & ":"
 			.TabIndex = 7
 			.Align = DockStyle.alRight
-			.SetBounds 344, 0, 88, 20
+			.ExtraMargins.Left = 10
+			.CenterImage = True
+			.SetBounds 226, 0, 78, 20
 			.Caption = ML("Extensions") & ":"
 			.Parent = @hbxCommandLine
 		End With
@@ -140,9 +145,10 @@
 			.Name = "cboType"
 			.Text = ""
 			.TabIndex = 6
-			.SetBounds 100, 80, 130, 21
+			.Align = DockStyle.alClient
+			.SetBounds 84, 0, 130, 21
 			.Visible = False
-			.Parent = @This
+			.Parent = @hbxCommandLine
 		End With
 		' BrowseD
 		With BrowseD
@@ -368,6 +374,23 @@ Private Sub frmPath.Form_Create(ByRef Sender As Control)
 	lblPath.Text = IIf(ForConfiguration, ML("Switches") & ":", IIf(WithKey, ML("Resource Name / Path") & ":", ML("Path") & ":"))
 	lblVersion.Text = IIf(ForConfiguration, ML("Name") & ":", IIf(WithType, IIf(WithKey, ML("Key") & ":", ML("Resource Name") & ":"), ML("Version") & ":"))
 	lblCommandLine.Text = IIf(WithType, ML("Type") & ":", ML("Command line") & ":")
+	#ifndef __USE_GTK__
+		' With AutoSize the panel got narrower too when some of its controls were hidden
+		hbxCommandLine.AutoSize = False
+		hbxCommandLine.Height = IIf(WithType, 24, 20)
+	#endif
+	' The labels are as wide as their texts in the chosen language (this form has no window yet: measured in the main form)
+	With pfrmMain->Canvas
+		Dim As Integer iWidth = Max(.TextWidth(lblPath.Text), Max(.TextWidth(lblVersion.Text), .TextWidth(lblCommandLine.Text)))
+		iWidth = Max(84, iWidth + 8)
+		lblPath.Width = iWidth
+		lblVersion.Width = iWidth
+		lblCommandLine.Width = iWidth
+		lblExtensions.Width = .TextWidth(lblExtensions.Text) + 8
+	End With
+	hbxPath.RequestAlign
+	hbxVersion.RequestAlign
+	hbxCommandLine.RequestAlign
 	txtCommandLineText = ""
 	txtExtensionsText = ""
 	cboTypeText = ""

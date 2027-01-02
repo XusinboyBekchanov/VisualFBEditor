@@ -2747,6 +2747,7 @@ or decimal = 或十進制
 org.gradle.java.home not specified in file gradle.properties! = 未在文件 gradle.properties 中指定org.gradle.java.home ！
 Original Case = 原始
 Original Filename = 原始檔案名
+Other Designers = 其他設計器
 Other Editors = 其他編輯器
 Other file types = 其他檔案類型
 Other Include File = 其它格式引用文件

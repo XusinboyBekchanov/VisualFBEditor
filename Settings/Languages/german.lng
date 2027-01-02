@@ -1395,6 +1395,7 @@ or decimal = oder dezimal
 org.gradle.java.home not specified in file gradle.properties!  = Der Pfad zu Java (org.gradle.java.home) ist nicht in der Datei gradle.properties spezifiziert.
 Original Case  = Ursprüngliche Schreibweise
 Original Filename  = Ursprünglicher Dateiname
+Other Designers = Andere Designer
 Other Editors  = Andere Editoren
 Other file types  = Andere Dateitypen
 Other Include File  = Andere Einbettungsdatei

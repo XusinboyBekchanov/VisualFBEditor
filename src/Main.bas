@@ -241,7 +241,7 @@ Dim Shared As WStringOrStringList Comps, GlobalAsmFunctionsHelp, GlobalFunctions
 'Dim Shared As WStringOrStringList GlobalNamespaces, GlobalTypes, GlobalEnums, GlobalDefines, GlobalFunctions, GlobalTypeProcedures, GlobalArgs
 Dim Shared As WStringList AddIns, IncludeFiles, LoadPaths, IncludePaths, LibraryPaths, MRUAIChat, MRUFiles, MRUFolders, MRUProjects, MRUSessions, ProfilingFunctions ' add Sessions
 Dim Shared As WString Ptr RecentFiles, RecentFile, RecentProject, RecentFolder, RecentSession, RecentAIChat
-Dim Shared As Dictionary Helps, HotKeys, Compilers, MakeTools, Debuggers, Terminals, OtherEditors, BuildConfigurations, mlCompiler, mlTemplates, AIAgents, mpKeys, mcKeys
+Dim Shared As Dictionary Helps, HotKeys, Compilers, MakeTools, Debuggers, Terminals, OtherEditors, OtherDesigners, BuildConfigurations, mlCompiler, mlTemplates, AIAgents, mpKeys, mcKeys
 Dim Shared As ListView lvProblems, lvSuggestions, lvSearch, lvToDo, lvMemory
 Dim Shared As ProgressBar prProgress
 Dim Shared As CommandButton btnPropertyValue
@@ -385,6 +385,7 @@ pMakeTools = @MakeTools
 pDebuggers = @Debuggers
 pTerminals = @Terminals
 pOtherEditors = @OtherEditors
+pOtherDesigners = @OtherDesigners
 pHelps = @Helps
 pAIAgents = @AIAgents
 pHTTPAIAgent = @HTTPAIAgent
@@ -11633,8 +11634,8 @@ Sub LoadSettings
 	cboBuildConfiguration.AddItem ML("No options")
 	Do Until iniSettings.KeyExists("AIAgents", "Version_" & WStr(i)) + iniSettings.KeyExists("Compilers", "Version_" & WStr(i)) + iniSettings.KeyExists("MakeTools", "Version_" & WStr(i)) + _
 		iniSettings.KeyExists("Debuggers", "Version_" & WStr(i)) + iniSettings.KeyExists("Terminals", "Version_" & WStr(i)) + iniSettings.KeyExists("BuildConfigurations", "Name_" & WStr(i)) + _
-		iniSettings.KeyExists("Helps", "Version_" & WStr(i)) + iniSettings.KeyExists("OtherEditors", "Version_" & WStr(i)) + _
-		iniSettings.KeyExists("IncludePaths", "Path_" & WStr(i)) + iniSettings.KeyExists("LibraryPaths", "Path_" & WStr(i)) = -10
+		iniSettings.KeyExists("Helps", "Version_" & WStr(i)) + iniSettings.KeyExists("OtherEditors", "Version_" & WStr(i)) + iniSettings.KeyExists("OtherDesigners", "Version_" & WStr(i)) + _
+		iniSettings.KeyExists("IncludePaths", "Path_" & WStr(i)) + iniSettings.KeyExists("LibraryPaths", "Path_" & WStr(i)) = -11
 		Temp = iniSettings.ReadString("Compilers", "Version_" & WStr(i), "")
 		If Temp <> "" Then
 			Tool = _New(ToolType)
@@ -11709,6 +11710,15 @@ Sub LoadSettings
 			Tool->Parameters = iniSettings.ReadString("OtherEditors", "Command_" & WStr(i), "")
 			Tool->Extensions = iniSettings.ReadString("OtherEditors", "Extensions_" & WStr(i), "")
 			OtherEditors.Add Temp, Tool->Path, Tool
+		End If
+		Temp = iniSettings.ReadString("OtherDesigners", "Version_" & WStr(i), "")
+		If Temp <> "" Then
+			Tool = _New(ToolType)
+			Tool->Name = Temp
+			Tool->Path = iniSettings.ReadString("OtherDesigners", "Path_" & WStr(i), "")
+			Tool->Parameters = iniSettings.ReadString("OtherDesigners", "Command_" & WStr(i), "")
+			Tool->Extensions = iniSettings.ReadString("OtherDesigners", "Extensions_" & WStr(i), "")
+			OtherDesigners.Add Temp, Tool->Path, Tool
 		End If
 		
 		Temp = iniSettings.ReadString("Helps", "Version_" & WStr(i), "")
@@ -13505,6 +13515,39 @@ Function ToolType.GetCommand(ByRef FileName As WString = "", WithoutProgram As B
 	Return Params
 End Function
 
+'Opens the file in the designer that is set for its extension in Options, Designer, Other Designers. The IDE does not
+'wait until the designer is closed: the file is loaded again when the designer changes it
+Function OpenInOtherDesigner(ByRef FileName As WString) As Boolean
+	Dim As Integer Pos1 = InStrRev(FileName, ".")
+	If Pos1 = 0 Then Return False
+	Dim As UString Extension = Mid(FileName, Pos1)
+	For i As Integer = 0 To pOtherDesigners->Count - 1
+		Dim As ToolType Ptr Tool = pOtherDesigners->Item(i)->Object
+		If InStr(" " & LCase(Tool->Extensions) & ",", " " & LCase(Extension) & ",") = 0 Then Continue For
+		Dim As UString DesignerPath = GetFullPath(Tool->Path)
+		If Not FileExists(DesignerPath) Then Continue For
+		Dim As UString FullName = GetFullPath(FileName)
+		'The designer reads the file from the disk: the changes in the open tab are saved first
+		Dim As TabWindow Ptr tb = GetTab(FullName)
+		If tb <> 0 Then
+			If tb->Modified Then
+				If Not tb->Save Then Return True
+			End If
+		End If
+		Dim As UString Parameters = Trim(Tool->GetCommand(FullName, True))
+		#ifdef __USE_WINAPI__
+			Dim As UString Folder = GetFolderName(FullName)
+			If Cast(Integer, ShellExecuteW(0, "open", DesignerPath.vptr, Parameters.vptr, Folder.vptr, SW_SHOWNORMAL)) <= 32 Then
+				MsgBox ML("Error: Couldn't Create Process") & WChr(13, 10) & DesignerPath & " " & Parameters
+			End If
+		#else
+			Shell """" & DesignerPath & """ " & Parameters & " &"
+		#endif
+		Return True
+	Next
+	Return False
+End Function
+
 Sub tvExplorer_NodeActivate(ByRef Designer As My.Sys.Object, ByRef Sender As Control, ByRef Item As TreeNode)
 	#ifdef __USE_GTK__
 		If Item.Nodes.Count > 0 Then
@@ -13543,6 +13586,7 @@ Sub tvExplorer_NodeActivate(ByRef Designer As My.Sys.Object, ByRef Sender As Con
 						Exit Sub
 					End If
 				Next
+				If OpenInOtherDesigner(*ee->FileName) Then Exit Sub
 			End If
 			Dim As String extStr = LCase(Right(*ee->FileName, 4))
 			If CBool(extStr = ".exe" OrElse extStr = ".dll"  OrElse extStr = ".png" OrElse extStr = ".jpg" OrElse extStr = ".bmp" OrElse extStr = ".ico" OrElse extStr = ".cur" OrElse extStr = ".gif" OrElse extStr = ".avi" OrElse _
@@ -23470,6 +23514,10 @@ Sub OnProgramQuit() Destructor
 	Next i
 	For i As Integer = 0 To pOtherEditors->Count - 1
 		Tool = pOtherEditors->Item(i)->Object
+		_Delete(Tool)
+	Next i
+	For i As Integer = 0 To pOtherDesigners->Count - 1
+		Tool = pOtherDesigners->Item(i)->Object
 		_Delete(Tool)
 	Next i
 	Dim As ModelInfo Ptr Model

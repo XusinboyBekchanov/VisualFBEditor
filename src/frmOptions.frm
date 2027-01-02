@@ -185,6 +185,13 @@ pfOptions = @fOptions
 		pnlDesigner.TabIndex = 71
 		pnlDesigner.SetBounds -162, 4, 427, 400
 		pnlDesigner.Parent = @pplGeneral
+		' pnlOtherDesigners
+		pnlOtherDesigners.Name = "pnlOtherDesigners"
+		pnlOtherDesigners.Text = ""
+		pnlOtherDesigners.Align = DockStyle.alClient
+		pnlOtherDesigners.TabIndex = 76
+		pnlOtherDesigners.SetBounds 10, 0, 417, 400
+		pnlOtherDesigners.Parent = @pplGeneral
 		'pnlLocalization.ExtraMargins.Top = 4
 		'pnlLocalization.ExtraMargins.Bottom = 9
 		'pnlLocalization.ExtraMargins.Right = 10
@@ -2248,6 +2255,93 @@ pfOptions = @fOptions
 			.OnClick = @cmdAddEditor_Click_
 			.Parent = @hbxEditors
 		End With
+		' grbOtherDesigners
+		With grbOtherDesigners
+			.Name = "grbOtherDesigners"
+			.Text = ML("Other Designers")
+			.Align = DockStyle.alClient
+			.ExtraMargins.Top = 0
+			.ExtraMargins.Left = 0
+			.Margins.Top = 21
+			.Margins.Right = 15
+			.Margins.Left = 15
+			.Margins.Bottom = 15
+			.TabIndex = 166
+			.SetBounds 10, 0, 407, 400
+			.Parent = @pnlOtherDesigners
+		End With
+		' lvOtherDesigners
+		With lvOtherDesigners
+			.Name = "lvOtherDesigners"
+			.Text = "lvHelpPaths1"
+			.ExtraMargins.Top = 0
+			.ExtraMargins.Right = 0
+			.ExtraMargins.Left = 0
+			.Align = DockStyle.alClient
+			.ExtraMargins.Bottom = 15
+			.TabIndex = 167
+			.SetBounds 15, 21, 387, 325
+			.Designer = @This
+			.OnItemActivate = @lvOtherDesigners_ItemActivate_
+			.Parent = @grbOtherDesigners
+		End With
+		' cmdClearDesigner
+		With cmdClearDesigner
+			.Name = "cmdClearDesigner"
+			.Text = ML("&Clear")
+			.ExtraMargins.Bottom = 0
+			.ExtraMargins.Left = 0
+			.ExtraMargins.Right = 0
+			.Align = DockStyle.alRight
+			.TabIndex = 27
+			.SetBounds 290, 0, 97, 24
+			.Designer = @This
+			.OnClick = @cmdClearDesigner_Click_
+			.Parent = @hbxDesigners
+		End With
+		' cmdRemoveDesigner
+		With cmdRemoveDesigner
+			.Name = "cmdRemoveDesigner"
+			.Text = ML("&Remove")
+			.Align = DockStyle.alRight
+			.ExtraMargins.Bottom = 0
+			.ExtraMargins.Left = 0
+			.ExtraMargins.Right = 0
+			.TabIndex = 28
+			.SetBounds 193, 0, 97, 24
+			.Designer = @This
+			.OnClick = @cmdRemoveDesigner_Click_
+			.Parent = @hbxDesigners
+		End With
+		' cmdChangeDesigner
+		With cmdChangeDesigner
+			.Name = "cmdChangeDesigner"
+			.Text = ML("Chan&ge")
+			.Align = DockStyle.alRight
+			.ExtraMargins.Bottom = 0
+			.ExtraMargins.Left = 0
+			.ExtraMargins.Right = 0
+			.TabIndex = 29
+			.SetBounds 96, 0, 97, 24
+			.Designer = @This
+			.OnClick = @cmdChangeDesigner_Click_
+			.Parent = @hbxDesigners
+		End With
+		' cmdAddDesigner
+		With cmdAddDesigner
+			.Name = "cmdAddDesigner"
+			.Text = ML("&Add")
+			.Align = DockStyle.alRight
+			.ExtraMargins.Left = 0
+			.ExtraMargins.Bottom = 0
+			.ExtraMargins.Right = 0
+			.TabIndex = 30
+			.SetBounds -1, 0, 97, 24
+			'.Caption = "Add"
+			.Designer = @This
+			.OnClick = @cmdAddDesigner_Click_
+			.Parent = @hbxDesigners
+		End With
 			'.Caption = "Change"
 			'.Caption = "Remove"
 			'.Caption = "Clear"
@@ -3117,6 +3211,10 @@ pfOptions = @fOptions
 		lvOtherEditors.Columns.Add ML("Extensions"), , 126
 		lvOtherEditors.Columns.Add ML("Path"), , 126
 		lvOtherEditors.Columns.Add ML("Command line"), , 80
+		lvOtherDesigners.Columns.Add ML("Version"), , 126
+		lvOtherDesigners.Columns.Add ML("Extensions"), , 126
+		lvOtherDesigners.Columns.Add ML("Path"), , 126
+		lvOtherDesigners.Columns.Add ML("Command line"), , 80
 		lvCompilerPaths.Columns.Add ML("Version"), , 190
 		lvCompilerPaths.Columns.Add ML("Path"), , 190
 		lvCompilerPaths.Columns.Add ML("Command line"), , 80
@@ -3152,6 +3250,16 @@ pfOptions = @fOptions
 			.SetBounds 15, 361, 387, 24
 			.Designer = @This
 			.Parent = @grbOtherEditors
+		End With
+		' hbxDesigners
+		With hbxDesigners
+			.Name = "hbxDesigners"
+			.Text = "HorizontalBox1"
+			.TabIndex = 209
+			.Align = DockStyle.alBottom
+			.SetBounds 15, 361, 387, 24
+			.Designer = @This
+			.Parent = @grbOtherDesigners
 		End With
 		' hbxCompilers
 		With hbxCompilers
@@ -4211,6 +4319,13 @@ Sub frmOptions.LoadSettings()
 			.lvOtherEditors.ListItems.Item(i)->Text(2) = pOtherEditors->Item(i)->Text
 			.lvOtherEditors.ListItems.Item(i)->Text(3) = Cast(ToolType Ptr, pOtherEditors->Item(i)->Object)->Parameters
 		Next
+		.lvOtherDesigners.ListItems.Clear
+		For i As Integer = 0 To pOtherDesigners->Count - 1
+			.lvOtherDesigners.ListItems.Add pOtherDesigners->Item(i)->Key
+			.lvOtherDesigners.ListItems.Item(i)->Text(1) = Cast(ToolType Ptr, pOtherDesigners->Item(i)->Object)->Extensions
+			.lvOtherDesigners.ListItems.Item(i)->Text(2) = pOtherDesigners->Item(i)->Text
+			.lvOtherDesigners.ListItems.Item(i)->Text(3) = Cast(ToolType Ptr, pOtherDesigners->Item(i)->Object)->Parameters
+		Next
 		.cboHelp.Clear
 		.lvHelpPaths.ListItems.Clear
 		.cboHelp.AddItem ML("(not selected)")
@@ -4566,7 +4681,7 @@ Private Sub frmOptions.Form_Create(ByRef Designer As My.Sys.Object, ByRef Sender
 		Var tnEditor = .tvOptions.Nodes.Add(ML("Code Editor"), "CodeEditor")
 		Var tnCompiler = .tvOptions.Nodes.Add(ML("Compiler"), "Compiler")
 		Var tnDebugger = .tvOptions.Nodes.Add(ML("Debugger"), "Debugger")
-		.tvOptions.Nodes.Add(ML("Designer"), "Designer")
+		Var tnDesigner = .tvOptions.Nodes.Add(ML("Designer"), "Designer")
 		tnGeneral->Nodes.Add(ML("Localization"), "Localization")
 		tnGeneral->Nodes.Add(ML("Shortcuts"), "Shortcuts")
 		tnGeneral->Nodes.Add(ML("Themes"), "Themes")
@@ -4578,6 +4693,7 @@ Private Sub frmOptions.Form_Create(ByRef Designer As My.Sys.Object, ByRef Sender
 		tnCompiler->Nodes.Add(ML("Make Tool"), "MakeTool")
 		tnDebugger->Nodes.Add(ML("Debugging"), "Debugging")
 		tnDebugger->Nodes.Add(ML("Terminal"), "Terminal")
+		tnDesigner->Nodes.Add(ML("Other Designers"), "OtherDesigners")
 		Var tnHelp = .tvOptions.Nodes.Add(ML("Help"), "Help")
 		tnHelp->Nodes.Add(ML("AI Agent"), "AIAgent")
 		.tvOptions.Nodes.Add(ML("Import/Export"), "ImportExport")
@@ -4833,6 +4949,19 @@ Private Sub frmOptions.cmdApply_Click(ByRef Designer As My.Sys.Object, ByRef Sen
 			Tool->Path = .lvOtherEditors.ListItems.Item(i)->Text(2)
 			Tool->Parameters = .lvOtherEditors.ListItems.Item(i)->Text(3)
 			pOtherEditors->Add tempStr, .lvOtherEditors.ListItems.Item(i)->Text(2), Tool
+		Next
+		For i As Integer = 0 To pOtherDesigners->Count - 1
+			_Delete(Cast(ToolType Ptr, pOtherDesigners->Item(i)->Object))
+		Next
+		pOtherDesigners->Clear
+		For i As Integer = 0 To .lvOtherDesigners.ListItems.Count - 1
+			tempStr = .lvOtherDesigners.ListItems.Item(i)->Text(0)
+			Tool = _New(ToolType)
+			Tool->Name = tempStr
+			Tool->Extensions = .lvOtherDesigners.ListItems.Item(i)->Text(1)
+			Tool->Path = .lvOtherDesigners.ListItems.Item(i)->Text(2)
+			Tool->Parameters = .lvOtherDesigners.ListItems.Item(i)->Text(3)
+			pOtherDesigners->Add tempStr, .lvOtherDesigners.ListItems.Item(i)->Text(2), Tool
 		Next
 		pHelps->Clear
 		miHelps->Clear
@@ -5145,11 +5274,26 @@ Private Sub frmOptions.cmdApply_Click(ByRef Designer As My.Sys.Object, ByRef Sen
 			piniSettings->WriteString "OtherEditors", "Path_" & WStr(i), pOtherEditors->Item(i)->Text
 			piniSettings->WriteString "OtherEditors", "Command_" & WStr(i), Cast(ToolType Ptr, pOtherEditors->Item(i)->Object)->Parameters
 		Next
+		i = pOtherEditors->Count
 		Do Until piniSettings->KeyExists("OtherEditors", "Version_" & WStr(i)) = -1
 			piniSettings->KeyRemove "OtherEditors", "Version_" & WStr(i)
 			piniSettings->KeyRemove "OtherEditors", "Extensions_" & WStr(i)
 			piniSettings->KeyRemove "OtherEditors", "Path_" & WStr(i)
 			piniSettings->KeyRemove "OtherEditors", "Command_" & WStr(i)
+			i += 1
+		Loop
+		For i As Integer = 0 To pOtherDesigners->Count - 1
+			piniSettings->WriteString "OtherDesigners", "Version_" & WStr(i), pOtherDesigners->Item(i)->Key
+			piniSettings->WriteString "OtherDesigners", "Extensions_" & WStr(i), Cast(ToolType Ptr, pOtherDesigners->Item(i)->Object)->Extensions
+			piniSettings->WriteString "OtherDesigners", "Path_" & WStr(i), pOtherDesigners->Item(i)->Text
+			piniSettings->WriteString "OtherDesigners", "Command_" & WStr(i), Cast(ToolType Ptr, pOtherDesigners->Item(i)->Object)->Parameters
+		Next
+		i = pOtherDesigners->Count
+		Do Until piniSettings->KeyExists("OtherDesigners", "Version_" & WStr(i)) = -1
+			piniSettings->KeyRemove "OtherDesigners", "Version_" & WStr(i)
+			piniSettings->KeyRemove "OtherDesigners", "Extensions_" & WStr(i)
+			piniSettings->KeyRemove "OtherDesigners", "Path_" & WStr(i)
+			piniSettings->KeyRemove "OtherDesigners", "Command_" & WStr(i)
 			i += 1
 		Loop
 		piniSettings->WriteString "Helps", "DefaultHelp", *DefaultHelp
@@ -5578,6 +5722,7 @@ Private Sub frmOptions.TreeView1_SelChange(ByRef Designer As My.Sys.Object, ByRe
 		.pnlTerminal.Visible = Key = "Terminal"
 		.pnlDebugging.Visible = Key = "Debugging"
 		.pnlDesigner.Visible = Key = "Designer"
+		.pnlOtherDesigners.Visible = Key = "OtherDesigners"
 		.pnlBuildConfigurations.Visible = Key = "BuildConfigurations"
 		.pnlIncludes.Visible = Key = "Includes"
 		.pnlLocalization.Visible = Key = "Localization"
@@ -6740,6 +6885,72 @@ Private Sub frmOptions.cmdClearEditor_Click(ByRef Sender As Control)
 	lvOtherEditors.ListItems.Clear
 End Sub
 
+Private Sub frmOptions.cmdAddDesigner_Click_(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
+	(*Cast(frmOptions Ptr, Sender.Designer)).cmdAddDesigner_Click(Sender)
+End Sub
+Private Sub frmOptions.cmdAddDesigner_Click(ByRef Sender As Control)
+	pfPath->txtVersion.Text = ""
+	pfPath->txtExtensions.Text = ""
+	pfPath->txtPath.Text = ""
+	pfPath->txtCommandLine.Text = ""
+	pfPath->WithExtensions = True
+	If pfPath->ShowModal(Me) = ModalResults.OK Then
+		With lvOtherDesigners.ListItems
+			Var ItemsCount = .Count
+			If .IndexOf(pfPath->txtVersion.Text) = -1 Then
+				.Add pfPath->txtVersion.Text
+				.Item(ItemsCount)->Text(1) = pfPath->txtExtensions.Text
+				.Item(ItemsCount)->Text(2) = pfPath->txtPath.Text
+				.Item(ItemsCount)->Text(3) = pfPath->txtCommandLine.Text
+			Else
+				MsgBox ML("This version is exists!")
+			End If
+		End With
+	End If
+End Sub
+
+Private Sub frmOptions.cmdChangeDesigner_Click_(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
+	(*Cast(frmOptions Ptr, Sender.Designer)).cmdChangeDesigner_Click(Sender)
+End Sub
+Private Sub frmOptions.cmdChangeDesigner_Click(ByRef Sender As Control)
+	With lvOtherDesigners
+		If .SelectedItem = 0 Then Exit Sub
+		pfPath->txtVersion.Text = .SelectedItem->Text(0)
+		pfPath->txtExtensions.Text = .SelectedItem->Text(1)
+		pfPath->txtPath.Text = .SelectedItem->Text(2)
+		pfPath->txtCommandLine.Text = .SelectedItem->Text(3)
+		pfPath->WithExtensions = True
+		If pfPath->ShowModal(Me) = ModalResults.OK Then
+			If .SelectedItem->Text(0) = pfPath->txtVersion.Text OrElse .ListItems.IndexOf(pfPath->txtVersion.Text) = -1 Then
+				Var i = .ListItems.IndexOf(.SelectedItem->Text(0))
+				.SelectedItem->Text(0) = pfPath->txtVersion.Text
+				.SelectedItem->Text(1) = pfPath->txtExtensions.Text
+				.SelectedItem->Text(2) = pfPath->txtPath.Text
+				.SelectedItem->Text(3) = pfPath->txtCommandLine.Text
+			Else
+				MsgBox ML("This version is exists!")
+			End If
+		End If
+	End With
+End Sub
+
+Private Sub frmOptions.cmdRemoveDesigner_Click_(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
+	(*Cast(frmOptions Ptr, Sender.Designer)).cmdRemoveDesigner_Click(Sender)
+End Sub
+Private Sub frmOptions.cmdRemoveDesigner_Click(ByRef Sender As Control)
+	With lvOtherDesigners
+		If .SelectedItem = 0 Then Exit Sub
+		.ListItems.Remove .SelectedItemIndex
+	End With
+End Sub
+
+Private Sub frmOptions.cmdClearDesigner_Click_(ByRef Designer As My.Sys.Object, ByRef Sender As Control)
+	(*Cast(frmOptions Ptr, Sender.Designer)).cmdClearDesigner_Click(Sender)
+End Sub
+Private Sub frmOptions.cmdClearDesigner_Click(ByRef Sender As Control)
+	lvOtherDesigners.ListItems.Clear
+End Sub
+
 Sub cboDefaultProjectFileCheckEnable
 	fOptions.cboDefaultProjectFile.Enabled = fOptions.optCreateProjectFile.Checked
 	fOptions.cboOpenedFile.Enabled = fOptions.optOpenLastSession.Checked
@@ -6931,6 +7142,13 @@ Private Sub frmOptions.lvOtherEditors_ItemActivate_(ByRef Designer As My.Sys.Obj
 End Sub
 Private Sub frmOptions.lvOtherEditors_ItemActivate(ByRef Sender As ListView, ByVal ItemIndex As Integer)
 	cmdChangeEditor_Click cmdChangeEditor
+End Sub
+
+Private Sub frmOptions.lvOtherDesigners_ItemActivate_(ByRef Designer As My.Sys.Object, ByRef Sender As ListView, ByVal ItemIndex As Integer)
+	(*Cast(frmOptions Ptr, Sender.Designer)).lvOtherDesigners_ItemActivate(Sender, ItemIndex)
+End Sub
+Private Sub frmOptions.lvOtherDesigners_ItemActivate(ByRef Sender As ListView, ByVal ItemIndex As Integer)
+	cmdChangeDesigner_Click cmdChangeDesigner
 End Sub
 
 Private Sub frmOptions.lvTerminalPaths_ItemActivate_(ByRef Designer As My.Sys.Object, ByRef Sender As ListView, ByVal ItemIndex As Integer)

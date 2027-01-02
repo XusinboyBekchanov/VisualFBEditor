@@ -3235,6 +3235,7 @@ or decimal = або десяткове
 org.gradle.java.home not specified in file gradle.properties! = org.gradle.java.home не вказано у файлі gradle.properties!
 Original Case = Початковий регістр
 Original Filename = Оригінальне ім'я файлу
+Other Designers = Інші дизайнери
 Other Editors = Інші редактори
 Other file types = Інші типи файлів
 Other Include File = Інший файл включення

@@ -1414,6 +1414,7 @@ Order = Ordre
 org.gradle.java.home not specified in file gradle.properties! = org.gradle.java.home n'est pas spécifié dans le fichier gradle.properties !
 Original Case = Casse originale
 Original Filename = Nom de fichier original
+Other Designers = Autres concepteurs
 Other Editors = Autres éditeurs
 Other file types = Autres types de fichiers
 Other Include File = Autre fichier Include
