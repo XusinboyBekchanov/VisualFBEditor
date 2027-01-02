@@ -28,8 +28,6 @@
 		
 		'initial gdip token
 		Token As gdipToken
-		'form display device
-		frmDC As gdipDC
 		'memory display device
 		memDC As gdipDC
 		'form canvas
@@ -260,6 +258,7 @@
 		' Panel1
 		With Panel1
 			.Name = "Panel1"
+			.DoubleBuffered = True
 			.Text = "Panel1"
 			.TabIndex = 13
 			.Align = DockStyle.alBottom
@@ -472,7 +471,6 @@ Private Sub frmMidiKeyboardType.Panel1_Paint(ByRef Sender As Control, ByRef Canv
 			End With
 		Next
 	Else
-		frmDC.Initial(Panel1.Handle)
 		memDC.Initial(0, Canvas.Width*xdpi, Canvas.Height*ydpi)
 		frmGraphic.Initial(memDC.DC, True)
 		
@@ -518,7 +516,7 @@ Private Sub frmMidiKeyboardType.Panel1_Paint(ByRef Sender As Control, ByRef Canv
 		GdipDeleteBrush(sBrushA)
 		GdipDeletePen(sPen)
 		
-		BitBlt(frmDC.DC, 0, 0, ClientWidth*xdpi, ClientHeight*ydpi, memDC.DC, 0, 0, SRCCOPY)
+		BitBlt(Canvas.Handle, 0, 0, Canvas.Width*xdpi, Canvas.Height*ydpi, memDC.DC, 0, 0, SRCCOPY)
 	End If
 End Sub
 
@@ -526,7 +524,7 @@ Private Sub frmMidiKeyboardType.Panel1_MouseMove(ByRef Sender As Control, MouseB
 	Dim i As Integer = KeyIndexByXY(x, y)
 	If i <> KeyIndex Then
 		KeyIndex = i
-		Panel1_Paint(Panel1, Panel1.Canvas)
+		Panel1.Repaint
 		'Debug.Print "KeyIndex=" & KeyIndex & ", MouseButton=" & MouseButton
 		If MouseButton=0 Then
 			SendNoteOn(mMidiOut, cobChannel.ItemIndex, KeyBase+ KeyIndex, tbVelocity.Position)
@@ -553,7 +551,7 @@ End Sub
 Private Sub frmMidiKeyboardType.Panel1_MouseLeave(ByRef Sender As Control)
 	If KeyIndex <> -1 Then
 		KeyIndex = -1
-		Panel1_Paint(Panel1, Panel1.Canvas)
+		Panel1.Repaint
 		'Debug.Print "KeyIndex=" & KeyIndex
 	End If
 End Sub
@@ -570,6 +568,5 @@ End Sub
 
 Private Sub frmMidiKeyboardType.CheckBox1_Click(ByRef Sender As CheckBox)
 	KeyCanvas = CheckBox1.Checked
-	Panel1.DoubleBuffered = KeyCanvas
-	Panel1_Paint(Panel1, Panel1.Canvas)
+	Panel1.Repaint
 End Sub

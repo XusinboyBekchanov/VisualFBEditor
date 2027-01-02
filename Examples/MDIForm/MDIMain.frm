@@ -688,8 +688,12 @@ Private Sub MDIMainType.mnuView_Click(ByRef Sender As MenuItem)
 		End If
 		App.DarkMode = Sender.Checked
 		SetDarkMode(Sender.Checked, Sender.Checked)
-		InvalidateRect(Handle, NULL, False)
-		UpdateWindow(Handle)
+		#ifdef __USE_WINAPI__
+			InvalidateRect(Handle, NULL, False)
+			UpdateWindow(Handle)
+		#else
+			Repaint
+		#endif
 	Case Else
 		MsgBox Sender.Name & !"\r\n" & ML("This function is under construction "), "View"
 	End Select

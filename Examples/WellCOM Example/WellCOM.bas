@@ -443,16 +443,6 @@ Extern "windows-ms"
 		Return  IIf(OutstandingObjects Or LockCount, S_FALSE, S_OK)
 	End Function
 	
-	Function DllMain(ByVal hModule As HMODULE, ByVal ul_reason_for_call As DWORD, ByVal lpReserved As LPVOID) As Boolean
-		Select Case ul_reason_for_call
-		Case DLL_PROCESS_ATTACH
-		Case DLL_THREAD_ATTACH
-		Case DLL_THREAD_DETACH
-		Case DLL_PROCESS_DETACH
-		End Select
-		Return True
-	End Function
-	
 	#undef DllRegisterServer
 	Function DllRegisterServer Alias "DllRegisterServer" () As HRESULT Export
 		Dim lv_temp_str As ZString * 2048

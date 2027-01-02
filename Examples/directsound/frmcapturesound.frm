@@ -20,7 +20,7 @@
 	#include once "mff/Dialogs.bi"
 	
 	#include once "capturesound.bi"
-	#include once "../MDINotepad/text.bi"
+	#include once "../MDINotepad/Text.bi"
 	Using My.Sys.Forms
 	
 	Type Form1Type Extends Form

@@ -14,7 +14,7 @@
 	#include once "mff/Form.bi"
 	#include once "mff/Label.bi"
 	#include once "mff/CommandButton.bi"
-	#include once "mff/Textbox.bi"
+	#include once "mff/TextBox.bi"
 	#include once "string.bi"
 	#include once "mff/Panel.bi"
 	#include once "Com_MSScriptControl.bi"

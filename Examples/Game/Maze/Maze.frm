@@ -23,7 +23,7 @@
 	#include once "mff/TimerComponent.bi"
 	#include once "mff/NumericUpDown.bi"
 	#include once "mff/UpDown.bi"
-	#include once "maze.bi"
+	#include once "Maze.bi"
 	Using My.Sys.Forms
 
 	Dim Shared As Maze aMaze

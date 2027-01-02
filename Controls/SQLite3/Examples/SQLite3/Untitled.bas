@@ -10,10 +10,12 @@
 		#endif
 		Const _MAIN_FILE_ = __FILE__
 	#endif
-	#ifdef __FB_64BIT__
-		#libpath "./lib/win64"
-	#else
-		#libpath "./lib/win32"
+	#ifdef __FB_WIN32__
+		#ifdef __FB_64BIT__
+			#libpath "./lib/win64"
+		#else
+			#libpath "./lib/win32"
+		#endif
 	#endif
 	#include once "mff/Form.bi"
 	#include once "mff/Picture.bi"

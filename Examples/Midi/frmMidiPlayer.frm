@@ -22,7 +22,7 @@
 	#include once "mff/Menus.bi"
 	#include once "mff/ImageList.bi"
 	
-	#include once "../MDINotepad/text.bi"
+	#include once "../MDINotepad/Text.bi"
 	#include once "midi.bi"
 	#include once "midiPlayer.bi"
 	#include once "vbcompat.bi"

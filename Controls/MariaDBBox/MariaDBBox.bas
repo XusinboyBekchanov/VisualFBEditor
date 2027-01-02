@@ -4,6 +4,7 @@
 '################################################################################
 
 #include once "MariaDBBox.bi"
+#include once "crt/string.bi"
 
 Private Function MariaDBBox.ReadProperty(PropertyName As String) As Any Ptr
 	Select Case LCase(PropertyName)
@@ -546,7 +547,8 @@ End Function
 			Return -1
 		End If
 		Dim rr     As Long = mysql_stmt_prepare(ppStmt, StrPtr(Sql_Utf8), -1)
-		Dim As Long u, length = Len(Text_Utf8)
+		Dim As Long u
+		Dim As culong length = Len(Text_Utf8)
 		Dim As MYSQL_BIND Ptr b = CAllocate(1, SizeOf(MYSQL_BIND))
 		b[0].buffer_type = MYSQL_TYPE_STRING
 		b[0].length = @length

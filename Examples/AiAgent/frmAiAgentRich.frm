@@ -300,7 +300,7 @@
 '#End Region
 
 #include once "frmEdit.frm"
-#include once "frmAIOptions.frm"
+#include once "frmAiOptions.frm"
 
 Private Sub frmAiAgentType.Form_Create(ByRef Sender As Control)
 	Ai.Owner = @This

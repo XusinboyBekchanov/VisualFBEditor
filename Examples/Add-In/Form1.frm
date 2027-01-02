@@ -7,7 +7,6 @@
 	Using My.Sys.Forms
 	
 	Type Form1Type Extends Form
-		Declare Static Sub Form_Click_(ByRef Sender As Control)
 		Declare Sub Form_Click(ByRef Sender As Control)
 		Declare Constructor
 		
@@ -19,14 +18,10 @@
 			.Name = "Form1"
 			.Text = "Form1"
 			.Designer = @This
-			.OnClick = @Form_Click_
+			.OnClick = Cast(Sub(ByRef Designer As My.Sys.Object, ByRef Sender As Control), @Form_Click)
 			.SetBounds 0, 0, 350, 300
 		End With
 	End Constructor
-	
-	Private Sub Form1Type.Form_Click_(ByRef Sender As Control)
-		*Cast(Form1Type Ptr, Sender.Designer).Form_Click(Sender)
-	End Sub
 	
 	Dim Shared Form1 As Form1Type
 	

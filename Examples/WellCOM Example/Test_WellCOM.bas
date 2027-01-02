@@ -75,17 +75,17 @@ Function ClassIDToProgID(ClassID As GUID) As String
 End Function
 
 Function CreateComObject(ClassID As GUID) As IUnknown Ptr
-	Dim Result As IUnknown
+	Dim Result As IUnknown Ptr
 	CoCreateInstance(@ClassID, NULL, CLSCTX_INPROC_SERVER Or CLSCTX_LOCAL_SERVER, @IID_IUnknown, @Result)
-	Return @Result
+	Return Result
 End Function
 
 Function CreateOleObject(ClassName As Const  String) As IDispatch Ptr
-	Dim Result As IDispatch
+	Dim Result As IDispatch Ptr
 	Dim ClassID As CLSID
 	ClassID = ProgIDToClassID(ClassName)
 	CoCreateInstance(@ClassID, NULL, CLSCTX_INPROC_SERVER Or CLSCTX_LOCAL_SERVER, @IID_IDispatch, @Result)
-	Return  @Result
+	Return Result
 End Function
 
 Sub CreateObject Overload(ByVal strProgID As String, ByRef ppv As LPVOID, ByVal clsctx As Integer = CLSCTX_INPROC_SERVER Or CLSCTX_LOCAL_SERVER Or CLSCTX_REMOTE_SERVER)

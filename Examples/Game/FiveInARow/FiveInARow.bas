@@ -31,7 +31,7 @@
 	#endif
 	
 	#include once "mff/Form.bi"
-	#include once "mff/sys.bi"
+	#include once "mff/Sys.bi"
 	#include once "mff/Picture.bi"
 	#include once "mff/ImageBox.bi"
 	#include once "mff/Label.bi"
